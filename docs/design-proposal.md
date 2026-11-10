@@ -41,7 +41,8 @@ with one sample rate and, optionally, a wall-clock anchor for frame 0.
 
 File name: `<stem>.sound.yaml`, next to the audio. Paths are relative to the
 sidecar's directory. Opening `x.wav` directly applies `x.sound.yaml` if it
-exists.
+exists and describes `x.wav` alone; a recording of several files is opened
+through its sidecar.
 
 ```yaml
 sound: 1                      # schema version, required

@@ -56,6 +56,7 @@ a typo such as ``samplerates`` is not silently ignored.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -439,6 +440,112 @@ def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     )
 
 
+def write_sidecar(
+    files: str | Path | Sequence[str | Path | Sequence[str | Path] | Segment],
+    path: str | Path | None = None,
+    *,
+    overwrite: bool = False,
+    timing: str = TIMING_CONTIGUOUS,
+    fill: float | None = None,
+    samplerate: float | None = None,
+    start: dt.datetime | None = None,
+    timezone: str | None = None,
+    channels: Sequence[Channel | str] | None = None,
+    metadata: Mapping[str, Any] | None = None,
+    usermetadata: Mapping[str, Any] | None = None,
+) -> Path:
+    """Create a sidecar file for one or more audio files.
+
+    To give ``rec.wav`` a measured sample rate::
+
+        write_sidecar("rec.wav", samplerate=47998.7)
+
+    writes ``rec.sound.yaml`` next to it, which :func:`open_sound` then uses
+    whenever ``rec.wav`` is opened.
+
+    Parameters
+    ----------
+    files :
+        One audio file, or a list of segments in time order. A segment is a
+        file, a list of files whose channels are stacked, or a
+        :class:`Segment` when it needs its own start time.
+    path :
+        Where to write the sidecar. By default it goes next to the first
+        audio file: ``<stem>.sound.yaml`` for a single file, which pairs the
+        two by name, and ``<first stem>-<last stem>.sound.yaml`` for several
+        files, e.g. ``LS_50331-LS_50332.sound.yaml``. For a recording you
+        will keep, a descriptive name of your own is better.
+    overwrite :
+        Replace an existing sidecar. Off by default, because rewriting loses
+        any comments and hand edits in the existing file.
+    timing, fill, samplerate, start, timezone, channels, metadata, usermetadata :
+        The sidecar's fields; see the module documentation. Anything left out
+        is not written, so the files' own values apply.
+
+    Returns
+    -------
+    The path of the sidecar that was written.
+
+    Raises
+    ------
+    FileExistsError
+        The sidecar exists and ``overwrite`` is false.
+    ValueError
+        A field has an invalid value.
+    """
+    if isinstance(files, (str, Path)):
+        files = [files]
+    groups: list[tuple[list[Path], dt.datetime | None]] = []
+    for item in files:
+        if isinstance(item, Segment):
+            groups.append(([Path(f) for f in item.files], item.start))
+        elif isinstance(item, (str, Path)):
+            groups.append(([Path(item)], None))
+        else:
+            groups.append(([Path(f) for f in item], None))
+    if not groups or not all(names for names, _ in groups):
+        raise ValueError("write_sidecar needs at least one audio file per segment")
+    if path is None:
+        first, last = groups[0][0][0], groups[-1][0][-1]
+        single = len(groups) == 1 and len(groups[0][0]) == 1
+        stem = first.stem if single else f"{first.stem}-{last.stem}"
+        path = first.with_name(stem + SIDECAR_SUFFIX)
+    else:
+        path = Path(path)
+    if path.exists() and not overwrite:
+        raise FileExistsError(
+            f"{path} already exists; pass overwrite=True to replace it"
+        )
+    # Sidecars name their files relative to their own directory.
+    directory = path.parent.resolve()
+    sidecar = Sidecar(
+        segments=tuple(
+            Segment(
+                tuple(
+                    Path(os.path.relpath(f.resolve(), directory)).as_posix()
+                    for f in names
+                ),
+                segment_start,
+            )
+            for names, segment_start in groups
+        ),
+        timing=timing,
+        fill=fill,
+        samplerate=samplerate,
+        start=start,
+        timezone=timezone,
+        channels=(
+            None
+            if channels is None
+            else tuple(Channel(c) if isinstance(c, str) else c for c in channels)
+        ),
+        metadata=metadata or {},
+        usermetadata=usermetadata or {},
+    )
+    dump_sidecar(sidecar, path)
+    return path
+
+
 # ---------------------------------------------------------------------------
 # Opening a recording
 # ---------------------------------------------------------------------------
@@ -578,9 +685,13 @@ def sound_from_sidecar(
 def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
     """Open a recording from a sidecar or from a single audio file.
 
-    A ``.yaml`` / ``.yml`` path is read as a sidecar. For any other path, the
-    sidecar ``<stem>.sound.yaml`` next to it is used if it exists; otherwise
-    the file is opened on its own as an :class:`~sound.AudioFile`.
+    A ``.yaml`` / ``.yml`` path is read as a sidecar, which is how a recording
+    made of several files is opened.
+
+    Any other path is an audio file. If ``<stem>.sound.yaml`` exists next to
+    it and describes that file alone, the two are a pair and the sidecar's
+    overrides apply; without one the file is opened as it is. Opening an audio
+    file never returns more than that file.
 
     Parameters
     ----------
@@ -588,11 +699,28 @@ def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
         Sidecar or audio file.
     dtype :
         Dtype of the arrays that reads return; see :class:`~sound.AudioFile`.
+
+    Raises
+    ------
+    ValueError
+        ``path`` is an audio file and the sidecar named after it describes
+        something else. Open that sidecar instead, or rename it.
     """
     path = Path(path)
-    if path.suffix.lower() not in (".yaml", ".yml"):
-        sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
-        if not sidecar_path.exists():
-            return AudioFile(path, dtype=dtype)
-        path = sidecar_path
-    return sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
+    if path.suffix.lower() in (".yaml", ".yml"):
+        return sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
+    sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
+    if not sidecar_path.exists():
+        return AudioFile(path, dtype=dtype)
+    sidecar = load_sidecar(sidecar_path)
+    listed = [f for segment in sidecar.segments for f in segment.files]
+    if (
+        len(listed) != 1
+        or (sidecar_path.parent / listed[0]).resolve() != path.resolve()
+    ):
+        raise ValueError(
+            f"{sidecar_path} is named after {path.name} but describes "
+            f"{', '.join(listed)}. To open that recording, open the sidecar "
+            f"itself; to open {path.name} alone, rename the sidecar."
+        )
+    return sound_from_sidecar(sidecar, sidecar_path.parent, dtype=dtype)

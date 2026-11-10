@@ -11,6 +11,7 @@ from ._sidecar import (
     load_sidecar,
     open_sound,
     sound_from_sidecar,
+    write_sidecar,
 )
 from ._sound import Channel, Extent, Sound
 from .audiofile import AudioFile, AudioMetadata
@@ -34,4 +35,5 @@ __all__ = [
     "load_sidecar",
     "open_sound",
     "sound_from_sidecar",
+    "write_sidecar",
 ]

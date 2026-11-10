@@ -17,6 +17,7 @@ from sound import (
     dump_sidecar,
     load_sidecar,
     open_sound,
+    write_sidecar,
 )
 
 pytest.importorskip("yaml")
@@ -343,3 +344,113 @@ def test_files_that_do_not_fit(make_wav, tmp_path, body, error, message):
     make_wav("stereo.wav", ramp(100, 2), 1000)
     with pytest.raises(error, match=message):
         open_sound(write(tmp_path, f"sound: 1\n{body}\n"))
+
+
+# --- write_sidecar ----------------------------------------------------------
+
+
+def test_write_sidecar_overrides_samplerate(make_wav):
+    wav = make_wav("rec.wav", ramp(100))
+    path = write_sidecar(wav, samplerate=47998.7)
+    assert path == wav.with_name("rec.sound.yaml")
+    assert load_sidecar(path) == Sidecar(
+        segments=(Segment(("rec.wav",)),), samplerate=47998.7
+    )
+    snd = open_sound(wav)
+    assert snd.samplerate == 47998.7 and snd.nominal_samplerate == 48000.0
+
+
+def test_write_sidecar_does_not_overwrite_unless_asked(make_wav):
+    wav = make_wav("rec.wav", ramp(100))
+    path = write_sidecar(wav, samplerate=47998.7)
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        write_sidecar(wav, samplerate=48001.2)
+    assert load_sidecar(path).samplerate == 47998.7
+    write_sidecar(wav, samplerate=48001.2, overwrite=True)
+    assert load_sidecar(path).samplerate == 48001.2
+
+
+def test_write_sidecar_with_segments_and_all_fields(make_wav, tmp_path):
+    for name, first in (("1a", 0), ("1b", 1000), ("2a", 100), ("2b", 1100)):
+        make_wav(f"{name}.wav", ramp(100, 1, first), 1000)
+    path = write_sidecar(
+        [
+            [tmp_path / "1a.wav", tmp_path / "1b.wav"],
+            Segment(
+                (str(tmp_path / "2a.wav"), str(tmp_path / "2b.wav")),
+                datetime(2025, 5, 3, 4, 0, 2),
+            ),
+        ],
+        start=datetime(2025, 5, 3, 4, 0, 0),
+        timezone="Europe/Amsterdam",
+        fill=0,
+        channels=["A", Channel("B", 0.5, "Pa")],
+        metadata={"recordist": "Gabriël"},
+        usermetadata={"trial": 3},
+    )
+    assert path == tmp_path / "1a-2b.sound.yaml"
+    snd = open_sound(path, dtype="native")
+    assert snd.offsets == (0, 2000) and snd.fill == 0
+    assert snd.start_datetime == datetime(2025, 5, 3, 2, tzinfo=UTC)
+    assert snd.channels == (Channel("A"), Channel("B", 0.5, "Pa"))
+    assert snd.metadata["recordist"] == "Gabriël"
+    assert snd.metadata["usermetadata"] == {"trial": 3}
+
+
+def test_write_sidecar_elsewhere_keeps_paths_relative(make_wav, tmp_path):
+    wav = make_wav("rec.wav", ramp(100))
+    (tmp_path / "meta").mkdir()
+    path = write_sidecar(wav, tmp_path / "meta" / "session.yaml")
+    assert load_sidecar(path).segments == (Segment(("../rec.wav",)),)
+    assert open_sound(path).nframes == 100
+
+
+def test_write_sidecar_rejects_bad_input(make_wav, tmp_path):
+    wav = make_wav("rec.wav", ramp(100))
+    with pytest.raises(ValueError, match="`samplerate`"):
+        write_sidecar(wav, samplerate=-1)
+    with pytest.raises(ValueError, match="at least one audio file"):
+        write_sidecar([])
+    assert not (tmp_path / "rec.sound.yaml").exists()
+
+
+def test_write_sidecar_names_a_multi_file_sidecar_after_first_and_last(make_wav):
+    first = make_wav("LS_50331.WAV", ramp(100))
+    second = make_wav("LS_50332.WAV", ramp(50, 1, 100))
+    path = write_sidecar([first, second])
+    assert path.name == "LS_50331-LS_50332.sound.yaml"
+    assert open_sound(path).nframes == 150
+    # neither member file is taken over by the recording's sidecar
+    assert open_sound(first).nframes == 100
+    assert open_sound(second).nframes == 50
+
+
+def test_write_sidecar_names_a_channel_split_sidecar_as_a_range(make_wav):
+    left, right = make_wav("L.wav", ramp(100)), make_wav("R.wav", ramp(100))
+    assert write_sidecar([[left, right]]).name == "L-R.sound.yaml"
+
+
+# --- pairing an audio file with its sidecar ---------------------------------
+
+
+def test_audio_file_does_not_open_a_sidecar_that_describes_more(make_wav, tmp_path):
+    first = make_wav("r1.wav", ramp(100))
+    make_wav("r2.wav", ramp(50, 1, 100))
+    sidecar = write(tmp_path, "sound: 1\nsegments: [r1.wav, r2.wav]\n", "r1.sound.yaml")
+    with pytest.raises(
+        ValueError, match=r"named after r1\.wav but describes r1\.wav, r2\.wav"
+    ):
+        open_sound(first)
+    assert open_sound(sidecar).nframes == 150  # the sidecar itself still opens
+
+
+def test_audio_file_does_not_open_a_sidecar_that_describes_another(make_wav, tmp_path):
+    make_wav("rec.wav", ramp(100))
+    other = tmp_path / "rec.flac"
+    other.write_bytes(b"")
+    write(tmp_path, "sound: 1\nsegments: [rec.wav]\n")
+    with pytest.raises(
+        ValueError, match=r"named after rec\.flac but describes rec\.wav"
+    ):
+        open_sound(other)
+    assert open_sound(tmp_path / "rec.wav").nframes == 100
