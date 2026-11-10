@@ -667,11 +667,19 @@ def sound_from_sidecar(
         # Every segment gets the time that its place on the timeline implies,
         # which is not necessarily what its file says.
         for segment_sound, offset in zip(segments, offsets, strict=True):
-            segment_sound._start_datetime = (
+            placed = (
                 None
                 if anchor is None
                 else anchor + dt.timedelta(seconds=offset / samplerate)
             )
+            if isinstance(segment_sound, AudioFile) and (
+                placed != segment_sound.start_datetime
+            ):
+                segment_sound.sources = {
+                    **segment_sound.sources,
+                    "start_datetime": "sidecar",
+                }
+            segment_sound._start_datetime = placed
         sound._start_datetime = anchor
         sound._set_description(channels=sidecar.channels, metadata=metadata)
         return sound

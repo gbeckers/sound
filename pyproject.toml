@@ -27,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 sndfile = ["soundfile>=0.12"]
 sidecar = ["pyyaml>=6.0"]
+gui = ["PySide6>=6.6", "pyyaml>=6.0"]
 test = [
     "pytest-cov>=3.0",
     "soundfile>=0.12",
@@ -36,10 +37,14 @@ dev = [
     "ruff>=0.15",
     "mypy>=1.11",
     "pre-commit>=3.7",
+    "PySide6>=6.6",
     "pytest-cov>=3.0",
     "soundfile>=0.12",
     "pyyaml>=6.0",
 ]
+
+[project.gui-scripts]
+sound-inspector = "soundgui.inspector:main"
 
 [build-system]
 requires = ["setuptools"]
@@ -69,6 +74,7 @@ select = [
 ]
 ignore = [
     "E501",   # line too long — formatter handles most cases
+    "RUF001", # ambiguous unicode in string — en dashes and × in shown text
     "RUF002", # ambiguous unicode in docstring — false-positives on math (×, ′, etc.)
     "RUF003", # ambiguous unicode in comment — same
     "RUF005", # collection-literal-concatenation — `a + (b,)` is fine
@@ -93,7 +99,7 @@ check_untyped_defs = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["soundfile", "yaml"]
+module = ["soundfile", "yaml", "PySide6.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
