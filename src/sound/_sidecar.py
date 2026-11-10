@@ -58,7 +58,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from collections.abc import Mapping, Sequence
+import warnings
+from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -440,6 +441,88 @@ def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     )
 
 
+def _merge_into(document: MutableMapping, old: Mapping, new: Mapping) -> None:
+    """Make ``document`` say ``new`` by changing only what differs from ``old``.
+
+    ``document`` is the comment-carrying form of the file whose plain content
+    is ``old``. Entries that are equal in ``old`` and ``new`` are not touched,
+    so their comments and layout survive.
+    """
+    for key in [k for k in document if k not in new]:
+        del document[key]
+    for key, value in new.items():
+        if key in document and key in old and old[key] == value:
+            continue
+        if (
+            isinstance(value, Mapping)
+            and isinstance(document.get(key), MutableMapping)
+            and isinstance(old.get(key), Mapping)
+        ):
+            _merge_into(document[key], old[key], value)
+        else:
+            document[key] = value
+
+
+def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
+    """Write ``sidecar`` to ``path``, keeping comments in an existing file.
+
+    A new file is written like :func:`dump_sidecar` does. An existing sidecar
+    is updated in place: only the entries whose value changed are rewritten,
+    so comments, key order and layout elsewhere in the file are kept. This
+    needs the ``ruamel.yaml`` package (installed with ``sound[gui]``); without
+    it the file is rewritten from scratch, with a warning.
+    """
+    path = Path(path)
+    if not path.exists():
+        dump_sidecar(sidecar, path)
+        return
+    try:
+        old = load_sidecar(path).to_dict()
+    except ValueError:
+        # Not a sidecar we can read: nothing in it is worth preserving.
+        dump_sidecar(sidecar, path)
+        return
+    try:
+        from ruamel.yaml import YAML
+    except ImportError:
+        warnings.warn(
+            f"rewriting {path} without its comments; install ruamel.yaml "
+            "(pip install sound[gui]) to keep them",
+            stacklevel=2,
+        )
+        dump_sidecar(sidecar, path)
+        return
+    yaml = YAML()  # round-trip mode: keeps comments, quoting and order
+    yaml.preserve_quotes = True
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    document = yaml.load(path.read_text(encoding="utf-8"))
+    _merge_into(document, old, sidecar.to_dict())
+    with path.open("w", encoding="utf-8") as f:
+        yaml.dump(document, f)
+
+
+def default_sidecar_path(segments: Sequence[Sequence[str | Path]]) -> Path:
+    """Where :func:`write_sidecar` puts the sidecar for these files by default.
+
+    Next to the first file: ``<stem>.sound.yaml`` for a single file, and
+    ``<first stem>-<last stem>.sound.yaml`` for several.
+    """
+    first, last = Path(segments[0][0]), Path(segments[-1][-1])
+    single = len(segments) == 1 and len(segments[0]) == 1
+    stem = first.stem if single else f"{first.stem}-{last.stem}"
+    return first.with_name(stem + SIDECAR_SUFFIX)
+
+
+def relative_file_name(file: str | Path, sidecar_path: str | Path) -> str:
+    """``file`` as a sidecar at ``sidecar_path`` should name it.
+
+    Sidecars name their files relative to their own directory, with forward
+    slashes on every platform.
+    """
+    directory = Path(sidecar_path).parent.resolve()
+    return Path(os.path.relpath(Path(file).resolve(), directory)).as_posix()
+
+
 def write_sidecar(
     files: str | Path | Sequence[str | Path | Sequence[str | Path] | Segment],
     path: str | Path | None = None,
@@ -506,27 +589,16 @@ def write_sidecar(
     if not groups or not all(names for names, _ in groups):
         raise ValueError("write_sidecar needs at least one audio file per segment")
     if path is None:
-        first, last = groups[0][0][0], groups[-1][0][-1]
-        single = len(groups) == 1 and len(groups[0][0]) == 1
-        stem = first.stem if single else f"{first.stem}-{last.stem}"
-        path = first.with_name(stem + SIDECAR_SUFFIX)
+        path = default_sidecar_path([names for names, _ in groups])
     else:
         path = Path(path)
     if path.exists() and not overwrite:
         raise FileExistsError(
             f"{path} already exists; pass overwrite=True to replace it"
         )
-    # Sidecars name their files relative to their own directory.
-    directory = path.parent.resolve()
     sidecar = Sidecar(
         segments=tuple(
-            Segment(
-                tuple(
-                    Path(os.path.relpath(f.resolve(), directory)).as_posix()
-                    for f in names
-                ),
-                segment_start,
-            )
+            Segment(tuple(relative_file_name(f, path) for f in names), segment_start)
             for names, segment_start in groups
         ),
         timing=timing,
@@ -654,7 +726,11 @@ def sound_from_sidecar(
         if len(segments) == 1:
             sound = segments[0]
         else:
-            sound = SegmentedSound(segments, offsets, fill=sidecar.fill)
+            try:
+                sound = SegmentedSound(segments, offsets, fill=sidecar.fill)
+            except ValueError as e:
+                message = str(e).replace("at child", "at segment")
+                raise ValueError(f"the segments do not fit together: {message}") from e
         if sidecar.channels is not None and len(sidecar.channels) != sound.nchannels:
             raise ValueError(
                 f"`channels` describes {len(sidecar.channels)} channels but "

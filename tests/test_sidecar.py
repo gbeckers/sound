@@ -1,5 +1,6 @@
 """Sidecar schema, YAML handling, and opening recordings from sidecars."""
 
+import dataclasses
 from datetime import UTC, datetime, timedelta, timezone
 
 import numpy as np
@@ -17,6 +18,7 @@ from sound import (
     dump_sidecar,
     load_sidecar,
     open_sound,
+    save_sidecar,
     write_sidecar,
 )
 
@@ -454,3 +456,97 @@ def test_audio_file_does_not_open_a_sidecar_that_describes_another(make_wav, tmp
     ):
         open_sound(other)
     assert open_sound(tmp_path / "rec.wav").nframes == 100
+
+
+# --- save_sidecar -----------------------------------------------------------
+
+HAND_WRITTEN = """\
+# Dawn chorus session, reed bed
+sound: 1
+
+segments:
+  - r1.wav   # first card
+  - files: r2.wav
+    start: 2025-05-03 04:13:00+02:00   # from my notebook
+
+# measured against GPS
+samplerate: 47998.7
+timezone: Europe/Amsterdam
+
+metadata:
+  recordist: Gabriël Beckers   # that's me
+  notes: "windy"
+usermetadata:
+  time_of_day: 14:12:10
+  tag: 007
+"""
+
+
+def test_save_sidecar_writes_a_new_file(tmp_path):
+    sc = Sidecar(segments=(Segment(("a.wav",)),), samplerate=47998.7)
+    save_sidecar(sc, tmp_path / "a.sound.yaml")
+    assert load_sidecar(tmp_path / "a.sound.yaml") == sc
+
+
+def test_save_sidecar_keeps_comments_and_changes_only_what_changed(tmp_path):
+    pytest.importorskip("ruamel.yaml")
+    path = write(tmp_path, HAND_WRITTEN)
+    old = load_sidecar(path)
+    new = dataclasses.replace(
+        old,
+        samplerate=48001.2,
+        fill=0,
+        timezone=None,
+        metadata={**old.metadata, "notes": "calm", "technique": "AB"},
+    )
+    save_sidecar(new, path)
+    assert load_sidecar(path) == new
+    text = path.read_text(encoding="utf-8")
+    assert text.splitlines() == [
+        "# Dawn chorus session, reed bed",
+        "sound: 1",
+        "",
+        "segments:",
+        "  - r1.wav   # first card",
+        "  - files: r2.wav",
+        "    start: 2025-05-03 04:13:00+02:00   # from my notebook",
+        "",
+        "# measured against GPS",
+        "samplerate: 48001.2",
+        "metadata:",  # the blank line went with the removed `timezone` entry
+        "  recordist: Gabriël Beckers   # that's me",
+        '  notes: "calm"',
+        "  technique: AB",
+        "usermetadata:",
+        "  time_of_day: 14:12:10",
+        "  tag: 007",
+        "fill: 0",
+    ]
+
+
+def test_save_sidecar_unchanged_leaves_the_file_alone(tmp_path):
+    pytest.importorskip("ruamel.yaml")
+    path = write(tmp_path, HAND_WRITTEN)
+    save_sidecar(load_sidecar(path), path)
+    assert path.read_text(encoding="utf-8") == HAND_WRITTEN
+
+
+def test_save_sidecar_values_survive_both_yaml_readers(tmp_path):
+    """Text that looks like a number or a time must still come back as text."""
+    pytest.importorskip("ruamel.yaml")
+    path = write(tmp_path, HAND_WRITTEN)
+    tricky = {"a": "007", "b": "14:12:10", "c": "no", "d": "1e3", "e": "2025-05-03"}
+    new = dataclasses.replace(
+        load_sidecar(path),
+        usermetadata=tricky,
+        segments=(Segment(("r1.wav",), datetime(2025, 5, 3, 4, 0, tzinfo=CEST)),),
+    )
+    save_sidecar(new, path)
+    assert load_sidecar(path) == new
+
+
+def test_save_sidecar_replaces_a_file_that_is_not_a_sidecar(tmp_path):
+    path = write(tmp_path, "just: some other yaml\n")
+    sc = Sidecar(segments=(Segment(("a.wav",)),))
+    save_sidecar(sc, path)
+    assert load_sidecar(path) == sc

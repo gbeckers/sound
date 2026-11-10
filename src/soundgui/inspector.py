@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from sound._info import Info, describe_path, format_info
+from sound._sidecar import SIDECAR_SUFFIX
 
 _FILE_FILTER = (
     "Recordings (*.wav *.WAV *.bwf *.rf64 *.flac *.ogg *.mp3 *.aiff *.aif "
@@ -102,6 +103,10 @@ class InspectorWindow(QMainWindow):
             "&Reload", self.reload, QKeySequence.StandardKey.Refresh
         )
         file_menu.addAction(self._reload_action)
+        self._edit_action = action(
+            "&Edit sidecar…", self.edit_sidecar, QKeySequence("Ctrl+E")
+        )
+        file_menu.addAction(self._edit_action)
         file_menu.addSeparator()
         file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
 
@@ -130,6 +135,7 @@ class InspectorWindow(QMainWindow):
         ):
             act.setEnabled(loaded)
         self._reload_action.setEnabled(self._path is not None)
+        self._edit_action.setEnabled(self._path is not None and loaded)
 
     # --- loading --------------------------------------------------------
 
@@ -166,6 +172,33 @@ class InspectorWindow(QMainWindow):
     def reload(self) -> None:
         if self._path is not None:
             self.open(self._path)
+
+    def edit_sidecar(self) -> None:
+        """Open the sidecar editor on what is shown.
+
+        A sidecar is opened as it is; an audio file opens its paired sidecar,
+        or a new draft holding that file if it has none.
+        """
+        if self._path is None:
+            return
+        from .editor import EditorWindow  # the editor imports this module
+
+        target = self._path
+        paired = target.with_name(target.stem + SIDECAR_SUFFIX)
+        if target.suffix.lower() not in (".yaml", ".yml") and paired.exists():
+            target = paired
+        self._editor = EditorWindow(target)
+        self._editor.show()
+
+    def show_info(self, info: Info, title: str) -> None:
+        """Show a description that does not come from a file on disk."""
+        self._path = None
+        self._info = info
+        self.setWindowTitle(f"{title} — Sound Inspector")
+        self._populate(info)
+        self._stack.setCurrentIndex(1)
+        self._set_loaded(True)
+        self.statusBar().showMessage(title)
 
     def _show_message(self, text: str) -> None:
         if self._path is None:

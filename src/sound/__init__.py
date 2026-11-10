@@ -10,6 +10,7 @@ from ._sidecar import (
     dump_sidecar,
     load_sidecar,
     open_sound,
+    save_sidecar,
     sound_from_sidecar,
     write_sidecar,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "dump_sidecar",
     "load_sidecar",
     "open_sound",
+    "save_sidecar",
     "sound_from_sidecar",
     "write_sidecar",
 ]

@@ -27,7 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 sndfile = ["soundfile>=0.12"]
 sidecar = ["pyyaml>=6.0"]
-gui = ["PySide6>=6.6", "pyyaml>=6.0"]
+gui = ["PySide6>=6.6", "pyyaml>=6.0", "ruamel.yaml>=0.18"]
 test = [
     "pytest-cov>=3.0",
     "soundfile>=0.12",
@@ -38,6 +38,7 @@ dev = [
     "mypy>=1.11",
     "pre-commit>=3.7",
     "PySide6>=6.6",
+    "ruamel.yaml>=0.18",
     "pytest-cov>=3.0",
     "soundfile>=0.12",
     "pyyaml>=6.0",
@@ -45,6 +46,7 @@ dev = [
 
 [project.gui-scripts]
 sound-inspector = "soundgui.inspector:main"
+sound-editor = "soundgui.editor:main"
 
 [build-system]
 requires = ["setuptools"]
@@ -99,7 +101,7 @@ check_untyped_defs = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["soundfile", "yaml", "PySide6.*"]
+module = ["soundfile", "yaml", "PySide6.*", "ruamel.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
