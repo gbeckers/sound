@@ -1,0 +1,345 @@
+"""Sidecar schema, YAML handling, and opening recordings from sidecars."""
+
+from datetime import UTC, datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+from conftest import bext_chunk, ramp
+
+from sound import (
+    AudioFile,
+    Channel,
+    ChannelStackSound,
+    Extent,
+    Segment,
+    SegmentedSound,
+    Sidecar,
+    dump_sidecar,
+    load_sidecar,
+    open_sound,
+)
+
+pytest.importorskip("yaml")
+
+CEST = timezone(timedelta(hours=2))
+
+
+def write(tmp_path, text, name="rec.sound.yaml"):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+# --- schema -----------------------------------------------------------------
+
+
+def test_minimal():
+    sc = Sidecar.from_dict({"sound": 1, "segments": ["a.wav"]})
+    assert sc.segments == (Segment(("a.wav",)),)
+    assert sc.timing == "contiguous" and sc.samplerate is None
+
+
+def test_segment_forms():
+    sc = Sidecar.from_dict(
+        {
+            "sound": 1,
+            "segments": [
+                "a.wav",
+                ["b1.wav", "b2.wav"],
+                {"files": ["c1.wav", "c2.wav"], "start": "2025-05-04T04:10:00+02:00"},
+                {"files": "d.wav"},
+            ],
+        }
+    )
+    assert [s.files for s in sc.segments] == [
+        ("a.wav",),
+        ("b1.wav", "b2.wav"),
+        ("c1.wav", "c2.wav"),
+        ("d.wav",),
+    ]
+    assert sc.segments[2].start == datetime(2025, 5, 4, 4, 10, tzinfo=CEST)
+    assert sc.segments[0].start is None
+
+
+@pytest.mark.parametrize(
+    "data, message",
+    [
+        ({"segments": ["a.wav"]}, "missing the required key `sound`"),
+        ({"sound": 1}, "missing the required key `segments`"),
+        ({"sound": 2, "segments": ["a.wav"]}, "unsupported sidecar version"),
+        ({"sound": 1, "segments": ["a.wav"], "samplerates": 1}, "unknown key"),
+        ({"sound": 1, "segments": []}, "at least one segment"),
+        ({"sound": 1, "segments": "a.wav"}, "must be a list"),
+        ({"sound": 1, "segments": [[]]}, r"segments\[0\]"),
+        ({"sound": 1, "segments": [{"file": "a.wav"}]}, "unknown key"),
+        (
+            {"sound": 1, "segments": [{"start": "2025-05-04T04:10:00"}]},
+            "needs a `files`",
+        ),
+        ({"sound": 1, "segments": [{"files": "a.wav", "start": "noon"}]}, "ISO 8601"),
+        ({"sound": 1, "segments": ["a.wav"], "timing": "guess"}, "`timing`"),
+        ({"sound": 1, "segments": ["a.wav"], "samplerate": 0}, "`samplerate`"),
+        ({"sound": 1, "segments": ["a.wav"], "samplerate": "48k"}, "`samplerate`"),
+        ({"sound": 1, "segments": ["a.wav"], "fill": "zero"}, "`fill`"),
+        ({"sound": 1, "segments": ["a.wav"], "timezone": "Mars/Olympus"}, "timezone"),
+        ({"sound": 1, "segments": ["a.wav"], "channels": [{"scale": 2}]}, "`name`"),
+        (
+            {"sound": 1, "segments": ["a.wav"], "metadata": {"recordst": "x"}},
+            "unknown key",
+        ),
+        (
+            {
+                "sound": 1,
+                "segments": ["a.wav"],
+                "metadata": {"location": {"latitude": "N52"}},
+            },
+            "location.latitude",
+        ),
+        (
+            {
+                "sound": 1,
+                "start": "2025-05-04T04:10:00",
+                "segments": [{"files": "a.wav", "start": "2025-05-04T04:10:00"}],
+            },
+            "keep one",
+        ),
+    ],
+)
+def test_invalid(data, message):
+    with pytest.raises(ValueError, match=message):
+        Sidecar.from_dict(data)
+
+
+def test_round_trip_through_yaml(tmp_path):
+    sc = Sidecar(
+        segments=(
+            Segment(("a.wav",)),
+            Segment(("b1.wav", "b2.wav"), datetime(2025, 5, 4, 4, 10, tzinfo=CEST)),
+        ),
+        timing="embedded",
+        fill=0,
+        samplerate=47998.7,
+        timezone="Europe/Amsterdam",
+        channels=(Channel("left", 0.0012, "Pa"), Channel("right")),
+        metadata={"recordist": "Gabriël", "location": {"latitude": 52.45}},
+        usermetadata={"experiment": "playback-07", "trial": 3},
+    )
+    path = tmp_path / "x.sound.yaml"
+    dump_sidecar(sc, path)
+    assert load_sidecar(path) == sc
+
+
+# --- YAML handling ----------------------------------------------------------
+
+
+def test_yaml_values_are_not_mangled(tmp_path):
+    path = write(
+        tmp_path,
+        """
+sound: 1
+segments:
+  - files: a.wav
+    start: 2025-05-03 04:12:10.250+02:00
+samplerate: 47998.7
+fill: .nan
+usermetadata:
+  time_of_day: 14:12:10
+  answer: no
+  tag: 007
+  count: 12
+  ratio: 1e-3
+  flag: true
+""",
+    )
+    sc = load_sidecar(path)
+    assert sc.segments[0].start == datetime(2025, 5, 3, 4, 12, 10, 250000, tzinfo=CEST)
+    assert sc.samplerate == 47998.7 and np.isnan(sc.fill)
+    assert sc.usermetadata == {
+        "time_of_day": "14:12:10",
+        "answer": "no",
+        "tag": "007",
+        "count": 12,
+        "ratio": 0.001,
+        "flag": True,
+    }
+
+
+def test_bad_yaml_and_empty_file(tmp_path):
+    with pytest.raises(ValueError, match="not valid YAML"):
+        load_sidecar(write(tmp_path, "sound: [1"))
+    with pytest.raises(ValueError, match="is empty"):
+        load_sidecar(write(tmp_path, ""))
+    with pytest.raises(ValueError, match=r"rec\.sound\.yaml: unknown key"):
+        load_sidecar(write(tmp_path, "sound: 1\nsegments: [a.wav]\nsamplerates: 2\n"))
+
+
+# --- opening ----------------------------------------------------------------
+
+
+def test_plain_audio_file_without_sidecar(make_wav):
+    snd = open_sound(make_wav("a.wav", ramp(10)))
+    assert isinstance(snd, AudioFile) and snd.nframes == 10
+
+
+def test_single_file_with_overrides(make_wav, tmp_path):
+    wav = make_wav(
+        "rec.wav", ramp(48000, 2), extra=bext_chunk("2025-05-03", "04:12:10")
+    )
+    write(
+        tmp_path,
+        """
+sound: 1
+segments: [rec.wav]
+samplerate: 47998.7
+start: 2025-06-01T12:00:00
+timezone: Europe/Amsterdam
+channels:
+  - {name: left, scale: 0.0012, unit: Pa}
+  - right
+metadata:
+  recordist: Gabriël Beckers
+  location: {description: reed bed, latitude: 52.45, longitude: 5.36}
+usermetadata:
+  experiment: playback-07
+""",
+    )
+    for path in (wav, tmp_path / "rec.sound.yaml"):  # the sidecar is found either way
+        snd = open_sound(path, dtype="native")
+        assert isinstance(snd, AudioFile)
+        assert snd.samplerate == 47998.7 and snd.nominal_samplerate == 48000.0
+        assert snd.start_datetime == datetime(2025, 6, 1, 10, tzinfo=UTC)
+        assert snd.channels == (Channel("left", 0.0012, "Pa"), Channel("right"))
+        assert snd.metadata["recordist"] == "Gabriël Beckers"
+        assert snd.metadata["location"]["latitude"] == 52.45
+        assert snd.metadata["usermetadata"] == {"experiment": "playback-07"}
+        np.testing.assert_array_equal(snd.read_frames(5, 3), ramp(48000, 2)[5:8])
+
+
+def test_embedded_start_is_kept_when_not_overridden(make_wav, tmp_path):
+    make_wav("rec.wav", ramp(10), extra=bext_chunk("2025-05-03", "04:12:10"))
+    path = write(
+        tmp_path, "sound: 1\nsegments: [rec.wav]\ntimezone: Europe/Amsterdam\n"
+    )
+    assert open_sound(path).start_datetime == datetime(
+        2025, 5, 3, 2, 12, 10, tzinfo=UTC
+    )
+
+
+def test_time_split(make_wav, tmp_path):
+    make_wav("r1.wav", ramp(100), extra=bext_chunk("2025-05-03", "04:00:00"))
+    make_wav("r2.wav", ramp(50, 1, 100), extra=bext_chunk("2025-05-03", "04:00:07"))
+    snd = open_sound(
+        write(tmp_path, "sound: 1\nsegments: [r1.wav, r2.wav]\n"), dtype="native"
+    )
+    assert isinstance(snd, SegmentedSound)
+    assert snd.offsets == (0, 100)  # contiguous: r2's own timestamp is not used
+    assert snd.start_datetime == datetime(2025, 5, 3, 4, tzinfo=UTC)
+    assert snd.children[1].start_datetime == snd.datetime_at(100)
+    np.testing.assert_array_equal(snd.read_frames(), ramp(150))
+
+
+def test_channel_split(make_wav, tmp_path):
+    make_wav("a.wav", ramp(100))
+    make_wav("b.wav", ramp(100, 1, 500))
+    path = write(
+        tmp_path, "sound: 1\nsegments:\n  - [a.wav, b.wav]\nchannels: [A, B]\n"
+    )
+    snd = open_sound(path, dtype="native")
+    assert isinstance(snd, ChannelStackSound) and snd.channel_names == ("A", "B")
+    np.testing.assert_array_equal(snd.read_frames(0, 100, 1), ramp(100, 1, 500)[:, 0])
+
+
+def test_time_and_channel_split_with_a_gap(make_wav, tmp_path):
+    for name, first in (("1a", 0), ("1b", 1000), ("2a", 100), ("2b", 1100)):
+        make_wav(f"{name}.wav", ramp(100, 1, first), 1000)
+    path = write(
+        tmp_path,
+        """
+sound: 1
+start: 2025-05-03T04:00:00+02:00
+fill: 0
+segments:
+  - [1a.wav, 1b.wav]
+  - files: [2a.wav, 2b.wav]
+    start: 2025-05-03T04:00:02+02:00
+""",
+    )
+    snd = open_sound(path, dtype="native")
+    assert snd.nchannels == 2 and snd.offsets == (0, 2000)
+    assert snd.coverage == (Extent(0, 100), Extent(2000, 2100))
+    out = snd.read_frames(90, 1920)
+    assert out[:10, 1].tolist() == ramp(10, 1, 1090)[:, 0].tolist()
+    assert (out[10:1910] == 0).all()
+    assert out[1910:, 0].tolist() == ramp(10, 1, 100)[:, 0].tolist()
+
+
+def test_embedded_timing(make_wav, tmp_path):
+    for i, time in enumerate(["04:00:00", "04:00:30", "04:05:00"]):
+        make_wav(f"e{i}.wav", ramp(1000), 1000, extra=bext_chunk("2025-05-03", time))
+    path = write(
+        tmp_path, "sound: 1\ntiming: embedded\nsegments: [e0.wav, e1.wav, e2.wav]\n"
+    )
+    snd = open_sound(path)
+    assert snd.offsets == (0, 30_000, 300_000)
+    assert snd.duration == 301.0
+    with pytest.raises(ValueError, match="unrecorded"):
+        snd.read_frames(500, 1000)
+
+
+def test_embedded_timing_uses_the_overriding_samplerate(make_wav, tmp_path):
+    for i, time in enumerate(["04:00:00", "04:00:10"]):
+        make_wav(f"e{i}.wav", ramp(1000), 1000, extra=bext_chunk("2025-05-03", time))
+    path = write(
+        tmp_path,
+        "sound: 1\ntiming: embedded\nsamplerate: 1000.5\nsegments: [e0.wav, e1.wav]\n",
+    )
+    assert open_sound(path).offsets == (0, 10_005)
+
+
+def test_explicit_start_wins_over_embedded(make_wav, tmp_path):
+    for i, time in enumerate(["04:00:00", "04:00:30"]):
+        make_wav(f"e{i}.wav", ramp(1000), 1000, extra=bext_chunk("2025-05-03", time))
+    path = write(
+        tmp_path,
+        """
+sound: 1
+timing: embedded
+segments:
+  - e0.wav
+  - {files: e1.wav, start: 2025-05-03T04:00:40}
+""",
+    )
+    assert open_sound(path).offsets == (0, 40_000)
+
+
+@pytest.mark.parametrize(
+    "body, error, message",
+    [
+        ("segments: [a.wav, missing.wav]", FileNotFoundError, "missing.wav"),
+        ("segments:\n  - [a.wav, short.wav]", ValueError, r"segments\[0\]: nframes"),
+        ("segments: [a.wav, stereo.wav]", ValueError, "nchannels mismatch"),
+        ("segments: [a.wav]\nchannels: [x, y]", ValueError, "describes 2 channels"),
+        (
+            "timing: embedded\nsegments: [a.wav]",
+            ValueError,
+            "needs a timestamp in a.wav",
+        ),
+        (
+            "segments:\n  - a.wav\n  - {files: a.wav, start: 2025-05-03T04:00:00}",
+            ValueError,
+            "add a top-level `start`",
+        ),
+        (
+            "start: 2025-05-03T04:00:00\nsegments:\n  - a.wav\n"
+            "  - {files: a.wav, start: 2025-05-03T04:00:00.05}",
+            ValueError,
+            "starts 50 frames before",
+        ),
+    ],
+)
+def test_files_that_do_not_fit(make_wav, tmp_path, body, error, message):
+    make_wav("a.wav", ramp(100), 1000)
+    make_wav("short.wav", ramp(90), 1000)
+    make_wav("stereo.wav", ramp(100, 2), 1000)
+    with pytest.raises(error, match=message):
+        open_sound(write(tmp_path, f"sound: 1\n{body}\n"))

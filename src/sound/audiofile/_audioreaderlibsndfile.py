@@ -1,0 +1,143 @@
+"""Reader backed by libsndfile via the optional ``soundfile`` package.
+
+This is the fallback path used by :class:`~sound.AudioFile` for audio files
+that :mod:`._audioreaderpcm` cannot decode — either non-WAVE containers (FLAC,
+OGG, MP3, …) or WAVE files using a codec other than PCM / IEEE float.
+
+The ``soundfile`` package is an optional dependency. Install it with
+``pip install sound[sndfile]`` to enable this reader.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ._audioreaderpcm import validate_dtype
+
+_INSTALL_MSG = (
+    "Reading this file requires the optional 'soundfile' library. "
+    "Install with: pip install sound[sndfile]"
+)
+
+# When dtype="native", map the file's libsndfile subtype to one of the four
+# dtypes that libsndfile actually supports reading into. Subtypes not listed
+# (compressed codecs like ALAW/ULAW/MPEG/VORBIS/OPUS, etc.) fall back to
+# float32 — they have no meaningful integer representation.
+_NATIVE_SUBTYPE_MAP = {
+    "PCM_S8": "int16",
+    "PCM_U8": "int16",
+    "PCM_16": "int16",
+    "PCM_24": "int32",
+    "PCM_32": "int32",
+    "FLOAT": "float32",
+    "DOUBLE": "float64",
+}
+
+
+class SoundFileReader:
+    """Seekable wrapper over :class:`soundfile.SoundFile`.
+
+    ``soundfile`` is imported lazily so that simply importing this module
+    does not require the optional dependency. The actual import happens in
+    ``__init__``; missing the library raises an :class:`ImportError` with
+    an installation hint.
+
+    Sample data is decoded to ``dtype`` on every read. ``dtype`` may be
+    ``"float32"`` (default), ``"float64"``, ``"int16"``, ``"int32"``, or
+    ``"native"`` — the last resolves to the libsndfile-supported dtype
+    closest to the file's own subtype (e.g. PCM_16 → int16, PCM_24 → int32,
+    FLOAT → float32, DOUBLE → float64); compressed subtypes fall back to
+    float32. ``dtype`` after construction always reports the resolved
+    concrete dtype.
+
+    Unlike the native reader this one keeps the file open until
+    :meth:`close` is called.
+    """
+
+    def __init__(self, path: str | Path, dtype: str = "float32") -> None:
+        validate_dtype(dtype)
+        try:
+            import soundfile as _sf
+        except ImportError as e:
+            raise ImportError(_INSTALL_MSG) from e
+        self._path = Path(path)
+        self._sf: Any = _sf.SoundFile(str(self._path), mode="r")
+        self._nframes = len(self._sf)
+        self._nchannels = self._sf.channels
+        self._samplerate = self._sf.samplerate
+        self._encoding = f"{self._sf.format}/{self._sf.subtype}"
+        if dtype == "native":
+            dtype = _NATIVE_SUBTYPE_MAP.get(self._sf.subtype, "float32")
+        self._dtype_str = dtype
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def samplerate(self) -> int:
+        return self._samplerate
+
+    @property
+    def nchannels(self) -> int:
+        return self._nchannels
+
+    @property
+    def nframes(self) -> int:
+        return self._nframes
+
+    @property
+    def dtype(self) -> np.dtype:
+        return np.dtype(self._dtype_str)
+
+    @property
+    def encoding(self) -> str:
+        """`"<container>/<codec>"` (e.g. `"FLAC/PCM_16"`, `"WAV/ALAW"`)."""
+        return self._encoding
+
+    @property
+    def tags(self) -> dict[str, str]:
+        """String tags that libsndfile exposes (title, comment, date, …)."""
+        tags = {}
+        for name in ("title", "comment", "copyright", "software", "artist", "date"):
+            value = getattr(self._sf, name, None)
+            if value:
+                tags[name] = value
+        return tags
+
+    def read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
+        """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
+        if self._sf is None:
+            raise ValueError(f"{self._path} is closed")
+        self._sf.seek(start)
+        arr = self._sf.read(frames=stop - start, dtype=self._dtype_str, always_2d=True)
+        if arr.shape[0] != stop - start:
+            raise EOFError(f"could not read frames [{start}, {stop}) from {self._path}")
+        return arr if channels is None else arr[:, channels]
+
+    def close(self) -> None:
+        if self._sf is not None:
+            self._sf.close()
+            self._sf = None
+
+    def __enter__(self) -> SoundFileReader:
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()
+
+    def __repr__(self) -> str:
+        return (
+            f"<{self.__class__.__name__}: "
+            f"{self._nframes} frames, "
+            f"{self._nchannels} channels, "
+            f"{self._encoding}>"
+        )

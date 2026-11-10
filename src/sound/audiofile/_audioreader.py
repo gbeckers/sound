@@ -1,0 +1,230 @@
+""":class:`AudioFile` — one audio file as a :class:`~sound.Sound`."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import numpy as np
+
+from .._sound import Channel, Sound
+from ._audioreaderpcm import (
+    NativePCMReader,
+    SamplesReader,
+    WAVEFmtUnsupportedError,
+    _resolve_nativesampleformat,
+    validate_dtype,
+)
+from ._metadata import AudioMetadata, harvest_metadata
+from ._riffwave import RIFFWAVEError, RIFFWAVEMetaData
+
+# Embedded field → key in :attr:`Sound.metadata`.
+_DESCRIPTIVE_FIELDS = (
+    ("description", "description"),
+    ("artist", "recordist"),
+    ("device_model", "recorder"),
+    ("comment", "notes"),
+    ("copyright", "copyright"),
+)
+
+
+def as_tzinfo(timezone: dt.tzinfo | str | None) -> dt.tzinfo:
+    """Turn an IANA name or ``None`` (UTC) into a ``tzinfo``."""
+    if timezone is None:
+        return dt.UTC
+    if isinstance(timezone, dt.tzinfo):
+        return timezone
+    try:
+        return ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise ValueError(
+            f"unknown timezone {timezone!r}; expected an IANA name "
+            f"like 'Europe/Amsterdam' or 'UTC'"
+        ) from e
+
+
+def _embedded_start(
+    metadata: AudioMetadata, nominal_samplerate: float
+) -> tuple[dt.datetime | None, str | None]:
+    """Naive start time that the file states for its first frame, and its source.
+
+    Only sources that carry a time of day count (bext, olym). For bext, the
+    ``timereference`` field (samples since midnight) gives sub-second
+    precision; it is used when it agrees with the origination time to within
+    a second, because some recorders put unrelated timecode there.
+    """
+    start = metadata.recording_datetime
+    source = metadata.sources.get("recording_datetime")
+    if start is None or source not in ("bext", "olym"):
+        return None, None
+    timeref = metadata.time_reference_samples
+    if source == "bext" and timeref:
+        midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        seconds = timeref / nominal_samplerate
+        if abs(seconds - (start - midnight).total_seconds()) < 1.0:
+            return midnight + dt.timedelta(seconds=seconds), "bext/timereference"
+    return start, source
+
+
+class AudioFile(Sound):
+    """One audio file, read on demand.
+
+    Uncompressed WAVE (RIFF, RF64, BW64; PCM or IEEE float) is decoded
+    natively. Anything else is handed to libsndfile through the optional
+    ``soundfile`` package.
+
+    Parameters
+    ----------
+    path :
+        The audio file.
+    dtype :
+        Dtype of the arrays that reads return. ``"float32"`` (default) and
+        ``"float64"`` are normalized to [-1, 1]; ``"int16"`` and ``"int32"``
+        use the full integer range; ``"native"`` returns samples as stored
+        (24-bit PCM sign-extended into int32).
+    samplerate :
+        Overrides the rate in the file header, e.g. with a measured value.
+    start_datetime :
+        Overrides the embedded time of the first frame. A naive value is
+        interpreted in ``timezone``.
+    timezone :
+        ``tzinfo`` or IANA name applied to naive timestamps, which is what
+        audio files contain. Defaults to UTC.
+    channels :
+        One :class:`~sound.Channel` or name per channel.
+    metadata :
+        Entries that override the descriptive metadata found in the file.
+    datachunkindex :
+        Which ``data`` chunk to read, for the rare WAVE file with several.
+
+    Attributes
+    ----------
+    sources :
+        Where ``samplerate`` and ``start_datetime`` came from: a chunk name
+        such as ``"fmt"`` or ``"bext/timereference"``, or ``"override"``.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        dtype: str = "float32",
+        samplerate: float | None = None,
+        start_datetime: dt.datetime | None = None,
+        timezone: dt.tzinfo | str | None = None,
+        channels: Sequence[Channel | str] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        datachunkindex: int = 0,
+    ) -> None:
+        validate_dtype(dtype)
+        self._path = Path(path)
+        self._riff: RIFFWAVEMetaData | None = None
+        self._reader: SamplesReader
+        tags: dict[str, str] = {}
+        try:
+            self._riff = riff = RIFFWAVEMetaData(self._path)
+            sampledtype, is_int24 = _resolve_nativesampleformat(riff.fmt)
+            if "data" not in riff.chunkindex:
+                raise RIFFWAVEError(f"{self._path} has no 'data' chunk")
+            datachunk = riff.chunkindex["data"][datachunkindex]
+            self._reader = NativePCMReader(
+                self._path,
+                offset=datachunk.bodyoffset,
+                size=datachunk.bodysize,
+                sampledtype=sampledtype,
+                is_int24=is_int24,
+                nchannels=riff.fmt.nchannels,
+                samplerate=riff.fmt.samplerate,
+                dtype=dtype,
+            )
+            samplerate_source = "fmt"
+        except (RIFFWAVEError, WAVEFmtUnsupportedError) as native_error:
+            # Not a WAVE file, or a WAVE codec we do not decode ourselves.
+            from ._audioreaderlibsndfile import SoundFileReader
+
+            try:
+                sndfile = SoundFileReader(self._path, dtype=dtype)
+            except ImportError:
+                raise
+            except Exception as e:
+                raise ValueError(
+                    f"cannot read {self._path} as audio: {native_error}; "
+                    f"libsndfile: {e}"
+                ) from e
+            self._reader = sndfile
+            tags = sndfile.tags
+            samplerate_source = "sndfile"
+
+        reader = self._reader
+        self._nominal_samplerate = float(reader.samplerate)
+        self._embedded = harvest_metadata(self._riff, tags)
+        tz = as_tzinfo(timezone)
+        sources = {"samplerate": samplerate_source}
+        if samplerate is not None:
+            sources["samplerate"] = "override"
+        if start_datetime is not None:
+            sources["start_datetime"] = "override"
+        else:
+            start_datetime, source = _embedded_start(
+                self._embedded, self._nominal_samplerate
+            )
+            if source is not None:
+                sources["start_datetime"] = source
+        if start_datetime is not None and start_datetime.tzinfo is None:
+            start_datetime = start_datetime.replace(tzinfo=tz)
+        self.sources: Mapping[str, str] = sources
+
+        descriptive = {
+            key: value
+            for field, key in _DESCRIPTIVE_FIELDS
+            if (value := getattr(self._embedded, field)) is not None
+        }
+        descriptive.update(metadata or {})
+        super().__init__(
+            samplerate=self._nominal_samplerate if samplerate is None else samplerate,
+            nframes=reader.nframes,
+            nchannels=reader.nchannels,
+            dtype=reader.dtype,
+            start_datetime=start_datetime,
+            channels=channels,
+            metadata=descriptive,
+        )
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def encoding(self) -> str:
+        """``"<container>/<codec>"``, e.g. ``"WAVE/PCM_24"`` or ``"FLAC/PCM_16"``."""
+        return self._reader.encoding
+
+    @property
+    def nominal_samplerate(self) -> float:
+        """The sample rate stated in the file header, whatever the override."""
+        return self._nominal_samplerate
+
+    @property
+    def embedded_metadata(self) -> AudioMetadata:
+        """What the file says about itself (bext, olym, LIST-INFO, PEAK, tags)."""
+        return self._embedded
+
+    @property
+    def riff(self) -> RIFFWAVEMetaData | None:
+        """Chunk-level access for WAVE files; ``None`` for other containers."""
+        return self._riff
+
+    def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
+        return self._reader.read(start, stop, channels)
+
+    def close(self) -> None:
+        self._reader.close()
+
+    def __repr__(self) -> str:
+        return (
+            f"<AudioFile {self._path.name!r}: {self.nframes} frames, "
+            f"{self.nchannels} ch, {self.samplerate:g} Hz, {self.encoding}>"
+        )

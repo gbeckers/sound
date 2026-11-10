@@ -1,0 +1,598 @@
+"""Sidecar files — a YAML description of one recording.
+
+A sidecar says which audio files make up a recording and how they sit on its
+timeline, and it overrides what the files say about themselves: sample rate,
+start time, channel descriptions and descriptive metadata. By convention it is
+named ``<stem>.sound.yaml`` and lives next to the audio; paths in it are
+relative to its own directory.
+
+Schema (version 1)::
+
+    sound: 1                      # schema version, required
+
+    segments:                     # required, at least one, in time order
+      - [day1_001_A.wav, day1_001_B.wav]    # two files, channels stacked
+      - [day1_002_A.wav, day1_002_B.wav]    # no start: abuts the previous one
+      - files: [day2_001_A.wav, day2_001_B.wav]
+        start: 2025-05-04T04:10:00+02:00    # explicit start: a gap may precede
+
+    timing: contiguous            # contiguous (default) | embedded
+    fill: 0                       # value for gap frames; omit: gap reads raise
+
+    samplerate: 47998.7           # Hz; replaces the rate in the file headers
+    start: 2025-05-03T04:12:10.250+02:00    # time of frame 0
+    timezone: Europe/Amsterdam    # applied to timestamps without an offset
+    channels:                     # one entry per channel
+      - name: left
+        scale: 0.0012             # normalized sample × scale = value in unit
+        unit: Pa
+      - right                     # just a name
+
+    metadata:                     # known keys only
+      recordist: ...
+      description: ...
+      location: {description: ..., latitude: ..., longitude: ..., elevation: ...}
+      recorder: ...
+      microphones: [...]
+      technique: ...
+      notes: ...
+      copyright: ...
+    usermetadata:                 # free-form, never validated
+      anything: goes
+
+A segment is one or more simultaneous files whose channels are stacked. It is
+written as a file name, a list of file names, or a mapping with ``files`` and
+an optional ``start``. Where a segment sits on the timeline is decided by the
+first of these that applies:
+
+1. its own ``start``;
+2. with ``timing: embedded``, the timestamp embedded in its first file;
+3. otherwise it directly follows the previous segment.
+
+Top-level ``start`` is the start of the first segment. Unknown keys raise, so
+a typo such as ``samplerates`` is not silently ignored.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+from ._channel_stack import ChannelStackSound
+from ._segmented import SegmentedSound
+from ._sound import Channel, Sound
+from .audiofile._audioreader import AudioFile, as_tzinfo
+
+SCHEMA_VERSION: Final = 1
+SIDECAR_SUFFIX: Final = ".sound.yaml"
+
+TIMING_CONTIGUOUS: Final = "contiguous"
+TIMING_EMBEDDED: Final = "embedded"
+
+_TOP_KEYS: Final = frozenset(
+    {
+        "sound",
+        "segments",
+        "timing",
+        "fill",
+        "samplerate",
+        "start",
+        "timezone",
+        "channels",
+        "metadata",
+        "usermetadata",
+    }
+)
+_METADATA_TYPES: Final[dict[str, type | tuple[type, ...]]] = {
+    "recordist": str,
+    "description": str,
+    "location": Mapping,
+    "recorder": str,
+    "microphones": Sequence,
+    "technique": str,
+    "notes": str,
+    "copyright": str,
+}
+_LOCATION_TYPES: Final[dict[str, type | tuple[type, ...]]] = {
+    "description": str,
+    "latitude": (int, float),
+    "longitude": (int, float),
+    "elevation": (int, float),
+}
+
+
+def _is_number(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _check_keys(where: str, data: Mapping[str, Any], allowed: Sequence[str]) -> None:
+    unknown = set(data) - set(allowed)
+    if unknown:
+        raise ValueError(
+            f"unknown key(s) in {where}: {sorted(map(str, unknown))}. "
+            f"Allowed: {sorted(allowed)}"
+        )
+
+
+def _parse_datetime(where: str, value: Any) -> dt.datetime:
+    if isinstance(value, dt.datetime):
+        return value
+    if isinstance(value, str):
+        with suppress(ValueError):
+            return dt.datetime.fromisoformat(value)
+    raise ValueError(
+        f"`{where}` must be an ISO 8601 date and time such as "
+        f"2025-05-03T04:12:10+02:00; got {value!r}"
+    )
+
+
+@dataclass(frozen=True)
+class Segment:
+    """Simultaneous files and, optionally, when they start."""
+
+    files: tuple[str, ...]
+    start: dt.datetime | None = None
+
+    @classmethod
+    def _from_item(cls, i: int, item: Any) -> Segment:
+        where = f"segments[{i}]"
+        start = None
+        if isinstance(item, Mapping):
+            _check_keys(where, item, ("files", "start"))
+            if "files" not in item:
+                raise ValueError(f"`{where}` needs a `files` entry")
+            if item.get("start") is not None:
+                start = _parse_datetime(f"{where}.start", item["start"])
+            item = item["files"]
+        if isinstance(item, str):
+            item = [item]
+        if (
+            not isinstance(item, Sequence)
+            or not item
+            or not all(isinstance(f, str) and f for f in item)
+        ):
+            raise ValueError(
+                f"`{where}` must be a file name, a list of file names, or a "
+                f"mapping with `files`; got {item!r}"
+            )
+        return cls(tuple(item), start)
+
+    def _to_item(self) -> Any:
+        files: Any = self.files[0] if len(self.files) == 1 else list(self.files)
+        if self.start is None:
+            return files
+        return {"files": list(self.files), "start": self.start.isoformat()}
+
+
+def _parse_channel(i: int, item: Any) -> Channel:
+    where = f"channels[{i}]"
+    if isinstance(item, str):
+        return Channel(item)
+    if not isinstance(item, Mapping):
+        raise ValueError(f"`{where}` must be a name or a mapping; got {item!r}")
+    _check_keys(where, item, ("name", "scale", "unit"))
+    name, scale, unit = item.get("name"), item.get("scale"), item.get("unit")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"`{where}` needs a `name`")
+    if scale is not None and not _is_number(scale):
+        raise ValueError(f"`{where}.scale` must be a number; got {scale!r}")
+    if unit is not None and not isinstance(unit, str):
+        raise ValueError(f"`{where}.unit` must be a string; got {unit!r}")
+    return Channel(name, None if scale is None else float(scale), unit)
+
+
+def _check_types(
+    where: str, data: Any, types: Mapping[str, type | tuple[type, ...]]
+) -> dict[str, Any]:
+    if not isinstance(data, Mapping):
+        raise ValueError(f"`{where}` must be a mapping; got {data!r}")
+    _check_keys(where, data, tuple(types))
+    for key, value in data.items():
+        if isinstance(value, bool) or not isinstance(value, types[key]):
+            raise ValueError(f"`{where}.{key}` has the wrong type: {value!r}")
+    return dict(data)
+
+
+@dataclass(frozen=True)
+class Sidecar:
+    """A parsed and validated sidecar.
+
+    Build one from YAML with :func:`load_sidecar`, from a plain mapping with
+    :meth:`from_dict`, or directly. Timestamps without a UTC offset are
+    interpreted in ``timezone`` (UTC if that is ``None``) when the recording
+    is opened.
+    """
+
+    segments: tuple[Segment, ...]
+    timing: str = TIMING_CONTIGUOUS
+    fill: float | None = None
+    samplerate: float | None = None
+    start: dt.datetime | None = None
+    timezone: str | None = None
+    channels: tuple[Channel, ...] | None = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+    usermetadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.segments:
+            raise ValueError("a sidecar needs at least one segment")
+        if self.timing not in (TIMING_CONTIGUOUS, TIMING_EMBEDDED):
+            raise ValueError(
+                f"`timing` must be {TIMING_CONTIGUOUS!r} or {TIMING_EMBEDDED!r}; "
+                f"got {self.timing!r}"
+            )
+        if self.start is not None and self.segments[0].start is not None:
+            raise ValueError(
+                "`start` and `segments[0].start` both give the start of the "
+                "recording; keep one"
+            )
+        if self.samplerate is not None and not (
+            _is_number(self.samplerate) and 0 < self.samplerate < float("inf")
+        ):
+            raise ValueError(
+                f"`samplerate` must be a positive number; got {self.samplerate!r}"
+            )
+        if self.fill is not None and not _is_number(self.fill):
+            raise ValueError(f"`fill` must be a number; got {self.fill!r}")
+        if self.timezone is not None:
+            as_tzinfo(self.timezone)
+        metadata = _check_types("metadata", self.metadata, _METADATA_TYPES)
+        if "location" in metadata:
+            _check_types("metadata.location", metadata["location"], _LOCATION_TYPES)
+        if not isinstance(self.usermetadata, Mapping):
+            raise ValueError("`usermetadata` must be a mapping")
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Sidecar:
+        """Validate ``data`` against the schema and build a :class:`Sidecar`.
+
+        Raises
+        ------
+        ValueError
+            A required key is missing, a key is unknown, the schema version
+            is not supported, or a value has the wrong form.
+        """
+        if not isinstance(data, Mapping):
+            raise ValueError(
+                f"sidecar data must be a mapping; got {type(data).__name__}"
+            )
+        _check_keys("sidecar", data, tuple(_TOP_KEYS))
+        for key in ("sound", "segments"):
+            if key not in data:
+                raise ValueError(f"sidecar is missing the required key `{key}`")
+        if data["sound"] != SCHEMA_VERSION:
+            raise ValueError(
+                f"unsupported sidecar version: {data['sound']!r}. This version "
+                f"of `sound` reads version {SCHEMA_VERSION}."
+            )
+        raw_segments = data["segments"]
+        if isinstance(raw_segments, (str, Mapping)) or not isinstance(
+            raw_segments, Sequence
+        ):
+            raise ValueError("`segments` must be a list")
+        channels = data.get("channels")
+        if channels is not None:
+            if isinstance(channels, (str, Mapping)) or not isinstance(
+                channels, Sequence
+            ):
+                raise ValueError("`channels` must be a list")
+            channels = tuple(_parse_channel(i, c) for i, c in enumerate(channels))
+        timezone = data.get("timezone")
+        if timezone is not None and not isinstance(timezone, str):
+            raise ValueError(f"`timezone` must be an IANA name; got {timezone!r}")
+        start = data.get("start")
+        return cls(
+            segments=tuple(
+                Segment._from_item(i, s) for i, s in enumerate(raw_segments)
+            ),
+            timing=data.get("timing", TIMING_CONTIGUOUS),
+            fill=data.get("fill"),
+            samplerate=data.get("samplerate"),
+            start=None if start is None else _parse_datetime("start", start),
+            timezone=timezone,
+            channels=channels,
+            metadata=data.get("metadata") or {},
+            usermetadata=data.get("usermetadata") or {},
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """The sidecar as plain data, with unset fields left out."""
+        data: dict[str, Any] = {
+            "sound": SCHEMA_VERSION,
+            "segments": [s._to_item() for s in self.segments],
+        }
+        if self.timing != TIMING_CONTIGUOUS:
+            data["timing"] = self.timing
+        if self.fill is not None:
+            data["fill"] = self.fill
+        if self.samplerate is not None:
+            data["samplerate"] = self.samplerate
+        if self.start is not None:
+            data["start"] = self.start.isoformat()
+        if self.timezone is not None:
+            data["timezone"] = self.timezone
+        if self.channels is not None:
+            data["channels"] = [
+                c.name
+                if c.scale is None and c.unit is None
+                else {
+                    k: v
+                    for k, v in (("name", c.name), ("scale", c.scale), ("unit", c.unit))
+                    if v is not None
+                }
+                for c in self.channels
+            ]
+        if self.metadata:
+            data["metadata"] = dict(self.metadata)
+        if self.usermetadata:
+            data["usermetadata"] = dict(self.usermetadata)
+        return data
+
+
+# ---------------------------------------------------------------------------
+# YAML I/O
+# ---------------------------------------------------------------------------
+
+
+def _import_yaml() -> Any:
+    try:
+        import yaml
+    except ImportError as e:
+        raise ImportError(
+            "PyYAML is required to read or write sidecar files. "
+            "Install with: pip install sound[sidecar]"
+        ) from e
+    return yaml
+
+
+def _strict_loader() -> Any:
+    """A YAML loader without the implicit conversions that corrupt sidecars.
+
+    PyYAML follows YAML 1.1, which turns ``14:12:10`` into the integer 51130,
+    ``no`` into ``False`` and ``007`` into 7, and builds datetimes itself.
+    Here only plain decimal numbers, ``true``/``false`` and ``null`` are
+    converted; everything else stays text, and timestamps are parsed by
+    :class:`Sidecar`.
+    """
+    yaml = _import_yaml()
+
+    class StrictLoader(yaml.SafeLoader):  # type: ignore[name-defined]
+        pass
+
+    replaced = {
+        f"tag:yaml.org,2002:{name}" for name in ("timestamp", "int", "float", "bool")
+    }
+    StrictLoader.yaml_implicit_resolvers = {
+        first: [(tag, regexp) for tag, regexp in resolvers if tag not in replaced]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    StrictLoader.add_implicit_resolver(
+        "tag:yaml.org,2002:bool",
+        re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+        list("tTfF"),
+    )
+    StrictLoader.add_implicit_resolver(
+        "tag:yaml.org,2002:int",
+        re.compile(r"^[-+]?(?:0|[1-9][0-9]*)$"),
+        list("-+0123456789"),
+    )
+    StrictLoader.add_implicit_resolver(
+        "tag:yaml.org,2002:float",
+        re.compile(
+            r"""^(?:[-+]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+(?=[eE]))(?:[eE][-+]?[0-9]+)?
+                |[-+]?\.(?:inf|Inf|INF)
+                |\.(?:nan|NaN|NAN))$""",
+            re.VERBOSE,
+        ),
+        list("-+0123456789."),
+    )
+    return StrictLoader
+
+
+def load_sidecar(path: str | Path) -> Sidecar:
+    """Read and validate a sidecar file.
+
+    Raises
+    ------
+    FileNotFoundError
+        ``path`` does not exist.
+    ImportError
+        PyYAML is not installed.
+    ValueError
+        The file is not valid YAML or does not follow the schema.
+    """
+    yaml = _import_yaml()
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    try:
+        data = yaml.load(text, Loader=_strict_loader())
+    except yaml.YAMLError as e:
+        raise ValueError(f"sidecar {path} is not valid YAML: {e}") from e
+    if data is None:
+        raise ValueError(f"sidecar {path} is empty")
+    try:
+        return Sidecar.from_dict(data)
+    except ValueError as e:
+        raise ValueError(f"sidecar {path}: {e}") from e
+
+
+def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
+    """Write ``sidecar`` to ``path`` as YAML.
+
+    Meant for generating a new sidecar. PyYAML does not keep comments, so
+    loading a hand-edited sidecar and dumping it again loses them.
+    """
+    yaml = _import_yaml()
+    Path(path).write_text(
+        yaml.safe_dump(
+            sidecar.to_dict(),
+            sort_keys=False,
+            default_flow_style=False,
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Opening a recording
+# ---------------------------------------------------------------------------
+
+
+def sound_from_sidecar(
+    sidecar: Sidecar, directory: str | Path, *, dtype: str = "float32"
+) -> Sound:
+    """Open the recording that ``sidecar`` describes.
+
+    Parameters
+    ----------
+    sidecar :
+        The description.
+    directory :
+        Directory that relative file paths are resolved against.
+    dtype :
+        Passed to every :class:`~sound.AudioFile`.
+
+    Returns
+    -------
+    A :class:`~sound.SegmentedSound` of segments, each an
+    :class:`~sound.AudioFile` or, for several files, a
+    :class:`~sound.ChannelStackSound`. A recording that is one segment is
+    returned as that segment itself.
+
+    Raises
+    ------
+    FileNotFoundError
+        A listed file does not exist.
+    ValueError
+        The files do not fit together as described.
+    """
+    directory = Path(directory)
+    tz = as_tzinfo(sidecar.timezone)
+
+    def aware(when: dt.datetime | None) -> dt.datetime | None:
+        if when is not None and when.tzinfo is None:
+            return when.replace(tzinfo=tz)
+        return when
+
+    opened: list[Sound] = []
+    try:
+        segments: list[Sound] = []
+        starts: list[dt.datetime | None] = []
+        for i, segment in enumerate(sidecar.segments):
+            files: list[Sound] = []
+            for name in segment.files:
+                path = directory / name
+                if not path.exists():
+                    raise FileNotFoundError(f"sidecar lists a missing file: {path}")
+                audio = AudioFile(
+                    path, dtype=dtype, samplerate=sidecar.samplerate, timezone=tz
+                )
+                opened.append(audio)
+                files.append(audio)
+            explicit = aware(segment.start)
+            if i == 0 and sidecar.start is not None:
+                explicit = aware(sidecar.start)
+            embedded = files[0].start_datetime
+            start: dt.datetime | None
+            if explicit is not None:
+                start = explicit
+            elif sidecar.timing == TIMING_EMBEDDED or i == 0:
+                start = embedded
+            else:
+                start = None
+            if start is None and sidecar.timing == TIMING_EMBEDDED:
+                raise ValueError(
+                    f"`timing: embedded` needs a timestamp in {segment.files[0]}, "
+                    f"which has none; give segments[{i}] a `start`"
+                )
+            starts.append(start)
+            try:
+                if len(files) == 1:
+                    segments.append(files[0])
+                else:
+                    segments.append(ChannelStackSound(files))
+            except ValueError as e:
+                raise ValueError(f"segments[{i}]: {e}") from e
+
+        anchor = starts[0]
+        samplerate = segments[0].samplerate
+        offsets = [0]
+        for i in range(1, len(segments)):
+            previous_end = offsets[-1] + segments[i - 1].nframes
+            start = starts[i]
+            if start is None:
+                offsets.append(previous_end)
+                continue
+            if anchor is None:
+                raise ValueError(
+                    f"segments[{i}] has a start time but the recording has "
+                    f"none; add a top-level `start`"
+                )
+            offset = round((start - anchor) / dt.timedelta(seconds=1) * samplerate)
+            if offset < previous_end:
+                raise ValueError(
+                    f"segments[{i}] ({sidecar.segments[i].files[0]}) starts "
+                    f"{previous_end - offset} frames before segments[{i - 1}] "
+                    f"ends; correct its `start`"
+                )
+            offsets.append(offset)
+
+        sound: Sound
+        if len(segments) == 1:
+            sound = segments[0]
+        else:
+            sound = SegmentedSound(segments, offsets, fill=sidecar.fill)
+        if sidecar.channels is not None and len(sidecar.channels) != sound.nchannels:
+            raise ValueError(
+                f"`channels` describes {len(sidecar.channels)} channels but "
+                f"the recording has {sound.nchannels}"
+            )
+        metadata = dict(opened[0].metadata)
+        metadata.update(sidecar.metadata)
+        if sidecar.usermetadata:
+            metadata["usermetadata"] = dict(sidecar.usermetadata)
+        # Every segment gets the time that its place on the timeline implies,
+        # which is not necessarily what its file says.
+        for segment_sound, offset in zip(segments, offsets, strict=True):
+            segment_sound._start_datetime = (
+                None
+                if anchor is None
+                else anchor + dt.timedelta(seconds=offset / samplerate)
+            )
+        sound._start_datetime = anchor
+        sound._set_description(channels=sidecar.channels, metadata=metadata)
+        return sound
+    except Exception:
+        for s in opened:
+            with suppress(Exception):
+                s.close()
+        raise
+
+
+def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
+    """Open a recording from a sidecar or from a single audio file.
+
+    A ``.yaml`` / ``.yml`` path is read as a sidecar. For any other path, the
+    sidecar ``<stem>.sound.yaml`` next to it is used if it exists; otherwise
+    the file is opened on its own as an :class:`~sound.AudioFile`.
+
+    Parameters
+    ----------
+    path :
+        Sidecar or audio file.
+    dtype :
+        Dtype of the arrays that reads return; see :class:`~sound.AudioFile`.
+    """
+    path = Path(path)
+    if path.suffix.lower() not in (".yaml", ".yml"):
+        sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
+        if not sidecar_path.exists():
+            return AudioFile(path, dtype=dtype)
+        path = sidecar_path
+    return sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)

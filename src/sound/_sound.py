@@ -1,0 +1,356 @@
+"""The :class:`Sound` base class — the shared interface for audio sources.
+
+A :class:`Sound` is a rectangular, lazily read array of
+``nframes × nchannels`` samples with one sample rate and, optionally, a
+wall-clock anchor for frame 0.
+
+Frames are the canonical unit: every position inside the library is an integer
+frame index, and seconds or datetimes are converted at the API edge.
+``samplerate`` is a float, so a measured rate such as 47998.7 Hz can replace
+the nominal one from a file header. ``start_datetime`` is a tz-aware
+:class:`~datetime.datetime` or ``None``; its microsecond resolution limits only
+how precisely the anchor is stated, because no internal arithmetic goes through
+datetimes.
+
+A subclass passes its invariants to :meth:`Sound.__init__` and implements one
+method, :meth:`Sound._read`. Everything else is written once here, so bounds
+behaviour is the same for every kind of Sound: out-of-range reads raise and
+nothing is silently clamped.
+"""
+
+from __future__ import annotations
+
+import math
+from abc import ABC, abstractmethod
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from types import MappingProxyType
+from typing import Any, Self
+
+import numpy as np
+
+from ._channels import ChannelSelector, normalize_channels
+
+_ONE_SECOND = timedelta(seconds=1)
+
+
+@dataclass(frozen=True)
+class Extent:
+    """A half-open range of frames, ``[start, stop)``, that holds real samples."""
+
+    start: int
+    stop: int
+
+
+@dataclass(frozen=True)
+class Channel:
+    """Description of one channel.
+
+    ``scale`` converts a full-scale-normalized sample to a physical value:
+    ``sample × scale`` is in ``unit``. Reads do not apply it.
+    """
+
+    name: str
+    scale: float | None = None
+    unit: str | None = None
+
+
+def _as_channels(
+    channels: Sequence[Channel | str] | None, nchannels: int
+) -> tuple[Channel, ...]:
+    if channels is None:
+        return tuple(Channel(f"ch{i}") for i in range(nchannels))
+    result = tuple(Channel(c) if isinstance(c, str) else c for c in channels)
+    if len(result) != nchannels:
+        raise ValueError(f"{len(result)} channel descriptions for {nchannels} channels")
+    return result
+
+
+class Sound(ABC):
+    """Random-access audio with one sample rate and an optional time anchor.
+
+    Parameters
+    ----------
+    samplerate :
+        Frames per second. Any positive, finite number.
+    nframes :
+        Total number of frames, gaps included.
+    nchannels :
+        Number of channels.
+    dtype :
+        Dtype of the arrays that reads return.
+    start_datetime :
+        Wall-clock time of frame 0. Must be tz-aware when given.
+    channels :
+        One :class:`Channel` (or just a name) per channel. Defaults to
+        ``ch0``, ``ch1``, ….
+    metadata :
+        Descriptive metadata; see :attr:`metadata`.
+    """
+
+    def __init__(
+        self,
+        *,
+        samplerate: float,
+        nframes: int,
+        nchannels: int,
+        dtype: np.dtype | str,
+        start_datetime: datetime | None = None,
+        channels: Sequence[Channel | str] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        samplerate = float(samplerate)
+        if not math.isfinite(samplerate) or samplerate <= 0:
+            raise ValueError(
+                f"samplerate must be positive and finite; got {samplerate}"
+            )
+        if nframes < 0 or nchannels < 1:
+            raise ValueError(f"invalid shape: {nframes} frames, {nchannels} channels")
+        self._samplerate = samplerate
+        self._nframes = int(nframes)
+        self._nchannels = int(nchannels)
+        self._dtype = np.dtype(dtype)
+        self._start_datetime: datetime | None = None
+        self._channels: tuple[Channel, ...] = ()
+        self._metadata: Mapping[str, Any] = MappingProxyType({})
+        self._set_description(
+            start_datetime=start_datetime,
+            channels=_as_channels(channels, self._nchannels),
+            metadata=metadata or {},
+        )
+
+    def _set_description(
+        self,
+        *,
+        start_datetime: datetime | None = None,
+        channels: Sequence[Channel | str] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Replace the time anchor, channel descriptions or metadata.
+
+        Arguments left as ``None`` keep their current value. Used by the
+        constructor and by the sidecar loader, which learns the final values
+        only after the files have been opened.
+        """
+        if start_datetime is not None:
+            if start_datetime.tzinfo is None:
+                raise ValueError("start_datetime must be tz-aware")
+            self._start_datetime = start_datetime
+        if channels is not None:
+            self._channels = _as_channels(channels, self._nchannels)
+        if metadata is not None:
+            self._metadata = MappingProxyType(dict(metadata))
+
+    # --- the one method a subclass must write ---------------------------
+
+    @abstractmethod
+    def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
+        """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array.
+
+        Arguments are already validated: ``0 <= start < stop <= nframes`` and
+        ``channels`` is ``None`` (all, in order) or a non-empty list of valid
+        indices. The result has dtype ``self.dtype``.
+        """
+
+    # --- shape and format -----------------------------------------------
+
+    @property
+    def samplerate(self) -> float:
+        """Frames per second."""
+        return self._samplerate
+
+    @property
+    def nframes(self) -> int:
+        """Total number of frames, gaps included."""
+        return self._nframes
+
+    @property
+    def nchannels(self) -> int:
+        return self._nchannels
+
+    @property
+    def dtype(self) -> np.dtype:
+        """Dtype of the arrays that reads return."""
+        return self._dtype
+
+    @property
+    def channels(self) -> tuple[Channel, ...]:
+        """One :class:`Channel` description per channel."""
+        return self._channels
+
+    @property
+    def channel_names(self) -> tuple[str, ...]:
+        return tuple(c.name for c in self._channels)
+
+    @property
+    def duration(self) -> float:
+        """Length in seconds, gaps included."""
+        return self._nframes / self._samplerate
+
+    @property
+    def coverage(self) -> tuple[Extent, ...]:
+        """Frame ranges that hold recorded samples, in order.
+
+        One extent spanning everything unless the Sound has gaps.
+        """
+        if self._nframes == 0:
+            return ()
+        return (Extent(0, self._nframes),)
+
+    @property
+    def metadata(self) -> Mapping[str, Any]:
+        """Descriptive metadata (recordist, location, notes, …); read-only."""
+        return self._metadata
+
+    # --- time -----------------------------------------------------------
+
+    @property
+    def start_datetime(self) -> datetime | None:
+        """Wall-clock time of frame 0; tz-aware, or ``None`` if unknown."""
+        return self._start_datetime
+
+    @property
+    def end_datetime(self) -> datetime | None:
+        """Wall-clock time just after the last frame, or ``None`` if unknown."""
+        if self._start_datetime is None:
+            return None
+        return self.datetime_at(self._nframes)
+
+    def frame_at(self, when: datetime) -> int:
+        """Index of the frame nearest to ``when``; may lie outside the Sound."""
+        if when.tzinfo is None:
+            raise ValueError("`when` must be tz-aware")
+        return round((when - self._anchor()) / _ONE_SECOND * self._samplerate)
+
+    def datetime_at(self, frame: int) -> datetime:
+        """Wall-clock time of ``frame``, to microsecond resolution."""
+        return self._anchor() + timedelta(seconds=frame / self._samplerate)
+
+    def _anchor(self) -> datetime:
+        if self._start_datetime is None:
+            raise ValueError("this Sound has no start_datetime")
+        return self._start_datetime
+
+    # --- reading --------------------------------------------------------
+
+    def read_frames(
+        self,
+        start: int = 0,
+        count: int | None = None,
+        channels: ChannelSelector = None,
+    ) -> np.ndarray:
+        """Read ``count`` frames from ``start`` (default: to the end).
+
+        Shape is ``(count, nchannels)``; a list of channels gives
+        ``(count, len(channels))`` and a single ``int`` drops the channel axis.
+
+        Raises
+        ------
+        ValueError
+            The range is not inside ``[0, nframes]``, or a channel is out of
+            range.
+        """
+        if count is None:
+            count = self._nframes - start
+        if start < 0 or count < 0 or start + count > self._nframes:
+            raise ValueError(
+                f"frames [{start}, {start + count}) outside [0, {self._nframes})"
+            )
+        ch = normalize_channels(channels, self._nchannels)
+        selected = [ch] if isinstance(ch, int) else ch
+        if count == 0 or selected == []:
+            width = self._nchannels if selected is None else len(selected)
+            out = np.empty((count, width), dtype=self._dtype)
+        else:
+            out = self._read(start, start + count, selected)
+        return out[:, 0] if isinstance(ch, int) else out
+
+    def read_at(
+        self,
+        when: datetime,
+        duration: float | timedelta,
+        channels: ChannelSelector = None,
+    ) -> np.ndarray:
+        """Read ``duration`` (seconds or timedelta) starting at ``when``.
+
+        Both are rounded to the nearest frame. Raises ``ValueError`` if the
+        Sound has no ``start_datetime``, ``when`` is naive, or the window is
+        not inside the Sound.
+        """
+        if isinstance(duration, timedelta):
+            duration = duration / _ONE_SECOND
+        if duration < 0:
+            raise ValueError(f"duration must be non-negative; got {duration}")
+        return self.read_frames(
+            self.frame_at(when), round(duration * self._samplerate), channels
+        )
+
+    def read_strided_frames(
+        self,
+        start: int,
+        window_size: int,
+        hop_size: int,
+        n_windows: int | None = None,
+        channels: ChannelSelector = None,
+    ) -> np.ndarray:
+        """Read windows of ``window_size`` frames, ``hop_size`` apart.
+
+        Shape is ``(n_windows, window_size[, n])``. ``n_windows=None`` means as
+        many as fit. Overlapping windows come back as a read-only view on one
+        contiguous read; copy it before writing. Windows that do not overlap
+        are read one at a time, so memory stays proportional to the output.
+        """
+        if window_size < 1 or hop_size < 1:
+            raise ValueError("window_size and hop_size must be >= 1")
+        if n_windows is None:
+            n_windows = max(0, (self._nframes - start - window_size) // hop_size + 1)
+        if n_windows < 0:
+            raise ValueError(f"n_windows must be non-negative; got {n_windows}")
+        if n_windows == 0:
+            empty = self.read_frames(min(max(start, 0), self._nframes), 0, channels)
+            return np.empty((0, window_size, *empty.shape[1:]), dtype=self._dtype)
+        if hop_size < window_size:
+            span = (n_windows - 1) * hop_size + window_size
+            block = self.read_frames(start, span, channels)
+            windows = np.lib.stride_tricks.sliding_window_view(
+                block, window_size, axis=0
+            )[::hop_size]
+            return np.moveaxis(windows, -1, 1)
+        first = self.read_frames(start, window_size, channels)
+        out = np.empty((n_windows, *first.shape), dtype=self._dtype)
+        out[0] = first
+        for i in range(1, n_windows):
+            out[i] = self.read_frames(start + i * hop_size, window_size, channels)
+        return out
+
+    def iter_blocks(
+        self,
+        blocksize: int,
+        start: int = 0,
+        stop: int | None = None,
+        channels: ChannelSelector = None,
+    ) -> Iterator[np.ndarray]:
+        """Yield consecutive blocks of up to ``blocksize`` frames."""
+        if blocksize < 1:
+            raise ValueError(f"blocksize must be >= 1; got {blocksize}")
+        stop = self._nframes if stop is None else stop
+        for pos in range(start, stop, blocksize):
+            yield self.read_frames(pos, min(blocksize, stop - pos), channels)
+
+    # --- lifecycle ------------------------------------------------------
+
+    def close(self) -> None:  # noqa: B027 - optional hook, not abstract
+        """Release file handles. The default does nothing."""
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        return (
+            f"<{type(self).__name__}: {self._nframes} frames, "
+            f"{self._nchannels} ch, {self._samplerate:g} Hz>"
+        )
