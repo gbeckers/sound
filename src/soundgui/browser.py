@@ -1,0 +1,787 @@
+"""Browser: a recording as a spectrogram and oscillogram that can be zoomed.
+
+:class:`BrowserPanel` is the widget, :class:`BrowserWindow` that widget as a
+window of its own. Nothing is computed beforehand or kept on disk: each view
+is built from the windows of sound needed for the pixels on screen, coarse at
+first and refined while the view stays the same (see :mod:`soundgui._scan`).
+That makes a recording of many hours as quick to open as a short one.
+
+Scroll to zoom at the pointer, drag to move, Home for the whole recording.
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+import threading
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QImage,
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPolygonF,
+    QResizeEvent,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QSpinBox,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from sound import Sound, open_sound
+from sound._info import format_duration
+
+from ._scan import Scan, Snapshot
+from .inspector import _FILE_FILTER
+
+_HINT = "Open an audio file or sidecar with File ▸ Open, or drop one here."
+_LEFT, _RIGHT, _BOTTOM, _TOP = 52, 10, 24, 6
+_WAVE_HEIGHT, _WAVE_GAP = 64, 6
+# Fewest frames per column: zooming in stops here.
+_MIN_SPAN = 4.0
+# A new view replaces the stretched old one once its first round is done, or
+# after this many seconds if the disk is slow.
+_PATIENCE = 0.3
+_GAP_COLOR = 0xFF3A3A3A
+_TIME_STEPS = (
+    (0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5)
+    + (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800)
+    + (3600, 7200, 10800, 21600, 43200, 86400)
+)
+
+
+def _colormap() -> np.ndarray:
+    """256 colours from black through purple and orange to pale yellow."""
+    anchors = np.array(
+        [
+            (0, 0, 4),
+            (28, 16, 68),
+            (79, 18, 123),
+            (129, 37, 129),
+            (181, 54, 122),
+            (229, 80, 100),
+            (251, 135, 97),
+            (254, 194, 135),
+            (252, 253, 191),
+        ],
+        dtype=float,
+    )
+    at = np.linspace(0, len(anchors) - 1, 256)
+    r, g, b = (
+        np.interp(at, np.arange(len(anchors)), anchors[:, i]).astype(np.uint32)
+        for i in range(3)
+    )
+    return np.uint32(0xFF000000) | (r << 16) | (g << 8) | b
+
+
+_COLORS = _colormap()
+
+
+def _clock(seconds: float, step: float) -> str:
+    """``seconds`` as H:MM, H:MM:SS or H:MM:SS.mmm, whichever ``step`` needs."""
+    ms = round(seconds * 1000)
+    h, rest = divmod(ms, 3_600_000)
+    m, rest = divmod(rest, 60_000)
+    s, ms = divmod(rest, 1000)
+    if step >= 60:
+        return f"{h:d}:{m:02d}"
+    if step >= 1:
+        return f"{h:d}:{m:02d}:{s:02d}"
+    return f"{h:d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def _nice_step(least: float) -> float:
+    """The smallest of 1, 2, 5 × a power of ten that is at least ``least``."""
+    power = 10.0 ** math.floor(math.log10(least))
+    return next(m * power for m in (1, 2, 5, 10) if m * power >= least)
+
+
+class _Worker(threading.Thread):
+    """Runs scans one at a time; a new one makes it drop the one it is on.
+
+    All reading of a sound happens here, so the sound is never read by two
+    threads at once.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(daemon=True, name="sound-browser-scan")
+        self._wake = threading.Condition()
+        self._next: Scan | None = None
+        self._closing = False
+        #: Why the last scan stopped, if it failed.
+        self.error = ""
+        self.start()
+
+    def submit(self, scan: Scan) -> None:
+        with self._wake:
+            self._next = scan
+            self._wake.notify()
+
+    def stop(self) -> None:
+        """End the thread; returns once it reads no more."""
+        with self._wake:
+            self._closing = True
+            self._wake.notify()
+        self.join()
+
+    def run(self) -> None:
+        while True:
+            with self._wake:
+                while self._next is None and not self._closing:
+                    self._wake.wait()
+                scan, self._next = self._next, None
+                if self._closing or scan is None:
+                    return
+            try:
+                self.error = ""
+                scan.run(lambda: self._next is not None or self._closing)
+            except Exception as e:  # anything a broken file can throw
+                self.error = str(e)
+
+
+@dataclass
+class _Picture:
+    """A rendered scan, and the frames it shows."""
+
+    image: QImage
+    pixels: np.ndarray  # what the image is a view on
+    start: float
+    stop: float
+    low: np.ndarray
+    high: np.ndarray
+    amplitude: float
+
+
+class SpectrogramView(QWidget):
+    """Oscillogram and spectrogram of one channel of a Sound.
+
+    :attr:`changed` is emitted whenever the view, what is known about it or
+    the place of the pointer changes; :meth:`describe` says what is shown.
+    """
+
+    changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.sound: Sound | None = None
+        self.channel = 0
+        self.nfft = 1024
+        self.statistic = "mean"
+        self.db_range = 70
+        self.start = 0.0
+        self.stop = 0.0
+        self.pointer = ""
+        self.scan: Scan | None = None
+        self._worker: _Worker | None = None
+        self._picture: _Picture | None = None
+        self._shown: tuple[Scan, int] | None = None
+        self._scan_began = 0.0
+        self._drag: tuple[float, float, float] | None = None
+
+        self.setMinimumSize(320, 240)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._poll = QTimer(self)
+        self._poll.setInterval(30)
+        self._poll.timeout.connect(self._refresh)
+        self._resized = QTimer(self)
+        self._resized.setSingleShot(True)
+        self._resized.setInterval(80)
+        self._resized.timeout.connect(self._rescan)
+
+    # --- what is shown ---------------------------------------------------
+
+    def set_sound(self, sound: Sound | None) -> None:
+        """Show ``sound`` from beginning to end; ``None`` shows nothing.
+
+        The view reads the sound from a thread of its own until another sound
+        is set, and does not close it.
+        """
+        if self._worker is not None:
+            self._worker.stop()
+            self._worker = None
+        self._poll.stop()
+        self.sound = sound
+        self.scan = self._picture = self._shown = None
+        self.channel = 0
+        self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
+        if sound is not None and sound.nframes > 0:
+            self._worker = _Worker()
+            self._rescan()
+        self.update()
+        self.changed.emit()
+
+    def set_view(self, start: float, stop: float) -> None:
+        """Show frames ``[start, stop)``, moved and widened to what is possible."""
+        if self.sound is None:
+            return
+        nframes = float(self.sound.nframes)
+        length = min(max(stop - start, _MIN_SPAN * self._columns(), 1.0), nframes)
+        start = min(max(start, 0.0), nframes - length)
+        if (start, start + length) != (self.start, self.stop):
+            self.start, self.stop = start, start + length
+            self._rescan()
+            self.update()
+            self.changed.emit()
+
+    def zoom(self, factor: float, at: float | None = None) -> None:
+        """Show ``factor`` times as much, keeping frame ``at`` where it is."""
+        at = (self.start + self.stop) / 2 if at is None else at
+        self.set_view(at - (at - self.start) * factor, at + (self.stop - at) * factor)
+
+    def pan(self, fraction: float) -> None:
+        """Move the view by ``fraction`` of its length."""
+        shift = (self.stop - self.start) * fraction
+        self.set_view(self.start + shift, self.stop + shift)
+
+    def show_all(self) -> None:
+        if self.sound is not None:
+            self.set_view(0.0, float(self.sound.nframes))
+
+    def set_channel(self, channel: int) -> None:
+        if channel != self.channel:
+            self.channel = channel
+            self._rescan()
+
+    def set_nfft(self, nfft: int) -> None:
+        if nfft != self.nfft:
+            self.nfft = nfft
+            self._rescan()
+
+    def set_statistic(self, statistic: str) -> None:
+        """Show the ``"mean"`` or the ``"max"`` of the windows of each pixel."""
+        self.statistic = statistic
+        self._render()
+
+    def set_db_range(self, db_range: int) -> None:
+        self.db_range = db_range
+        self._render()
+
+    # --- scanning --------------------------------------------------------
+
+    def _columns(self) -> int:
+        return max(1, self.width() - _LEFT - _RIGHT)
+
+    def _rescan(self) -> None:
+        if self.sound is None or self._worker is None or self.stop <= self.start:
+            return
+        self.scan = Scan(
+            self.sound,
+            self.start,
+            self.stop,
+            self._columns(),
+            channel=self.channel,
+            nfft=self.nfft,
+        )
+        self._scan_began = time.monotonic()
+        self._worker.submit(self.scan)
+        self._poll.start()
+
+    def _refresh(self) -> None:
+        """Show what the scan has found since the last look."""
+        scan = self.scan
+        if scan is None:
+            self._poll.stop()
+            return
+        failed = self._worker is not None and self._worker.error
+        version, done = scan.version, scan.done
+        ready = scan.first_round_done or (
+            time.monotonic() - self._scan_began > _PATIENCE
+        )
+        if ready and self._shown != (scan, version):
+            self._render()
+        if done or failed:
+            self._poll.stop()
+            self.changed.emit()
+
+    def _render(self) -> None:
+        scan = self.scan
+        if scan is None:
+            return
+        version = scan.version
+        picture = self._paint_picture(scan, scan.snapshot())
+        if picture is not None:
+            self._picture = picture
+            self._shown = (scan, version)
+            self.update()
+            self.changed.emit()
+
+    def _paint_picture(self, scan: Scan, snap: Snapshot) -> _Picture | None:
+        have = snap.count > 0
+        if not have.any():
+            return None
+        # A column that is not reached yet borrows from the nearest that is.
+        columns = np.arange(scan.width)
+        filled = np.flatnonzero(have)
+        right = np.clip(np.searchsorted(filled, columns), 0, len(filled) - 1)
+        left = np.clip(right - 1, 0, len(filled) - 1)
+        nearest = np.where(
+            np.abs(filled[left] - columns) <= np.abs(filled[right] - columns),
+            filled[left],
+            filled[right],
+        )
+        source = np.where(snap.visited, columns, nearest)
+        gap = ~have[source]
+
+        power = (snap.peak if self.statistic == "max" else snap.mean)[source]
+        level = 10.0 * np.log10(np.maximum(power, 1e-20))
+        top = float(level[~gap].max())
+        index = (level - (top - self.db_range)) * (255.0 / self.db_range)
+        index = np.clip(index, 0, 255).astype(np.uint8)
+        pixels = _COLORS[index]
+        pixels[gap] = _GAP_COLOR
+        pixels = np.ascontiguousarray(pixels.T[::-1])  # rows, highest bin first
+        height, width = pixels.shape
+        image = QImage(
+            pixels.data, width, height, 4 * width, QImage.Format.Format_RGB32
+        )
+        low, high = snap.low[source], snap.high[source]
+        amplitude = float(max(np.abs(low).max(), np.abs(high).max(), 1e-9))
+        return _Picture(image, pixels, scan.start, scan.stop, low, high, amplitude)
+
+    def finish(self, timeout: float = 30.0) -> bool:
+        """Wait until the view is as good as it gets; returns whether it is."""
+        if self._resized.isActive():
+            self._resized.stop()
+            self._rescan()
+        deadline = time.monotonic() + timeout
+        while self.scan is not None and time.monotonic() < deadline:
+            if self.scan.done:
+                self._refresh()
+                return True
+            if self._worker is None or self._worker.error:
+                break
+            QApplication.processEvents()
+            time.sleep(0.002)
+        return False
+
+    # --- describing ------------------------------------------------------
+
+    def describe(self) -> str:
+        """One line on what is shown and how good it is."""
+        sound, scan = self.sound, self.scan
+        if sound is None or scan is None:
+            return ""
+        if self._worker is not None and self._worker.error:
+            return f"⚠ {self._worker.error}"
+        seconds = (self.stop - self.start) / sound.samplerate
+        per_pixel = seconds / scan.width
+        if per_pixel >= 1:
+            resolution = f"{per_pixel:.3g} s per pixel"
+        else:
+            resolution = f"{per_pixel * 1000:.3g} ms per pixel"
+        if scan.exact:
+            quality = "all of it read"
+        else:
+            share = 100 * scan.nwindows * scan.nfft / scan.span
+            quality = (
+                f"sampled: {scan.nwindows} windows per pixel, "
+                f"{share:.2g} % of the sound"
+            )
+        parts = [f"{format_duration(seconds)} shown", resolution, quality]
+        if not scan.done:
+            parts.append(f"refining {100 * scan.snapshot().progress:.0f} %")
+        if self.pointer:
+            parts.append(self.pointer)
+        return " · ".join(parts)
+
+    # --- geometry --------------------------------------------------------
+
+    def _wave_rect(self) -> QRectF:
+        return QRectF(_LEFT, _TOP, self._columns(), _WAVE_HEIGHT)
+
+    def _plot_rect(self) -> QRectF:
+        top = _TOP + _WAVE_HEIGHT + _WAVE_GAP
+        height = max(1, self.height() - top - _BOTTOM)
+        return QRectF(_LEFT, top, self._columns(), height)
+
+    def _x_of(self, frame: float) -> float:
+        return _LEFT + (frame - self.start) / (self.stop - self.start) * self._columns()
+
+    def _frame_at(self, x: float) -> float:
+        return self.start + (x - _LEFT) / self._columns() * (self.stop - self.start)
+
+    def _origin(self) -> float:
+        """Seconds on the clock at frame 0: time of day, or 0 if unknown."""
+        began = self.sound.start_datetime if self.sound else None
+        if began is None:
+            return 0.0
+        midnight = began.replace(hour=0, minute=0, second=0, microsecond=0)
+        return (began - midnight) / timedelta(seconds=1)
+
+    # --- painting --------------------------------------------------------
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        palette = self.palette()
+        painter.fillRect(self.rect(), palette.window())
+        wave, plot = self._wave_rect(), self._plot_rect()
+        painter.fillRect(wave, palette.base())
+        painter.fillRect(plot, QColor(0, 0, 4))
+        sound, picture = self.sound, self._picture
+        if sound is None or self.stop <= self.start:
+            return
+        if picture is not None:
+            x0, x1 = self._x_of(picture.start), self._x_of(picture.stop)
+            painter.save()
+            painter.setClipRect(plot)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(
+                QRectF(x0, plot.top(), x1 - x0, plot.height()), picture.image
+            )
+            painter.restore()
+            self._paint_wave(painter, wave, picture, x0, x1)
+        painter.setPen(palette.windowText().color())
+        self._paint_time_axis(painter, plot)
+        self._paint_frequency_axis(painter, plot)
+
+    def _paint_wave(
+        self, painter: QPainter, wave: QRectF, picture: _Picture, x0: float, x1: float
+    ) -> None:
+        n = len(picture.low)
+        xs = x0 + (np.arange(n) + 0.5) * (x1 - x0) / n
+        middle, half = wave.center().y(), wave.height() / 2 - 2
+        highs = middle - picture.high / picture.amplitude * half
+        lows = middle - picture.low / picture.amplitude * half
+        outline = [QPointF(x, y) for x, y in zip(xs, highs, strict=True)]
+        outline += [QPointF(x, y) for x, y in zip(xs[::-1], lows[::-1], strict=True)]
+        color = self.palette().text().color()
+        painter.save()
+        painter.setClipRect(wave)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(color)
+        painter.setBrush(color)
+        painter.drawPolygon(QPolygonF(outline))
+        painter.restore()
+        peak = 20 * math.log10(picture.amplitude)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(
+            QRectF(0, wave.top(), _LEFT - 6, wave.height()),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+            f"{peak:.0f} dB",
+        )
+
+    def _paint_time_axis(self, painter: QPainter, plot: QRectF) -> None:
+        assert self.sound is not None
+        rate = self.sound.samplerate
+        seconds = (self.stop - self.start) / rate
+        least = 110 * seconds / plot.width()
+        step = next((s for s in _TIME_STEPS if s >= least), None)
+        if step is None:
+            step = 86400.0 * math.ceil(least / 86400)
+        origin = self._origin()
+        clock = self.sound.start_datetime is not None
+        first = origin + self.start / rate
+        tick = math.ceil(first / step) * step
+        while tick <= first + seconds:
+            x = self._x_of((tick - origin) * rate)
+            painter.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() + 4))
+            painter.drawText(
+                QRectF(x - 60, plot.bottom() + 5, 120, _BOTTOM - 5),
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                _clock(tick % 86400 if clock else tick, step),
+            )
+            tick += step
+
+    def _paint_frequency_axis(self, painter: QPainter, plot: QRectF) -> None:
+        assert self.sound is not None
+        nyquist = self.sound.samplerate / 2
+        step = _nice_step(30 * nyquist / plot.height())
+        frequency = 0.0
+        while frequency <= nyquist:
+            y = plot.bottom() - frequency / nyquist * plot.height()
+            painter.drawLine(QPointF(_LEFT - 4, y), QPointF(_LEFT, y))
+            painter.drawText(
+                QRectF(0, y - 10, _LEFT - 6, 20),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                f"{frequency / 1000:g}",
+            )
+            frequency += step
+        painter.drawText(
+            QRectF(0, plot.bottom() + 5, _LEFT - 6, _BOTTOM - 5),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+            "kHz",
+        )
+
+    # --- events ----------------------------------------------------------
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        if self.scan is not None and self.scan.width != self._columns():
+            self._resized.start()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta()
+        if delta.x() or event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self.pan(-(delta.x() or delta.y()) / 1200)
+        elif delta.y():
+            self.zoom(0.75 ** (delta.y() / 120), self._frame_at(event.position().x()))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = (event.position().x(), self.start, self.stop)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._drag = None
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self.sound is None or self.stop <= self.start:
+            return
+        position = event.position()
+        if self._drag is not None:
+            x, start, stop = self._drag
+            shift = (x - position.x()) / self._columns() * (stop - start)
+            self.set_view(start + shift, stop + shift)
+        plot = self._plot_rect()
+        frame = min(max(self._frame_at(position.x()), self.start), self.stop)
+        seconds = frame / self.sound.samplerate
+        step = (self.stop - self.start) / self.sound.samplerate / self._columns()
+        when = self.sound.start_datetime
+        if when is not None:
+            at = when + timedelta(seconds=seconds)
+            self.pointer = f"{at:%Y-%m-%d} " + _clock(
+                (self._origin() + seconds) % 86400, step
+            )
+        else:
+            self.pointer = _clock(seconds, step)
+        if plot.top() <= position.y() <= plot.bottom():
+            share = (plot.bottom() - position.y()) / plot.height()
+            self.pointer += f", {share * self.sound.samplerate / 2000:.2f} kHz"
+        self.changed.emit()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        if key == Qt.Key.Key_Left:
+            self.pan(-0.2)
+        elif key == Qt.Key.Key_Right:
+            self.pan(0.2)
+        elif key in (Qt.Key.Key_Up, Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom(0.5)
+        elif key in (Qt.Key.Key_Down, Qt.Key.Key_Minus):
+            self.zoom(2.0)
+        elif key == Qt.Key.Key_Home:
+            self.show_all()
+        else:
+            super().keyPressEvent(event)
+
+
+class BrowserPanel(QStackedWidget):
+    """One recording to look at, with the settings of the picture above it.
+
+    A widget for any window: it shows either the recording or a message.
+    :attr:`changed` is emitted whenever it shows something else.
+    """
+
+    changed = Signal()
+
+    def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.path: Path | None = None
+        self.sound: Sound | None = None
+        self.title = ""
+
+        self.view = SpectrogramView()
+        self.channel = QComboBox()
+        self.channel.currentIndexChanged.connect(
+            lambda i: self.view.set_channel(max(i, 0))
+        )
+        self.statistic = QComboBox()
+        self.statistic.addItem("Mean", "mean")
+        self.statistic.addItem("Maximum", "max")
+        self.statistic.setToolTip(
+            "What a pixel shows of the windows read for it: their mean, which "
+            "is the background, or their maximum, which brings out short sounds."
+        )
+        self.statistic.currentIndexChanged.connect(
+            lambda: self.view.set_statistic(self.statistic.currentData())
+        )
+        self.nfft = QComboBox()
+        for n in (256, 512, 1024, 2048, 4096):
+            self.nfft.addItem(str(n), n)
+        self.nfft.setCurrentIndex(2)
+        self.nfft.currentIndexChanged.connect(
+            lambda: self.view.set_nfft(self.nfft.currentData())
+        )
+        self.db_range = QSpinBox()
+        self.db_range.setRange(20, 140)
+        self.db_range.setSingleStep(5)
+        self.db_range.setSuffix(" dB")
+        self.db_range.setValue(self.view.db_range)
+        self.db_range.valueChanged.connect(self.view.set_db_range)
+
+        controls = QHBoxLayout()
+        for label, widget in (
+            ("Channel", self.channel),
+            ("Show", self.statistic),
+            ("Window", self.nfft),
+            ("Range", self.db_range),
+        ):
+            controls.addWidget(QLabel(label))
+            controls.addWidget(widget)
+            controls.addSpacing(12)
+        controls.addStretch(1)
+
+        self.status = QLabel()
+        self.status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.view.changed.connect(lambda: self.status.setText(self.view.describe()))
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.addLayout(controls)
+        layout.addWidget(self.view, 1)
+        layout.addWidget(self.status)
+
+        self.message = QLabel()
+        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.message.setWordWrap(True)
+        self.message.setMargin(24)
+        self.message.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+
+        self.addWidget(self.message)
+        self.addWidget(content)
+        self.show_message(hint)
+
+    def open(self, path: str | Path) -> bool:
+        """Show the audio file or sidecar at ``path``; returns whether it could."""
+        self._close_sound()
+        self.path = Path(path)
+        self.title = self.path.name
+        try:
+            sound = open_sound(self.path)
+        except Exception as e:  # anything a broken file can throw
+            self.message.setText(f"Could not open {self.path}\n\n{e}")
+            self.setCurrentIndex(0)
+            self.changed.emit()
+            return False
+        self.sound = sound
+        self.channel.blockSignals(True)
+        self.channel.clear()
+        self.channel.addItems(sound.channel_names)
+        self.channel.blockSignals(False)
+        self.view.set_sound(sound)
+        self.setCurrentIndex(1)
+        self.changed.emit()
+        return True
+
+    def show_message(self, text: str) -> None:
+        """Show ``text`` instead of a recording, and let go of the recording."""
+        self._close_sound()
+        self.path = None
+        self.title = ""
+        self.message.setText(text)
+        self.setCurrentIndex(0)
+        self.changed.emit()
+
+    def _close_sound(self) -> None:
+        self.view.set_sound(None)  # ends the reading first
+        if self.sound is not None:
+            self.sound.close()
+            self.sound = None
+
+
+class BrowserWindow(QMainWindow):
+    """Main window showing one recording in a :class:`BrowserPanel`."""
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        super().__init__()
+        self.resize(1200, 700)
+        self.setAcceptDrops(True)
+        self.panel = BrowserPanel(_HINT)
+        self.setCentralWidget(self.panel)
+        self._build_menus()
+        self.panel.changed.connect(self._sync)
+        self._sync()
+        if path is not None:
+            self.panel.open(path)
+
+    def _build_menus(self) -> None:
+        def action(text: str, slot, shortcut=None) -> QAction:
+            act = QAction(text, self)
+            act.triggered.connect(slot)
+            if shortcut is not None:
+                act.setShortcut(shortcut)
+            return act
+
+        view = self.panel.view
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction(
+            action("&Open…", self.choose_file, QKeySequence.StandardKey.Open)
+        )
+        file_menu.addSeparator()
+        file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
+
+        view_menu = self.menuBar().addMenu("&View")
+        self._view_actions = [
+            action("Zoom &in", lambda: view.zoom(0.5), QKeySequence.StandardKey.ZoomIn),
+            action(
+                "Zoom &out", lambda: view.zoom(2.0), QKeySequence.StandardKey.ZoomOut
+            ),
+            action("&Whole recording", view.show_all, QKeySequence("Ctrl+0")),
+        ]
+        view_menu.addActions(self._view_actions)
+
+    def _sync(self) -> None:
+        """Make title and menus follow what the panel shows."""
+        panel = self.panel
+        self.setWindowTitle(
+            f"{panel.title} — Sound Browser" if panel.title else "Sound Browser"
+        )
+        for act in self._view_actions:
+            act.setEnabled(panel.sound is not None)
+
+    def choose_file(self) -> None:
+        start = str(self.panel.path.parent) if self.panel.path else ""
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Open audio file or sidecar", start, _FILE_FILTER
+        )
+        if name:
+            self.panel.open(name)
+
+    def closeEvent(self, event) -> None:
+        self.panel.show_message(_HINT)
+        event.accept()
+
+    # --- drag and drop --------------------------------------------------
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        self.panel.open(event.mimeData().urls()[0].toLocalFile())
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the browser; an optional first argument is the file to show."""
+    argv = list(sys.argv if argv is None else argv)
+    app = QApplication.instance() or QApplication(argv)
+    window = BrowserWindow(argv[1] if len(argv) > 1 else None)
+    window.show()
+    return app.exec()

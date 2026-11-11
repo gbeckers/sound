@@ -3,7 +3,8 @@
 The left side is the folder as a tree that lists only folders, audio files and
 sidecars, with duration, channels, sample rate and start time next to each
 file. What is selected there is shown on the right, in one tab per thing that
-can be done with it: *Info* is the inspector, *Sidecar* the sidecar editor.
+can be done with it: *Info* is the inspector, *Sidecar* the sidecar editor
+and *Browser* the spectrogram of the recording.
 
 Selecting an audio file edits the sidecar paired with it, or starts one;
 selecting several audio files starts a sidecar that makes them one recording.
@@ -53,6 +54,7 @@ from PySide6.QtWidgets import (
 from sound import load_sidecar, open_sound
 from sound._info import _format_rate, format_duration
 
+from .browser import BrowserPanel
 from .editor import EditorPanel, _natural_key
 from .inspector import InfoPanel, is_sidecar, sidecar_for
 
@@ -79,7 +81,13 @@ _EDITOR_MIXED = (
     "Select one sidecar to edit it, or audio files only to describe them as "
     "one recording."
 )
-_INFO_TAB, _EDITOR_TAB = 0, 1
+_BROWSER_HINT = "Select an audio file or sidecar on the left to look at its sound."
+_BROWSER_SEVERAL = (
+    "{} files are selected; select one to look at its sound.\n\n"
+    "Files that belong together can be looked at as one recording once a "
+    "sidecar describes them."
+)
+_INFO_TAB, _EDITOR_TAB, _BROWSER_TAB = 0, 1, 2
 
 
 class ExplorerWindow(QMainWindow):
@@ -92,6 +100,7 @@ class ExplorerWindow(QMainWindow):
         self._selection: tuple[Path, ...] = ()
         self._info_for: tuple[Path, ...] | None = None
         self._editor_for: tuple[Path, ...] | None = None
+        self._browser_for: tuple[Path, ...] | None = None
         self._unscanned: deque[QTreeWidgetItem] = deque()
         self.resize(1500, 900)
         self.setAcceptDrops(True)
@@ -177,6 +186,8 @@ class ExplorerWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.info, "Info")
         self.tabs.addTab(self._editor_stack, "Sidecar")
+        self.browser = BrowserPanel(_BROWSER_HINT)
+        self.tabs.addTab(self.browser, "Browser")
         return self.tabs
 
     def _build_menus(self) -> None:
@@ -492,6 +503,9 @@ class ExplorerWindow(QMainWindow):
         self._selection = selection
         self._info_for = None
         self._editor_for = None
+        if self._browser_for is not None:
+            self._browser_for = None
+            self.browser.show_message(_BROWSER_HINT)  # lets go of the files
         if len(selection) == 1:
             self.statusBar().showMessage(str(selection[0]))
         elif selection:
@@ -506,6 +520,10 @@ class ExplorerWindow(QMainWindow):
             if self._info_for != self._selection:
                 self._info_for = self._selection
                 self._fill_info(self._selection)
+        elif self.tabs.currentIndex() == _BROWSER_TAB:
+            if self._browser_for != self._selection:
+                self._browser_for = self._selection
+                self._fill_browser(self._selection)
         elif self._editor_for != self._selection:
             self._editor_for = self._selection
             self._fill_editor(self._selection)
@@ -518,6 +536,14 @@ class ExplorerWindow(QMainWindow):
             self.info.show_message(_INFO_SEVERAL.format(len(selection)))
         else:
             self.info.show_message(_INFO_HINT)
+
+    def _fill_browser(self, selection: tuple[Path, ...]) -> None:
+        if len(selection) == 1:
+            self.browser.open(selection[0])
+        elif selection:
+            self.browser.show_message(_BROWSER_SEVERAL.format(len(selection)))
+        else:
+            self.browser.show_message(_BROWSER_HINT)
 
     def _fill_editor(self, selection: tuple[Path, ...]) -> None:
         message = ""
@@ -554,6 +580,7 @@ class ExplorerWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.editor.confirm_discard():
+            self.browser.show_message(_BROWSER_HINT)  # ends its reading
             event.accept()
         else:
             event.ignore()

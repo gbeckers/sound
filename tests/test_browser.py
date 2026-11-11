@@ -1,0 +1,134 @@
+"""The browser window, driven without a display."""
+
+import os
+
+import numpy as np
+import pytest
+from conftest import bext_chunk
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+pytest.importorskip("yaml")
+pytest.importorskip("ruamel.yaml")
+
+from PySide6.QtWidgets import QApplication
+
+from soundgui.browser import _MIN_SPAN, BrowserWindow, _clock
+from soundgui.explorer import _BROWSER_TAB, ExplorerWindow
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def wav(make_wav):
+    t = np.arange(96000) / 48000
+    left = 16000 * np.sin(2 * np.pi * 3000 * t)
+    right = 16000 * np.sin(2 * np.pi * 12000 * t)
+    return make_wav(
+        "rec.wav",
+        np.stack([left, right], axis=1),
+        extra=bext_chunk("2025-05-03", "04:12:10"),
+    )
+
+
+@pytest.fixture
+def window(app, wav):
+    window = BrowserWindow(wav)
+    window.show()
+    app.processEvents()
+    assert window.panel.view.finish()
+    yield window
+    window.close()
+
+
+def brightest_row(view):
+    """The image row that is brightest, as a fraction of the height from 0 Hz."""
+    pixels = view._picture.pixels
+    return 1 - (pixels & 0xFF00).sum(axis=1).argmax() / (pixels.shape[0] - 1)
+
+
+def test_starts_empty_with_a_hint(app):
+    window = BrowserWindow()
+    assert window.windowTitle() == "Sound Browser"
+    assert "drop one here" in window.panel.message.text()
+    assert window.panel.currentIndex() == 0
+    assert not window._view_actions[0].isEnabled()
+
+
+def test_shows_a_file_from_beginning_to_end(window):
+    view = window.panel.view
+    assert window.windowTitle() == "rec.wav — Sound Browser"
+    assert (view.start, view.stop) == (0.0, 96000.0)
+    assert view.scan.done and view.scan.exact
+    picture = view._picture
+    assert picture.image.width() == view.scan.width == view.width() - 62
+    assert picture.image.height() == 513
+    assert brightest_row(view) == pytest.approx(3000 / 24000, abs=0.01)
+    assert picture.amplitude == pytest.approx(0.49, abs=0.01)
+    assert window.panel.status.text().startswith(
+        "0:00:02.000 shown · 1.78 ms per pixel · all of it read"
+    )
+    assert not window.grab().isNull()
+
+
+def test_channel_and_window_change_the_picture(window):
+    panel, view = window.panel, window.panel.view
+    assert [panel.channel.itemText(i) for i in range(2)] == ["ch0", "ch1"]
+    panel.channel.setCurrentIndex(1)
+    assert view.finish()
+    assert brightest_row(view) == pytest.approx(0.5, abs=0.01)
+    panel.nfft.setCurrentIndex(0)
+    assert view.finish()
+    assert view._picture.image.height() == 129
+    panel.statistic.setCurrentIndex(1)
+    assert view.statistic == "max"
+    assert brightest_row(view) == pytest.approx(0.5, abs=0.01)
+
+
+def test_zooming_and_moving_stay_within_the_recording(window):
+    view = window.panel.view
+    view.zoom(0.5, at=0.0)
+    assert (view.start, view.stop) == (0.0, 48000.0)
+    view.pan(0.5)
+    assert (view.start, view.stop) == (24000.0, 72000.0)
+    view.pan(5)
+    assert (view.start, view.stop) == (48000.0, 96000.0)
+    view.zoom(1e-9)
+    assert view.stop - view.start == _MIN_SPAN * view.scan.width
+    assert view.finish()
+    assert view._picture.start == view.start
+    view.zoom(1e12)
+    assert (view.start, view.stop) == (0.0, 96000.0)
+    view.show_all()
+    assert view.finish()
+
+
+def test_a_file_that_cannot_be_opened_is_explained(app, tmp_path):
+    broken = tmp_path / "broken.wav"
+    broken.write_bytes(b"not audio at all")
+    window = BrowserWindow(broken)
+    assert window.panel.currentIndex() == 0
+    assert "Could not open" in window.panel.message.text()
+    assert window.panel.sound is None
+
+
+def test_clock_labels():
+    assert _clock(3723.5, 3600) == "1:02"
+    assert _clock(3723.5, 5) == "1:02:03"
+    assert _clock(3723.5, 0.1) == "1:02:03.500"
+
+
+def test_explorer_browses_what_is_selected_when_looked_at(app, wav):
+    window = ExplorerWindow(wav)
+    assert window.browser.sound is None  # the Info tab is in front
+    window.tabs.setCurrentIndex(_BROWSER_TAB)
+    assert window.browser.path == wav
+    assert window.browser.view.finish()
+    assert window.browser.view._picture is not None
+    window.tree.clearSelection()
+    assert window.browser.sound is None
+    assert "Select an audio file" in window.browser.message.text()
+    window.close()

@@ -48,6 +48,7 @@ dev = [
 sound-explorer = "soundgui.explorer:main"
 sound-inspector = "soundgui.inspector:main"
 sound-editor = "soundgui.editor:main"
+sound-browser = "soundgui.browser:main"
 
 [build-system]
 requires = ["setuptools"]
