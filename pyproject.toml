@@ -45,6 +45,7 @@ dev = [
 ]
 
 [project.gui-scripts]
+sound-explorer = "soundgui.explorer:main"
 sound-inspector = "soundgui.inspector:main"
 sound-editor = "soundgui.editor:main"
 

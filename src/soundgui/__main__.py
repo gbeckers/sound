@@ -1,17 +1,22 @@
-"""``python -m soundgui [inspect|edit] [FILE]`` opens a window.
+"""``python -m soundgui [explore|inspect|edit] [PATH]`` opens a window.
 
-Without a command the inspector is opened.
+Without a command the inspector is opened for a file and the explorer for a
+folder or for nothing.
 """
 
 import sys
+from pathlib import Path
 
 
 def main() -> int:
     argv = sys.argv[:]
-    command = "inspect"
-    if len(argv) > 1 and argv[1] in ("inspect", "edit"):
+    if len(argv) > 1 and argv[1] in ("explore", "inspect", "edit"):
         command = argv.pop(1)
-    if command == "edit":
+    else:
+        command = "inspect" if len(argv) > 1 and Path(argv[1]).is_file() else "explore"
+    if command == "explore":
+        from .explorer import main as run
+    elif command == "edit":
         from .editor import main as run
     else:
         from .inspector import main as run

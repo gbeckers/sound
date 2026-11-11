@@ -1,6 +1,7 @@
 """Sidecar editor: group audio files into one recording and describe it.
 
-The window edits a draft of a sidecar. The upper half arranges audio files
+:class:`EditorPanel` edits a draft of a sidecar; :class:`EditorWindow` is that
+panel as a window of its own. The upper half arranges audio files
 into segments (files in one segment are simultaneous and their channels are
 stacked; segments follow each other in time). The lower half holds what the
 sidecar overrides: sample rate, start time, time zone, channel descriptions
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -59,7 +60,7 @@ from sound._sidecar import (
     sound_from_sidecar,
 )
 
-from .inspector import InspectorWindow
+from .inspector import InspectorWindow, is_sidecar
 
 _AUDIO_FILTER = (
     "Audio files (*.wav *.WAV *.bwf *.rf64 *.flac *.ogg *.mp3 *.aiff *.aif);;"
@@ -92,7 +93,7 @@ class _FileFacts:
 
 @dataclass
 class _Draft:
-    """Everything the window edits that is not held in a form widget."""
+    """Everything the panel edits that is not held in a form widget."""
 
     segments: list[_SegmentDraft] = field(default_factory=list)
 
@@ -105,11 +106,22 @@ def _natural_key(path: Path) -> list[Any]:
     ]
 
 
-class EditorWindow(QMainWindow):
-    """Main window editing one sidecar."""
+class EditorPanel(QWidget):
+    """Edits one sidecar; a widget for any window.
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        super().__init__()
+    The window around it gets its menu entries from the ``*_action``
+    attributes, and follows :attr:`changed` (:attr:`title`, :attr:`dirty` or
+    :attr:`valid` may be different now) and :attr:`saved` (the draft was
+    written to that path).
+    """
+
+    changed = Signal()
+    saved = Signal(Path)
+
+    def __init__(
+        self, path: str | Path | None = None, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
         self._path: Path | None = None
         self._draft = _Draft()
         self._facts: dict[Path, _FileFacts] = {}
@@ -117,7 +129,6 @@ class EditorWindow(QMainWindow):
         self._loading = False
         self._valid = False
         self._inspector: InspectorWindow | None = None
-        self.resize(1000, 800)
 
         self._check_timer = QTimer(self)
         self._check_timer.setSingleShot(True)
@@ -137,25 +148,22 @@ class EditorWindow(QMainWindow):
         )
         self.result.setMargin(6)
 
-        central = QWidget()
-        layout = QVBoxLayout(central)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addWidget(splitter, 1)
         layout.addWidget(self.result)
-        self.setCentralWidget(central)
 
-        self._build_menus()
+        self._build_actions()
         self._set_dirty(False)
         self._refresh()
         if path is not None:
             path = Path(path)
-            if path.suffix.lower() in (".yaml", ".yml"):
+            if is_sidecar(path):
                 self.open_sidecar(path)
             else:
-                self.add_files([path])
-                self._set_dirty(False)
+                self.start_draft([path])
 
-    # --- building the window --------------------------------------------
+    # --- building the panel ---------------------------------------------
 
     def _build_segments_panel(self) -> QWidget:
         self.tree = QTreeWidget()
@@ -330,7 +338,7 @@ class EditorWindow(QMainWindow):
         tabs.addTab(self.usermetadata, "Your own fields")
         return tabs
 
-    def _build_menus(self) -> None:
+    def _build_actions(self) -> None:
         def action(text: str, slot, shortcut=None) -> QAction:
             act = QAction(text, self)
             act.triggered.connect(slot)
@@ -338,28 +346,17 @@ class EditorWindow(QMainWindow):
                 act.setShortcut(shortcut)
             return act
 
-        file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction(action("&New", self.new, QKeySequence.StandardKey.New))
-        file_menu.addAction(
-            action("&Open sidecar…", self.choose_sidecar, QKeySequence.StandardKey.Open)
+        self.new_action = action("&New", self.new, QKeySequence.StandardKey.New)
+        self.open_action = action(
+            "&Open sidecar…", self.choose_sidecar, QKeySequence.StandardKey.Open
         )
-        file_menu.addSeparator()
-        self._save_action = action("&Save", self.save, QKeySequence.StandardKey.Save)
-        self._save_as_action = action(
+        self.save_action = action("&Save", self.save, QKeySequence.StandardKey.Save)
+        self.save_as_action = action(
             "Save &as…", self.choose_save_path, QKeySequence.StandardKey.SaveAs
         )
-        file_menu.addAction(self._save_action)
-        file_menu.addAction(self._save_as_action)
-        file_menu.addSeparator()
-        file_menu.addAction(
-            action("&Close", self.close, QKeySequence.StandardKey.Close)
-        )
-
-        view_menu = self.menuBar().addMenu("&View")
-        self._inspect_action = action(
+        self.inspect_action = action(
             "&Inspect result", self.inspect_result, QKeySequence("Ctrl+I")
         )
-        view_menu.addAction(self._inspect_action)
 
     # --- the draft: segments --------------------------------------------
 
@@ -383,6 +380,14 @@ class EditorWindow(QMainWindow):
         )
         if names:
             self.add_files(names)
+
+    def start_draft(self, paths: Sequence[str | Path] = ()) -> None:
+        """Drop what is being edited for a new sidecar holding ``paths``."""
+        self._path = None
+        self._load(None)
+        if paths:
+            self.add_files(paths)
+            self._set_dirty(False)
 
     def add_files(self, paths: Sequence[str | Path]) -> None:
         """Append each file as a segment of its own, in natural name order."""
@@ -575,8 +580,27 @@ class EditorWindow(QMainWindow):
 
     def _set_dirty(self, dirty: bool) -> None:
         self._dirty = dirty
-        name = self._path.name if self._path else "New sidecar"
-        self.setWindowTitle(f"{name}{' *' if dirty else ''} — Sidecar Editor")
+        self.changed.emit()
+
+    @property
+    def path(self) -> Path | None:
+        """The sidecar file being edited; ``None`` for one not saved yet."""
+        return self._path
+
+    @property
+    def valid(self) -> bool:
+        """Whether the draft, as last checked, describes a recording."""
+        return self._valid
+
+    @property
+    def dirty(self) -> bool:
+        """Whether there are changes that are not saved."""
+        return self._dirty
+
+    @property
+    def title(self) -> str:
+        """Name of what is being edited."""
+        return self._path.name if self._path else "New sidecar"
 
     def _directory(self) -> Path | None:
         if self._path is not None:
@@ -718,9 +742,10 @@ class EditorWindow(QMainWindow):
             self._valid = True
             self.result.setText("✓ " + " · ".join(parts))
             self.result.setStyleSheet("")
-        self._save_action.setEnabled(self._valid)
-        self._save_as_action.setEnabled(self._valid)
-        self._inspect_action.setEnabled(self._valid)
+        self.save_action.setEnabled(self._valid)
+        self.save_as_action.setEnabled(self._valid)
+        self.inspect_action.setEnabled(self._valid)
+        self.changed.emit()
         return self._valid
 
     def inspect_result(self) -> None:
@@ -730,19 +755,17 @@ class EditorWindow(QMainWindow):
         with sound_from_sidecar(self.sidecar(), Path.cwd()) as sound:
             info = describe(sound)
         self._inspector = InspectorWindow()
-        self._inspector.show_info(info, self.windowTitle().split(" — ")[0].rstrip(" *"))
+        self._inspector.panel.show_info(info, self.title)
         self._inspector.show()
 
     # --- files ----------------------------------------------------------
 
     def new(self) -> None:
-        if not self._confirm_discard():
-            return
-        self._path = None
-        self._load(None)
+        if self.confirm_discard():
+            self.start_draft()
 
     def choose_sidecar(self) -> None:
-        if not self._confirm_discard():
+        if not self.confirm_discard():
             return
         start = str(self._directory()) if self._directory() else ""
         name, _ = QFileDialog.getOpenFileName(
@@ -751,20 +774,24 @@ class EditorWindow(QMainWindow):
         if name:
             self.open_sidecar(name)
 
-    def open_sidecar(self, path: str | Path) -> None:
-        """Load the sidecar at ``path`` into the window."""
+    def open_sidecar(self, path: str | Path) -> bool:
+        """Load the sidecar at ``path``; returns whether it could be read.
+
+        If not, what is being edited stays and the line at the bottom says why.
+        """
         path = Path(path)
         try:
             sidecar = load_sidecar(path)
         except (OSError, ValueError) as e:
             self.result.setText(f"⚠ Could not open {path}: {e}")
             self.result.setStyleSheet("color: #b00020;")
-            return
+            return False
         self._path = path
         self._load(sidecar)
+        return True
 
     def _load(self, sidecar: Sidecar | None) -> None:
-        """Fill every widget from ``sidecar`` (``None`` empties the window)."""
+        """Fill every widget from ``sidecar`` (``None`` empties the panel)."""
         blank = sidecar is None
         sidecar = sidecar or Sidecar(segments=(Segment(("-",)),))
         self._loading = True
@@ -853,10 +880,10 @@ class EditorWindow(QMainWindow):
             return False
         self._path = path
         self._set_dirty(False)
-        self.statusBar().showMessage(f"Saved {path}", 5000)
+        self.saved.emit(path)
         return True
 
-    def _confirm_discard(self) -> bool:
+    def confirm_discard(self) -> bool:
         """Whether unsaved changes may be dropped (asks if there are any)."""
         if not self._dirty:
             return True
@@ -869,8 +896,40 @@ class EditorWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Discard
 
+
+class EditorWindow(QMainWindow):
+    """Main window editing one sidecar in an :class:`EditorPanel`."""
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        super().__init__()
+        self.resize(1000, 800)
+        self.panel = EditorPanel(path)
+        self.setCentralWidget(self.panel)
+
+        panel = self.panel
+        close = QAction("&Close", self)
+        close.setShortcut(QKeySequence.StandardKey.Close)
+        close.triggered.connect(self.close)
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addActions([panel.new_action, panel.open_action])
+        file_menu.addSeparator()
+        file_menu.addActions([panel.save_action, panel.save_as_action])
+        file_menu.addSeparator()
+        file_menu.addAction(close)
+        self.menuBar().addMenu("&View").addAction(panel.inspect_action)
+
+        panel.changed.connect(self._show_title)
+        panel.saved.connect(
+            lambda saved: self.statusBar().showMessage(f"Saved {saved}", 5000)
+        )
+        self._show_title()
+
+    def _show_title(self) -> None:
+        star = " *" if self.panel.dirty else ""
+        self.setWindowTitle(f"{self.panel.title}{star} — Sidecar Editor")
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._confirm_discard():
+        if self.panel.confirm_discard():
             event.accept()
         else:
             event.ignore()

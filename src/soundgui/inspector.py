@@ -1,8 +1,9 @@
-"""Inspector window: everything known about an audio file or sidecar.
+"""Inspector: everything known about an audio file or sidecar.
 
-Shows the same tree as ``python -m sound info``: shape and timing, channels,
-metadata, the files a recording is made of and, for WAVE files, the contents
-of every chunk.
+:class:`InfoPanel` is the widget, :class:`InspectorWindow` that widget as a
+window of its own. It shows the same tree as ``python -m sound info``: shape
+and timing, channels, metadata, the files a recording is made of and, for WAVE
+files, the contents of every chunk.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -39,15 +40,36 @@ _OPEN_SECTIONS = ("Recording", "Channels", "Metadata", "Warnings")
 _HINT = "Open an audio file or sidecar with File ▸ Open, or drop one here."
 
 
-class InspectorWindow(QMainWindow):
-    """Main window showing one recording as a tree of properties and values."""
+def is_sidecar(path: Path) -> bool:
+    """Whether ``path`` is named like a sidecar rather than an audio file."""
+    return path.suffix.lower() in (".yaml", ".yml")
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        super().__init__()
-        self._path: Path | None = None
-        self._info: Info | None = None
-        self.resize(900, 700)
-        self.setAcceptDrops(True)
+
+def sidecar_for(path: Path) -> Path:
+    """What the sidecar editor should open for ``path``.
+
+    A sidecar is opened as it is; an audio file gives its paired sidecar if
+    that exists, and otherwise itself, to start a new draft from.
+    """
+    paired = path.with_name(path.stem + SIDECAR_SUFFIX)
+    return paired if not is_sidecar(path) and paired.exists() else path
+
+
+class InfoPanel(QStackedWidget):
+    """One recording as a tree of properties and values.
+
+    A widget for any window: it shows either the tree, with a filter above
+    it, or a message. :attr:`changed` is emitted whenever it shows something
+    else.
+    """
+
+    changed = Signal()
+
+    def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.path: Path | None = None
+        self.info: Info | None = None
+        self.title = ""
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Filter properties and values")
@@ -67,7 +89,7 @@ class InspectorWindow(QMainWindow):
         layout.addWidget(self.filter)
         layout.addWidget(self.tree)
 
-        self.message = QLabel(_HINT)
+        self.message = QLabel()
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.message.setWordWrap(True)
         self.message.setMargin(24)
@@ -75,137 +97,51 @@ class InspectorWindow(QMainWindow):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
 
-        self._stack = QStackedWidget()
-        self._stack.addWidget(self.message)
-        self._stack.addWidget(content)
-        self.setCentralWidget(self._stack)
-
-        self._build_menus()
-        self._show_message(_HINT)
-        if path is not None:
-            self.open(path)
-
-    # --- menus ----------------------------------------------------------
-
-    def _build_menus(self) -> None:
-        def action(text: str, slot, shortcut=None) -> QAction:
-            act = QAction(text, self)
-            act.triggered.connect(slot)
-            if shortcut is not None:
-                act.setShortcut(shortcut)
-            return act
-
-        file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction(
-            action("&Open…", self.choose_file, QKeySequence.StandardKey.Open)
-        )
-        self._reload_action = action(
-            "&Reload", self.reload, QKeySequence.StandardKey.Refresh
-        )
-        file_menu.addAction(self._reload_action)
-        self._edit_action = action(
-            "&Edit sidecar…", self.edit_sidecar, QKeySequence("Ctrl+E")
-        )
-        file_menu.addAction(self._edit_action)
-        file_menu.addSeparator()
-        file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
-
-        edit_menu = self.menuBar().addMenu("&Edit")
-        self._copy_action = action(
-            "&Copy selected rows", self.copy_selection, QKeySequence.StandardKey.Copy
-        )
-        self._copy_all_action = action(
-            "Copy &everything as text", self.copy_all, QKeySequence("Ctrl+Shift+C")
-        )
-        edit_menu.addAction(self._copy_action)
-        edit_menu.addAction(self._copy_all_action)
-
-        view_menu = self.menuBar().addMenu("&View")
-        self._expand_action = action("&Expand all", self.tree.expandAll)
-        self._collapse_action = action("&Collapse to sections", self._collapse)
-        view_menu.addAction(self._expand_action)
-        view_menu.addAction(self._collapse_action)
-
-    def _set_loaded(self, loaded: bool) -> None:
-        for act in (
-            self._copy_action,
-            self._copy_all_action,
-            self._expand_action,
-            self._collapse_action,
-        ):
-            act.setEnabled(loaded)
-        self._reload_action.setEnabled(self._path is not None)
-        self._edit_action.setEnabled(self._path is not None and loaded)
+        self.addWidget(self.message)
+        self.addWidget(content)
+        self.show_message(hint)
 
     # --- loading --------------------------------------------------------
 
-    @property
-    def info(self) -> Info | None:
-        """The description currently shown, or ``None``."""
-        return self._info
-
-    def choose_file(self) -> None:
-        start = str(self._path.parent) if self._path else ""
-        name, _ = QFileDialog.getOpenFileName(
-            self, "Open audio file or sidecar", start, _FILE_FILTER
-        )
-        if name:
-            self.open(name)
-
-    def open(self, path: str | Path) -> None:
-        """Show the audio file or sidecar at ``path``."""
-        self._path = Path(path)
-        self.setWindowTitle(f"{self._path.name} — Sound Inspector")
+    def open(self, path: str | Path) -> bool:
+        """Show the audio file or sidecar at ``path``; returns whether it could."""
+        self.path = Path(path)
+        self.title = self.path.name
         try:
-            info = describe_path(self._path)
+            info = describe_path(self.path)
         except Exception as e:  # anything a broken file can throw
-            self._info = None
-            self._show_message(f"Could not open {self._path}\n\n{e}")
-            self.statusBar().showMessage("Could not open file")
-            return
-        self._info = info
-        self._populate(info)
-        self._stack.setCurrentIndex(1)
-        self._set_loaded(True)
-        self.statusBar().showMessage(str(self._path))
+            self._set_message(f"Could not open {self.path}\n\n{e}")
+            return False
+        self._set_info(info)
+        return True
 
     def reload(self) -> None:
-        if self._path is not None:
-            self.open(self._path)
-
-    def edit_sidecar(self) -> None:
-        """Open the sidecar editor on what is shown.
-
-        A sidecar is opened as it is; an audio file opens its paired sidecar,
-        or a new draft holding that file if it has none.
-        """
-        if self._path is None:
-            return
-        from .editor import EditorWindow  # the editor imports this module
-
-        target = self._path
-        paired = target.with_name(target.stem + SIDECAR_SUFFIX)
-        if target.suffix.lower() not in (".yaml", ".yml") and paired.exists():
-            target = paired
-        self._editor = EditorWindow(target)
-        self._editor.show()
+        if self.path is not None:
+            self.open(self.path)
 
     def show_info(self, info: Info, title: str) -> None:
         """Show a description that does not come from a file on disk."""
-        self._path = None
-        self._info = info
-        self.setWindowTitle(f"{title} — Sound Inspector")
-        self._populate(info)
-        self._stack.setCurrentIndex(1)
-        self._set_loaded(True)
-        self.statusBar().showMessage(title)
+        self.path = None
+        self.title = title
+        self._set_info(info)
 
-    def _show_message(self, text: str) -> None:
-        if self._path is None:
-            self.setWindowTitle("Sound Inspector")
+    def show_message(self, text: str) -> None:
+        """Show ``text`` instead of a recording."""
+        self.path = None
+        self.title = ""
+        self._set_message(text)
+
+    def _set_message(self, text: str) -> None:
+        self.info = None
         self.message.setText(text)
-        self._stack.setCurrentIndex(0)
-        self._set_loaded(False)
+        self.setCurrentIndex(0)
+        self.changed.emit()
+
+    def _set_info(self, info: Info) -> None:
+        self.info = info
+        self._populate(info)
+        self.setCurrentIndex(1)
+        self.changed.emit()
 
     def _populate(self, info: Info) -> None:
         self.tree.clear()
@@ -223,10 +159,11 @@ class InspectorWindow(QMainWindow):
         self.tree.expandAll()
         self.tree.resizeColumnToContents(0)
         self.tree.setColumnWidth(0, min(self.tree.columnWidth(0) + 12, 420))
-        self._collapse()
+        self.collapse()
         self._apply_filter(self.filter.text())
 
-    def _collapse(self) -> None:
+    def collapse(self) -> None:
+        """Close everything but the sections worth seeing without clicking."""
         self.tree.collapseAll()
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
@@ -252,7 +189,7 @@ class InspectorWindow(QMainWindow):
         for i in range(self.tree.topLevelItemCount()):
             visit(self.tree.topLevelItem(i), False)
         if not needle:
-            self._collapse()
+            self.collapse()
 
     # --- clipboard ------------------------------------------------------
 
@@ -268,8 +205,111 @@ class InspectorWindow(QMainWindow):
             QApplication.clipboard().setText("\n".join(rows))
 
     def copy_all(self) -> None:
-        if self._info is not None:
-            QApplication.clipboard().setText(format_info(self._info))
+        if self.info is not None:
+            QApplication.clipboard().setText(format_info(self.info))
+
+
+class InspectorWindow(QMainWindow):
+    """Main window showing one recording in an :class:`InfoPanel`."""
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        super().__init__()
+        self.resize(900, 700)
+        self.setAcceptDrops(True)
+        self.panel = InfoPanel(_HINT)
+        self.setCentralWidget(self.panel)
+        self._build_menus()
+        self.panel.changed.connect(self._sync)
+        self._sync()
+        if path is not None:
+            self.panel.open(path)
+
+    def _build_menus(self) -> None:
+        def action(text: str, slot, shortcut=None) -> QAction:
+            act = QAction(text, self)
+            act.triggered.connect(slot)
+            if shortcut is not None:
+                act.setShortcut(shortcut)
+            return act
+
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction(
+            action("&Open…", self.choose_file, QKeySequence.StandardKey.Open)
+        )
+        self._reload_action = action(
+            "&Reload", self.panel.reload, QKeySequence.StandardKey.Refresh
+        )
+        file_menu.addAction(self._reload_action)
+        self._edit_action = action(
+            "&Edit sidecar…", self.edit_sidecar, QKeySequence("Ctrl+E")
+        )
+        file_menu.addAction(self._edit_action)
+        file_menu.addSeparator()
+        file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
+
+        edit_menu = self.menuBar().addMenu("&Edit")
+        self._copy_action = action(
+            "&Copy selected rows",
+            self.panel.copy_selection,
+            QKeySequence.StandardKey.Copy,
+        )
+        self._copy_all_action = action(
+            "Copy &everything as text",
+            self.panel.copy_all,
+            QKeySequence("Ctrl+Shift+C"),
+        )
+        edit_menu.addAction(self._copy_action)
+        edit_menu.addAction(self._copy_all_action)
+
+        view_menu = self.menuBar().addMenu("&View")
+        self._expand_action = action("&Expand all", self.panel.tree.expandAll)
+        self._collapse_action = action("&Collapse to sections", self.panel.collapse)
+        view_menu.addAction(self._expand_action)
+        view_menu.addAction(self._collapse_action)
+
+    def _sync(self) -> None:
+        """Make title, status bar and menus follow what the panel shows."""
+        panel = self.panel
+        loaded = panel.info is not None
+        self.setWindowTitle(
+            f"{panel.title} — Sound Inspector" if panel.title else "Sound Inspector"
+        )
+        if loaded:
+            self.statusBar().showMessage(str(panel.path or panel.title))
+        elif panel.path is not None:
+            self.statusBar().showMessage("Could not open file")
+        else:
+            self.statusBar().clearMessage()
+        for act in (
+            self._copy_action,
+            self._copy_all_action,
+            self._expand_action,
+            self._collapse_action,
+        ):
+            act.setEnabled(loaded)
+        self._reload_action.setEnabled(panel.path is not None)
+        self._edit_action.setEnabled(panel.path is not None and loaded)
+
+    def choose_file(self) -> None:
+        start = str(self.panel.path.parent) if self.panel.path else ""
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Open audio file or sidecar", start, _FILE_FILTER
+        )
+        if name:
+            self.panel.open(name)
+
+    def edit_sidecar(self) -> None:
+        """Open the sidecar editor on what is shown.
+
+        A sidecar is opened as it is; an audio file opens its paired sidecar,
+        or a new draft holding that file if it has none.
+        """
+        if self.panel.path is None:
+            return
+        from .editor import EditorWindow  # the editor imports this module
+
+        self._editor = EditorWindow(sidecar_for(self.panel.path))
+        self._editor.show()
 
     # --- drag and drop --------------------------------------------------
 
@@ -279,7 +319,7 @@ class InspectorWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        self.open(event.mimeData().urls()[0].toLocalFile())
+        self.panel.open(event.mimeData().urls()[0].toLocalFile())
 
 
 def main(argv: Sequence[str] | None = None) -> int:
