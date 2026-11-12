@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from sound import AudioFile, SegmentedSound
+from soundgui._measure import measure, measuring_scan
 from soundgui._scan import Scan, _spread
 
 
@@ -118,3 +119,49 @@ def test_a_view_outside_the_sound_is_refused(make_wav):
             Scan(sound, 0, 2000, 10)
         with pytest.raises(ValueError):
             Scan(sound, 500, 500, 10)
+
+
+def test_a_tone_is_measured(make_wav):
+    with AudioFile(make_wav("tone.wav", tone(96000, 3000))) as sound:
+        scan = measuring_scan(sound, 24000, 72000)
+        assert scan.run()
+        whole = measure(scan, scan.snapshot(), 0, 24000)
+        band = measure(scan, scan.snapshot(), 2000, 4000)
+        beside = measure(scan, scan.snapshot(), 6000, 9000)
+        padded = measuring_scan(sound, 24000, 72000, padding=4)
+        assert padded.run()
+        fine = measure(padded, padded.snapshot(), 2000, 4000)
+    # A sine of half the full scale is 6 dB below a full one.
+    assert whole.share == 1
+    assert whole.peak_frequency == pytest.approx(3000, abs=48000 / 1024)
+    assert whole.band_level == pytest.approx(-6.02, abs=0.1)
+    assert whole.peak_level == pytest.approx(-6.02, abs=0.1)
+    assert band.band_level == pytest.approx(-6.02, abs=0.1)
+    assert beside.band_level < -60
+    assert 6000 <= beside.peak_frequency <= 9000
+    assert beside.peak_level == whole.peak_level  # of all frequencies
+    assert fine.peak_frequency == pytest.approx(3000, abs=48000 / 4096)
+    assert fine.band_level == pytest.approx(-6.02, abs=0.1)
+
+
+def test_a_long_stretch_is_measured_from_a_sample(make_wav):
+    with AudioFile(make_wav("long.wav", tone(4_000_000, 5000))) as sound:
+        scan = measuring_scan(sound, 0, sound.nframes)
+        assert scan.run()
+        found = measure(scan, scan.snapshot(), 0, 24000)
+    assert found.share == pytest.approx(64 * 32 * 1024 / 4_000_000)
+    assert found.peak_frequency == pytest.approx(5000, abs=48000 / 1024)
+    assert found.band_level == pytest.approx(-6.02, abs=0.2)
+
+
+def test_a_gap_and_silence_are_measured_as_such(make_wav):
+    a = AudioFile(make_wav("a.wav", np.zeros(48000)))
+    b = AudioFile(make_wav("b.wav", tone(48000, 1000)))
+    with SegmentedSound([a, b], [0, 96000]) as sound:
+        gap = measuring_scan(sound, 60000, 80000)
+        assert gap.run()
+        assert measure(gap, gap.snapshot(), 0, 24000) is None
+        silence = measuring_scan(sound, 10000, 30000)
+        assert silence.run()
+        found = measure(silence, silence.snapshot(), 0, 24000)
+    assert found.band_level == found.peak_level == -np.inf

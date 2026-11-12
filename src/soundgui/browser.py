@@ -9,7 +9,8 @@ That makes a recording of many hours as quick to open as a short one.
 Scroll to zoom at the pointer, drag to move, Home for the whole recording.
 Shift-drag selects: a stretch of time and a band of frequencies in the
 spectrogram, a stretch of time alone in the oscillogram. Enter zooms to what
-is selected, and Escape or a Shift-click lets go of it.
+is selected, and Escape or a Shift-click lets go of it. Space plays what is
+selected, or what is in view if nothing is, and pauses it.
 How the picture is made is set in a panel on the right, which is hidden until
 the Settings button is pressed.
 """
@@ -66,6 +67,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStackedWidget,
+    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -74,6 +76,8 @@ from PySide6.QtWidgets import (
 from sound import Sound, open_sound
 from sound._info import format_duration
 
+from ._measure import measure, measuring_scan
+from ._player import Feed, Player
 from ._scan import Scan, Snapshot
 from .inspector import _FILE_FILTER
 
@@ -248,11 +252,12 @@ class _Worker(threading.Thread):
 
 @dataclass(frozen=True)
 class ViewSettings:
-    """How a :class:`SpectrogramView` makes its picture.
+    """How a recording is shown and played.
 
     Everything the user can set that is not a matter of which sound, channel
     or stretch of time is looked at; :class:`BrowserPanel` keeps these between
-    sessions under the names of the fields.
+    sessions under the names of the fields. A :class:`SpectrogramView` makes
+    its picture by them; those that begin with ``play`` are for the panel.
     """
 
     #: Frames in a window.
@@ -273,6 +278,18 @@ class ViewSettings:
     db_low: int = -90
     #: Whether a bar of a round duration lies over the spectrogram.
     scale_bar: bool = True
+    #: Whether what is selected is described and measured under the picture.
+    selection_info: bool = True
+    #: How many times as fast as it was recorded a sound is played.
+    play_speed: float = 1.0
+    #: Decibels by which it is made louder.
+    play_gain: int = 0
+    #: Whether only the selected frequencies are heard.
+    play_filtered: bool = True
+
+
+# The settings that change the colours of a picture, but not what is read.
+_COLOURING = ("statistic", "colormap", "auto_levels", "db_range", "db_high", "db_low")
 
 
 @dataclass(frozen=True)
@@ -315,6 +332,8 @@ class SpectrogramView(QWidget):
         self.start = 0.0
         self.stop = 0.0
         self.pointer = ""
+        #: The frame that is heard, shown as a line; see :meth:`set_playhead`.
+        self.playhead: float | None = None
         #: What the user has selected; change it with :meth:`select`.
         self.selection: Selection | None = None
         # While selecting: where it began (x, y, frame, frequency or None for
@@ -353,7 +372,7 @@ class SpectrogramView(QWidget):
         self._poll.stop()
         self.sound = sound
         self.scan = self._picture = self._shown = None
-        self.selection = self._selecting = None
+        self.selection = self._selecting = self.playhead = None
         self.channel = 0
         self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
         if sound is not None and sound.nframes > 0:
@@ -415,6 +434,15 @@ class SpectrogramView(QWidget):
         self.update()
         self.changed.emit()
 
+    def set_playhead(self, frame: float | None) -> None:
+        """Draw a line at ``frame``, or none."""
+        old, self.playhead = self.playhead, frame
+        if self.stop <= self.start:
+            return
+        for at in (old, frame):  # only where the line was and is
+            if at is not None and self.start <= at <= self.stop:
+                self.update(int(self._x_of(at)) - 2, 0, 5, self.height())
+
     def clear_selection(self) -> None:
         if self.selection is not None:
             self.selection = None
@@ -437,7 +465,7 @@ class SpectrogramView(QWidget):
         old, self.settings = self.settings, settings
         if (settings.nfft, settings.padding) != (old.nfft, old.padding):
             self._rescan()
-        elif settings != old:
+        elif any(getattr(settings, n) != getattr(old, n) for n in _COLOURING):
             self._render()
         self.update()
 
@@ -639,6 +667,12 @@ class SpectrogramView(QWidget):
             self._paint_selection(painter, wave, plot, self.selection, colormap)
         if self.settings.scale_bar:
             self._paint_scale_bar(painter, plot, colormap)
+        if self.playhead is not None and self.start <= self.playhead <= self.stop:
+            x = round(self._x_of(self.playhead))
+            painter.fillRect(
+                QRectF(x, wave.top(), 1, wave.height()), palette.highlight()
+            )
+            painter.fillRect(QRectF(x, plot.top(), 1, plot.height()), colormap.ink)
         painter.setPen(palette.windowText().color())
         self._paint_time_axis(painter, plot)
         self._paint_frequency_axis(painter, plot)
@@ -866,6 +900,146 @@ class SpectrogramView(QWidget):
             super().keyPressEvent(event)
 
 
+class SelectionInfo(QLabel):
+    """Two lines on what is selected in a view: where it is, and measurements.
+
+    The measurements are read from the file by a thread of this widget, from
+    a Sound of its own, so that they wait for nothing and nothing for them.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        # As for the status line: its text must not ask for room.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setToolTip(
+            "Levels are in decibels relative to a sine as large as the "
+            "recording can hold.\nThe level is that of the selected "
+            "frequencies; the largest sample is of all frequencies."
+        )
+        self.hide()
+        self._key: tuple | None = None
+        self._path: Path | None = None
+        self._sound: Sound | None = None
+        self._worker: _Worker | None = None
+        self._scan: Scan | None = None
+        self._where = ""
+        self._delay = QTimer(self)  # not for every pixel of a drag
+        self._delay.setSingleShot(True)
+        self._delay.setInterval(150)
+        self._delay.timeout.connect(self._start)
+        self._poll = QTimer(self)
+        self._poll.setInterval(40)
+        self._poll.timeout.connect(self._look)
+
+    def show_for(self, path: Path | None, view: SpectrogramView) -> None:
+        """Describe what is selected in ``view``, which shows the file at ``path``."""
+        sound, selection, settings = view.sound, view.selection, view.settings
+        key = None
+        if path and sound and selection and settings.selection_info:
+            key = (path, selection, view.channel, settings.nfft, settings.padding)
+        if key == self._key:
+            return
+        self._key = key
+        self._scan = None
+        self._poll.stop()
+        if key is None or sound is None or selection is None:
+            self._delay.stop()
+            self.hide()
+            return
+        rate = sound.samplerate
+        origin = view._origin()
+        clock = sound.start_datetime is not None
+        begin, end = (
+            _clock((origin + frame / rate) % 86400 if clock else frame / rate, 0.001)
+            for frame in (selection.start, selection.stop)
+        )
+        length = (selection.stop - selection.start) / rate
+        self._where = (
+            f"Selected {begin} – {end} · {format_duration(length)} · "
+            f"frames {round(selection.start)}–{round(selection.stop)}"
+        )
+        if selection.low > 0 or selection.high < rate / 2:
+            self._where += (
+                f" · {selection.low / 1000:.2f} – {selection.high / 1000:.2f} kHz"
+            )
+        self.setText(f"{self._where}\nMeasuring…")
+        self.show()
+        self._delay.start()
+
+    def _start(self) -> None:
+        if self._key is None:
+            return
+        path, selection, channel, nfft, padding = self._key
+        try:
+            if self._sound is None or self._path != path:
+                self.close_sound(keep=True)
+                self._sound, self._path = open_sound(path), path
+            self._scan = measuring_scan(
+                self._sound,
+                selection.start,
+                selection.stop,
+                channel=channel,
+                nfft=nfft,
+                padding=padding,
+            )
+        except Exception as e:  # anything a broken file can throw
+            self.setText(f"{self._where}\n⚠ {e}")
+            return
+        if self._worker is None:
+            self._worker = _Worker()
+        self._worker.submit(self._scan)
+        self._poll.start()
+
+    def _look(self) -> None:
+        scan, worker = self._scan, self._worker
+        if scan is None or worker is None or self._key is None:
+            self._poll.stop()
+        elif worker.error:
+            self._poll.stop()
+            self.setText(f"{self._where}\n⚠ {worker.error}")
+        elif scan.done:
+            self._poll.stop()
+            selection = self._key[1]
+            found = measure(scan, scan.snapshot(), selection.low, selection.high)
+            if found is None:
+                text = "Nothing was recorded here."
+            else:
+                text = (
+                    f"Peak frequency {found.peak_frequency / 1000:.2f} kHz · "
+                    f"level {found.band_level:.1f} dB · "
+                    f"largest sample {found.peak_level:.1f} dB"
+                )
+                if found.share < 1:
+                    text += f" · estimated from {100 * found.share:.2g} % of it"
+            self.setText(f"{self._where}\n{text}")
+
+    def finish(self, timeout: float = 30.0) -> bool:
+        """Wait for the measurements; returns whether they are there."""
+        if self._delay.isActive():
+            self._delay.stop()
+            self._start()
+        deadline = time.monotonic() + timeout
+        while self._poll.isActive() and time.monotonic() < deadline:
+            self._look()
+            time.sleep(0.002)
+        return self._key is not None and not self._poll.isActive()
+
+    def close_sound(self, keep: bool = False) -> None:
+        """Let go of the file; with ``keep`` what is described stays."""
+        if self._worker is not None:
+            self._worker.stop()  # ends the reading first
+            self._worker = None
+        if self._sound is not None:
+            self._sound.close()
+            self._sound = self._path = None
+        if not keep:
+            self._key = self._scan = None
+            self._delay.stop()
+            self._poll.stop()
+            self.hide()
+
+
 class BrowserPanel(QStackedWidget):
     """One recording to look at, with what to do with it in a bar above it.
 
@@ -885,10 +1059,33 @@ class BrowserPanel(QStackedWidget):
         self._store: QSettings | None = None
 
         self.view = SpectrogramView()
+        self.info = SelectionInfo()
         self.channel = QComboBox()
-        self.channel.currentIndexChanged.connect(
-            lambda i: self.view.set_channel(max(i, 0))
+        self.channel.currentIndexChanged.connect(self._set_channel)
+
+        self.player = Player(self)
+        self._play_sound: Sound | None = None  # the player reads one of its own
+        self._play_band: tuple[float, float] | None = None
+        self.play_action = QAction(self)
+        self.play_action.setShortcut(QKeySequence(Qt.Key.Key_Space))
+        self.play_action.triggered.connect(self.toggle_play)
+        self.stop_action = QAction("Stop", self)
+        self.stop_action.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop)
         )
+        self.stop_action.setToolTip("Stop playing")
+        self.stop_action.triggered.connect(self.player.stop)
+        transport = []
+        for act in (self.play_action, self.stop_action):
+            # Only with the keyboard in this panel: Space means much elsewhere.
+            act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self.addAction(act)
+            button = QToolButton()
+            button.setDefaultAction(act)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            transport.append(button)
+        self.player.moved.connect(lambda: self.view.set_playhead(self.player.frame))
+        self.player.changed.connect(self._sync_player)
 
         self.settings_action = QAction("Settings", self)
         self.settings_action.setCheckable(True)
@@ -902,6 +1099,9 @@ class BrowserPanel(QStackedWidget):
         settings_button.setDefaultAction(self.settings_action)
 
         controls = QHBoxLayout()
+        for button in transport:
+            controls.addWidget(button)
+        controls.addSpacing(12)
         controls.addWidget(QLabel("Channel"))
         controls.addWidget(self.channel)
         controls.addStretch(1)
@@ -927,13 +1127,14 @@ class BrowserPanel(QStackedWidget):
         self.status.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        self.view.changed.connect(lambda: self.status.setText(self.view.describe()))
+        self.view.changed.connect(self._view_changed)
 
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addLayout(controls)
         layout.addWidget(self.splitter, 1)
+        layout.addWidget(self.info)
         layout.addWidget(self.status)
 
         self.message = QLabel()
@@ -947,6 +1148,84 @@ class BrowserPanel(QStackedWidget):
         self.addWidget(self.message)
         self.addWidget(content)
         self.show_message(hint)
+
+    def _view_changed(self) -> None:
+        text = self.view.describe()
+        if self.player.error:
+            text = f"⚠ {self.player.error} · {text}"
+        self.status.setText(text)
+        self.info.show_for(self.path, self.view)
+
+    def _set_channel(self, index: int) -> None:
+        self.view.set_channel(max(index, 0))
+        if self.player.feed is not None:
+            self.player.feed.channel = max(index, 0)  # heard from here on
+        self._view_changed()
+
+    # --- playing ---------------------------------------------------------
+
+    def toggle_play(self) -> None:
+        """Play what is selected, or else what is in view; pause; or go on."""
+        player, view = self.player, self.view
+        if self.sound is None or self.path is None:
+            return
+        if player.active:
+            player.resume() if player.paused else player.pause()
+            return
+        if view.selection is not None:
+            start, stop = view.selection.start, view.selection.stop
+        else:
+            start, stop = view.start, view.stop
+        # The frequencies to hear, if they are not all of them.
+        self._play_band = None
+        selection, settings = view.selection, view.settings
+        if selection is not None and (
+            selection.low > 0 or selection.high < self.sound.samplerate / 2
+        ):
+            self._play_band = (selection.low, selection.high)
+        try:
+            if self._play_sound is None:
+                self._play_sound = open_sound(self.path)
+            feed = Feed(
+                self._play_sound,
+                math.floor(start),
+                math.ceil(stop),
+                view.channel,
+                band=self._play_band if settings.play_filtered else None,
+                gain=settings.play_gain,
+            )
+        except Exception as e:  # anything a broken file can throw
+            player.error = str(e)
+            self._sync_player()
+            return
+        player.play(feed, settings.play_speed)
+
+    def _sync_player(self) -> None:
+        """Make the buttons and the line in the picture follow the player."""
+        player = self.player
+        playing = player.active and not player.paused
+        self.play_action.setText("Pause" if playing else "Play")
+        self.play_action.setIcon(
+            self.style().standardIcon(
+                QStyle.StandardPixmap.SP_MediaPause
+                if playing
+                else QStyle.StandardPixmap.SP_MediaPlay
+            )
+        )
+        if playing:
+            tip = "Pause (Space)"
+        elif player.active:
+            tip = "Go on playing (Space)"
+        else:
+            tip = (
+                "Play what is selected, or what is in view if nothing is "
+                "selected (Space)"
+            )
+        self.play_action.setToolTip(tip)
+        self.play_action.setEnabled(self.sound is not None)
+        self.stop_action.setEnabled(player.active)
+        self.view.set_playhead(player.frame)
+        self._view_changed()
 
     # --- settings --------------------------------------------------------
 
@@ -1008,6 +1287,42 @@ class BrowserPanel(QStackedWidget):
         for spin in (self.db_range, self.db_high, self.db_low):
             spin.setSingleStep(5)
             spin.setSuffix(" dB")
+        self.play_speed = QComboBox()
+        for text, speed in (
+            ("2 ×", 2.0),
+            ("1 ×", 1.0),
+            ("1/2", 0.5),
+            ("1/4", 0.25),
+            ("1/8", 0.125),
+            ("1/10", 0.1),
+            ("1/16", 0.0625),
+            ("1/32", 0.03125),
+        ):
+            self.play_speed.addItem(text, speed)
+        self.play_speed.setToolTip(
+            "How fast sound is played. Slower is also lower: at 1/2 everything "
+            "is an octave down, which brings what is too high to hear within "
+            "hearing.\nCounts from the next time that playing starts."
+        )
+        self.play_gain = QSpinBox()
+        self.play_gain.setRange(-40, 100)
+        self.play_gain.setSingleStep(5)
+        self.play_gain.setSuffix(" dB")
+        self.play_gain.setToolTip(
+            "How much louder sound is played than it was recorded. What gets "
+            "louder than the full scale is cut off, which is heard as "
+            "distortion."
+        )
+        self.play_filtered = QCheckBox("Only selected frequencies")
+        self.play_filtered.setToolTip(
+            "With frequencies selected in the spectrogram, play only those, "
+            "so that soft sounds are not drowned by what is above and below."
+        )
+        self.selection_info = QCheckBox("Details of the selection")
+        self.selection_info.setToolTip(
+            "Under the picture: where what is selected begins and ends, and "
+            "measurements of it. They can be copied."
+        )
         self.scale_bar = QCheckBox("Time scale bar")
         self.scale_bar.setToolTip(
             "A bar of a round duration over the spectrogram, to see at a "
@@ -1039,7 +1354,15 @@ class BrowserPanel(QStackedWidget):
                     ("Lowest", self.db_low),
                 ),
             ),
-            ("Overlays", ((None, self.scale_bar),)),
+            (
+                "Playing",
+                (
+                    ("Speed", self.play_speed),
+                    ("Gain", self.play_gain),
+                    (None, self.play_filtered),
+                ),
+            ),
+            ("Also show", ((None, self.scale_bar), (None, self.selection_info))),
         ):
             box = QGroupBox(title)
             form = QFormLayout(box)
@@ -1104,6 +1427,13 @@ class BrowserPanel(QStackedWidget):
         form.setRowVisible(self.db_high, not settings.auto_levels)
         form.setRowVisible(self.db_low, not settings.auto_levels)
         self.view.apply(settings)
+        self.info.show_for(self.path, self.view)
+        feed = self.player.feed
+        if feed is not None:  # heard from here on; the speed stays as it is
+            feed.gain = settings.play_gain
+            band = self._play_band if settings.play_filtered else None
+            if band != feed.band:
+                feed.band = band
         if self._store is not None:
             for name, value in found.items():
                 self._store.setValue(name, value)
@@ -1165,6 +1495,7 @@ class BrowserPanel(QStackedWidget):
         self.channel.blockSignals(False)
         self.view.set_sound(sound)
         self.setCurrentIndex(1)
+        self._sync_player()
         self.changed.emit()
         return True
 
@@ -1179,9 +1510,16 @@ class BrowserPanel(QStackedWidget):
 
     def _close_sound(self) -> None:
         self.view.set_sound(None)  # ends the reading first
+        self.player.stop()
+        self.player.error = ""
+        self.info.close_sound()
+        if self._play_sound is not None:
+            self._play_sound.close()
+            self._play_sound = None
         if self.sound is not None:
             self.sound.close()
             self.sound = None
+        self._sync_player()
 
 
 class BrowserWindow(QMainWindow):
@@ -1229,6 +1567,10 @@ class BrowserWindow(QMainWindow):
         view_menu.addActions(self._view_actions)
         view_menu.addSeparator()
         view_menu.addAction(self.panel.settings_action)
+
+        play_menu = self.menuBar().addMenu("&Play")
+        play_menu.addAction(self.panel.play_action)
+        play_menu.addAction(self.panel.stop_action)
 
     def _sync(self) -> None:
         """Make title and menus follow what the panel shows."""

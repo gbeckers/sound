@@ -1,6 +1,7 @@
 """The browser window, driven without a display."""
 
 import os
+import time
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ pytest.importorskip("yaml")
 pytest.importorskip("ruamel.yaml")
 
 from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -287,6 +289,99 @@ def test_plain_drag_still_moves_and_keys_handle_the_selection(window):
     assert view.selection is None
     view.select(100, 100)
     assert view.selection is None
+
+
+def test_what_is_selected_is_described_and_measured(window, app):
+    panel, view, info = window.panel, window.panel.view, window.panel.info
+    assert info.isHidden()
+    view.select(24000, 72000, 2000, 4000)
+    assert info.isVisible()
+    where, measuring = info.text().split("\n")
+    # The recording began at 04:12:10.
+    assert where == (
+        "Selected 4:12:10.500 – 4:12:11.500 · 0:00:01.000 · "
+        "frames 24000–72000 · 2.00 – 4.00 kHz"
+    )
+    assert measuring == "Measuring…"
+    assert info.finish()
+    # Channel 0 is a tone of 3 kHz at half the full scale.
+    assert info.text().split("\n")[1] == (
+        "Peak frequency 3.00 kHz · level -6.2 dB · largest sample -6.2 dB"
+    )
+    panel.channel.setCurrentIndex(1)  # 12 kHz: little of it in this band
+    assert info.finish()
+    level = float(info.text().split("level ")[1].split(" dB")[0])
+    assert level < -60
+
+    panel.selection_info.setChecked(False)
+    assert info.isHidden()
+    panel.selection_info.setChecked(True)
+    assert info.isVisible() and info.finish()
+    view.clear_selection()
+    assert info.isHidden()
+
+
+def test_playing_what_is_selected(window, app):
+    if QMediaDevices.defaultAudioOutput().isNull():
+        pytest.skip("no audio output")
+    panel, view, player = window.panel, window.panel.view, window.panel.player
+    player.volume = 0.0  # nobody needs to hear the tests
+    assert panel.play_action.text() == "Play" and panel.play_action.isEnabled()
+    assert not panel.stop_action.isEnabled()
+    view.select(24000, 36000)  # a quarter of a second
+    panel.play_action.trigger()
+    assert player.active, player.error
+    assert player.feed.pieces == [(24000, 36000)]
+    assert panel.play_action.text() == "Pause" and panel.stop_action.isEnabled()
+
+    panel.play_action.trigger()
+    assert player.paused and panel.play_action.text() == "Play"
+    panel.play_action.trigger()
+    assert not player.paused
+
+    seen = []
+    deadline = time.monotonic() + 10
+    while player.active and time.monotonic() < deadline:
+        app.processEvents()
+        seen.append(view.playhead)
+        time.sleep(0.005)
+    assert not player.active
+    places = [frame for frame in seen if frame is not None]
+    assert places == sorted(places)
+    assert 24000 <= places[0] and places[-1] <= 36000 and places[-1] > 30000
+    assert view.playhead is None
+    assert panel.play_action.text() == "Play" and not panel.stop_action.isEnabled()
+
+    # Selected frequencies are what is heard, louder and slower if so set.
+    view.select(24000, 36000, 2000, 4000)
+    panel.play_gain.setValue(20)
+    panel.play_speed.setCurrentIndex(panel.play_speed.findData(0.5))
+    panel.toggle_play()
+    feed = player.feed
+    assert feed.band == (2000, 4000) and feed.gain == 20
+    assert feed.length * feed.ratio == pytest.approx(12000, abs=3)
+    assert player._rate * feed.ratio == pytest.approx(24000)  # frames a second
+    panel.play_filtered.setChecked(False)
+    panel.play_gain.setValue(0)
+    assert feed.band is None and feed.gain == 0  # while it plays
+    panel.play_filtered.setChecked(True)
+    assert feed.band == (2000, 4000)
+    player.stop()
+    view.select(24000, 36000)  # of all frequencies: nothing to filter
+    panel.toggle_play()
+    assert player.feed.band is None
+    player.stop()
+    panel.play_speed.setCurrentIndex(panel.play_speed.findData(1.0))
+
+    # Without a selection it is what is in view, and Stop ends it.
+    view.clear_selection()
+    view.set_view(48000, 96000)
+    panel.toggle_play()
+    assert player.feed.pieces == [(48000, 96000)]
+    panel.stop_action.trigger()
+    assert not player.active and view.playhead is None
+    window.panel.show_message("")
+    assert not panel.play_action.isEnabled()
 
 
 def test_zooming_and_moving_stay_within_the_recording(window):
