@@ -8,9 +8,12 @@ That makes a recording of many hours as quick to open as a short one.
 
 Scroll to zoom at the pointer, drag to move, Home for the whole recording.
 Shift-drag selects: a stretch of time and a band of frequencies in the
-spectrogram, a stretch of time alone in the oscillogram. Enter zooms to what
-is selected, and Escape or a Shift-click lets go of it. Space plays what is
-selected, or what is in view if nothing is, and pauses it.
+spectrogram, a stretch of time alone in the oscillogram. Ctrl-drag selects a
+stretch of time alone wherever it is done. The sides and corners of what is
+selected can be dragged to change it; small squares mark the sides. Enter
+zooms to what is selected, and Escape or a Shift-click or Ctrl-click lets go
+of it. Space plays what is selected, or what is in view if nothing is, and
+pauses it.
 How the picture is made is set in a panel on the right, which is hidden until
 the Settings button is pressed.
 """
@@ -84,6 +87,9 @@ from .inspector import _FILE_FILTER
 _HINT = "Open an audio file or sidecar with File ▸ Open, or drop one here."
 _LEFT, _RIGHT, _BOTTOM, _TOP = 52, 10, 24, 6
 _WAVE_HEIGHT, _WAVE_GAP = 64, 6
+# How near in pixels the pointer must be to a side of the selection to take
+# hold of it, and the size of the squares that mark the sides.
+_GRAB, _HANDLE = 5, 7
 # Fewest frames per column: zooming in stops here.
 _MIN_SPAN = 4.0
 # A new view replaces the stretched old one once its first round is done, or
@@ -340,6 +346,12 @@ class SpectrogramView(QWidget):
         # all frequencies), and whether the pointer has left that place.
         self._selecting: tuple[float, float, float, float | None] | None = None
         self._selecting_moved = False
+        # While a side or corner of the selection is dragged: what was
+        # selected, the sides in time and frequency that follow the pointer,
+        # and how far in pixels they were from it when taken.
+        self._adjusting: (
+            tuple[Selection, str | None, str | None, float, float] | None
+        ) = None
         self.scan: Scan | None = None
         self._worker: _Worker | None = None
         self._picture: _Picture | None = None
@@ -372,7 +384,7 @@ class SpectrogramView(QWidget):
         self._poll.stop()
         self.sound = sound
         self.scan = self._picture = self._shown = None
-        self.selection = self._selecting = self.playhead = None
+        self.selection = self._selecting = self._adjusting = self.playhead = None
         self.channel = 0
         self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
         if sound is not None and sound.nframes > 0:
@@ -446,6 +458,7 @@ class SpectrogramView(QWidget):
     def clear_selection(self) -> None:
         if self.selection is not None:
             self.selection = None
+            self.unsetCursor()
             self.update()
             self.changed.emit()
 
@@ -632,6 +645,44 @@ class SpectrogramView(QWidget):
         plot = self._plot_rect()
         return (plot.bottom() - y) / plot.height() * self.sound.samplerate / 2
 
+    def _selection_rect(self) -> tuple[float, float, float, float]:
+        """Left, right, top and bottom of the selection in the spectrogram."""
+        assert self.sound is not None and self.selection is not None
+        nyquist = self.sound.samplerate / 2
+        plot = self._plot_rect()
+        return (
+            self._x_of(self.selection.start),
+            self._x_of(self.selection.stop),
+            plot.bottom() - self.selection.high / nyquist * plot.height(),
+            plot.bottom() - self.selection.low / nyquist * plot.height(),
+        )
+
+    def _sides_at(self, x: float, y: float) -> tuple[str | None, str | None]:
+        """The sides of the selection that can be taken hold of at a place.
+
+        Of time ``"start"`` or ``"stop"`` and of frequency ``"low"`` or
+        ``"high"``, or ``None``; both at a corner. In the oscillogram there
+        are only sides of time.
+        """
+        if self.sound is None or self.selection is None or self.stop <= self.start:
+            return None, None
+        wave, plot = self._wave_rect(), self._plot_rect()
+        x0, x1, y0, y1 = self._selection_rect()
+        if not (plot.left() <= x <= plot.right() and x0 - _GRAB <= x <= x1 + _GRAB):
+            return None, None
+        time = None
+        if min(abs(x - x0), abs(x - x1)) <= _GRAB:  # the nearest of the two
+            time = "start" if abs(x - x0) < abs(x - x1) else "stop"
+        if wave.top() <= y <= wave.bottom():
+            return time, None
+        top, bottom = max(y0, plot.top()) - _GRAB, min(y1, plot.bottom()) + _GRAB
+        if not top <= y <= bottom:
+            return None, None
+        frequency = None
+        if min(abs(y - y0), abs(y - y1)) <= _GRAB:
+            frequency = "high" if abs(y - y0) < abs(y - y1) else "low"
+        return time, frequency
+
     def _origin(self) -> float:
         """Seconds on the clock at frame 0: time of day, or 0 if unknown."""
         began = self.sound.start_datetime if self.sound else None
@@ -733,11 +784,7 @@ class SpectrogramView(QWidget):
         selection: Selection,
         colormap: _Colormap,
     ) -> None:
-        assert self.sound is not None
-        nyquist = self.sound.samplerate / 2
-        x0, x1 = self._x_of(selection.start), self._x_of(selection.stop)
-        y0 = plot.bottom() - selection.high / nyquist * plot.height()
-        y1 = plot.bottom() - selection.low / nyquist * plot.height()
+        x0, x1, y0, y1 = self._selection_rect()
         painter.save()
         painter.setClipRect(plot)
         fill = QColor(colormap.ink)
@@ -746,6 +793,32 @@ class SpectrogramView(QWidget):
         painter.setPen(colormap.ink)
         # Half a pixel in, so that the outline is one pixel wide.
         painter.drawRect(QRectF(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1))
+        if self._selecting is None:
+            # A square on each side, in the middle of what is seen of it, if
+            # there is room for the squares.
+            left, right = max(x0, plot.left()), min(x1, plot.right())
+            top, bottom = max(y0, plot.top()), min(y1, plot.bottom())
+            x, y = (left + right) / 2, (top + bottom) / 2
+            handles = []
+            if right - left >= 4 * _HANDLE:
+                handles += [(x, y0), (x, y1)]
+            if bottom - top >= 4 * _HANDLE:
+                handles += [(side, y) for side in (x0, x1) if left <= side <= right]
+            painter.setBrush(colormap.ink)
+            painter.setPen(QColor.fromRgb(int(colormap.colors[0])))
+            half = _HANDLE / 2
+            for x, y in handles:
+                # Whole also where a side is at the edge of the picture.
+                x = min(max(x, plot.left() + half), plot.right() - half)
+                y = min(max(y, plot.top() + half), plot.bottom() - half)
+                painter.drawRect(
+                    QRectF(
+                        round(x - _HANDLE / 2) + 0.5,
+                        round(y - _HANDLE / 2) + 0.5,
+                        _HANDLE - 1,
+                        _HANDLE - 1,
+                    )
+                )
         painter.setClipRect(wave)
         fill = self.palette().highlight().color()
         fill.setAlpha(90)
@@ -825,20 +898,71 @@ class SpectrogramView(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self.sound is None:
             return
         x, y = event.position().x(), event.position().y()
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        modifiers = event.modifiers()
+        time_only = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        if time_only or modifiers & Qt.KeyboardModifier.ShiftModifier:
             plot = self._plot_rect()
             x = min(max(x, plot.left()), plot.right())
-            # From the oscillogram all frequencies are selected.
-            frequency = self._frequency_at(y) if y >= plot.top() else None
+            # With Ctrl and from the oscillogram all frequencies are selected.
+            band = not time_only and y >= plot.top()
+            frequency = self._frequency_at(y) if band else None
             self._selecting = (x, y, self._frame_at(x), frequency)
             self._selecting_moved = False
+            return
+        time, side = self._sides_at(x, y)
+        if self.selection is not None and (time or side):
+            x0, x1, y0, y1 = self._selection_rect()
+            dx = (x0 if time == "start" else x1) - x
+            dy = (y0 if side == "high" else y1) - y
+            self._adjusting = (self.selection, time, side, dx, dy)
         else:
             self._drag = (x, self.start, self.stop)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._selecting is not None and not self._selecting_moved:
-            self.clear_selection()  # a Shift-click
-        self._drag = self._selecting = None
+            self.clear_selection()  # a Shift-click or Ctrl-click
+        was_selecting = self._selecting is not None
+        self._drag = self._selecting = self._adjusting = None
+        if was_selecting:
+            self.update()  # the squares are back
+        self._point(event.position().x(), event.position().y())
+
+    def _point(self, x: float, y: float) -> None:
+        """Show with the cursor what a drag from here would do."""
+        time, frequency = self._sides_at(x, y)
+        if time and frequency:
+            falling = (time == "start") == (frequency == "high")
+            self.setCursor(
+                Qt.CursorShape.SizeFDiagCursor
+                if falling
+                else Qt.CursorShape.SizeBDiagCursor
+            )
+        elif time:
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif frequency:
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+        else:
+            self.unsetCursor()
+
+    def _drag_side(self, x: float, y: float) -> None:
+        """Move the sides that were taken hold of to the pointer.
+
+        A side that is dragged past the one across becomes that one.
+        """
+        assert self._adjusting is not None and self.sound is not None
+        was, time, frequency, dx, dy = self._adjusting
+        plot = self._plot_rect()
+        start, stop, low, high = was.start, was.stop, was.low, was.high
+        if time is not None:
+            at = self._frame_at(min(max(x + dx, plot.left()), plot.right()))
+            at = min(max(at, 0.0), float(self.sound.nframes))
+            start, stop = (was.stop if time == "start" else was.start), at
+        if frequency is not None:
+            at = self._frequency_at(min(max(y + dy, plot.top()), plot.bottom()))
+            at = min(max(at, 0.0), self.sound.samplerate / 2)
+            low, high = (was.high if frequency == "low" else was.low), at
+        if start != stop and low != high:  # else it would be let go of
+            self.select(start, stop, low, high)
 
     def _drag_selection(self, x: float, y: float) -> None:
         assert self._selecting is not None
@@ -859,6 +983,10 @@ class SpectrogramView(QWidget):
         position = event.position()
         if self._selecting is not None:
             self._drag_selection(position.x(), position.y())
+        elif self._adjusting is not None:
+            self._drag_side(position.x(), position.y())
+        elif self._drag is None:
+            self._point(position.x(), position.y())
         if self._drag is not None:
             x, start, stop = self._drag
             shift = (x - position.x()) / self._columns() * (stop - start)

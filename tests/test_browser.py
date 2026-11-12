@@ -269,6 +269,97 @@ def test_shift_drag_selects_time_and_frequencies(window, app):
     assert view.selection is None
 
 
+def drag(view, begin, end, modifier=Qt.KeyboardModifier.NoModifier):
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, modifier, QPoint(*begin))
+    QTest.mouseMove(view, QPoint(*end))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, modifier, QPoint(*end))
+
+
+def test_ctrl_drag_selects_time_alone(window):
+    view = window.panel.view
+    plot = view._plot_rect()
+    left, width = int(plot.left()), int(plot.width())
+    middle = int(plot.center().y())
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    drag(view, (left + width // 4, middle), (left + width // 2, middle + 40), ctrl)
+    selection = view.selection
+    assert selection.start == pytest.approx(24000, abs=200)
+    assert selection.stop == pytest.approx(48000, abs=200)
+    assert (selection.low, selection.high) == (0, 24000)
+    drag(view, (left + 50, middle), (left + 50, middle), ctrl)  # a Ctrl-click
+    assert view.selection is None
+
+
+def test_sides_and_corners_of_the_selection_can_be_dragged(window):
+    view = window.panel.view
+    view.select(24000, 48000, 6000, 12000)
+    QApplication.processEvents()  # the selection is described: less room
+    x0, x1, y0, y1 = (round(v) for v in view._selection_rect())
+    x, y = (x0 + x1) // 2, (y0 + y1) // 2
+    cursors = Qt.CursorShape
+
+    # The pointer shows what can be taken hold of.
+    for place, cursor in (
+        ((x0 + 2, y), cursors.SizeHorCursor),
+        ((x1 - 2, y), cursors.SizeHorCursor),
+        ((x, y0 - 3), cursors.SizeVerCursor),
+        ((x0, y0), cursors.SizeFDiagCursor),
+        ((x1, y0), cursors.SizeBDiagCursor),
+        ((x, y), cursors.ArrowCursor),
+        ((x0 - 20, y), cursors.ArrowCursor),
+        ((x, y1 + 20), cursors.ArrowCursor),
+    ):
+        QTest.mouseMove(view, QPoint(*place))
+        assert view.cursor().shape() == cursor, place
+
+    # A side moves alone, and by as much as the pointer does.
+    drag(view, (x1 - 2, y), (x1 + 98, y + 30))
+    moved = view.selection
+    assert (moved.start, moved.low, moved.high) == (24000, 6000, 12000)
+    assert view._x_of(moved.stop) == pytest.approx(x1 + 100, abs=1)
+    assert (view.start, view.stop) == (0, 96000)  # the view stayed
+
+    drag(view, (x, y0 + 2), (x, y0 - 28))
+    assert view.selection.high > 12000
+    assert view.selection.low == 6000 and view.selection.stop == moved.stop
+
+    # A corner moves two sides; past the sides across they change places.
+    view.select(24000, 48000, 6000, 12000)
+    drag(view, (x0, y1), (x1 + 50, y0 - 50))
+    turned = view.selection
+    assert (turned.start, turned.low) == (48000, 12000)
+    assert turned.stop > 48000 and turned.high > 12000
+
+    # Dragged out of the picture it ends at the end, and is never let go of.
+    view.select(24000, 48000, 6000, 12000)
+    drag(view, (x1, y), (view.width() + 500, y))
+    assert (view.selection.start, view.selection.stop) == (24000, 96000)
+    view.select(24000, 48000, 6000, 12000)
+    drag(view, (x1, y), (x0, y))
+    assert view.selection is not None
+
+    # In the oscillogram the sides of time can be dragged as well.
+    view.select(24000, 48000, 6000, 12000)
+    wave = int(view._wave_rect().center().y())
+    drag(view, (x0, wave), (x0 - 40, wave))
+    assert view.selection.start < 24000 and view.selection.stop == 48000
+    assert (view.selection.low, view.selection.high) == (6000, 12000)
+
+    # Of all frequencies, it becomes a band when its top is dragged down.
+    view.select(24000, 48000)
+    plot = view._plot_rect()  # smaller, now that the selection is described
+    drag(view, (x, int(plot.top()) + 1), (x, int(plot.center().y())))
+    assert view.selection.low == 0
+    assert view.selection.high == pytest.approx(12000, abs=200)
+
+    # Elsewhere a drag still moves the view.
+    view.zoom(0.5)
+    start, selection = view.start, view.selection
+    away = int(plot.right()) - 200
+    drag(view, (away, y), (away + 100, y))
+    assert view.start < start and view.selection == selection
+
+
 def test_plain_drag_still_moves_and_keys_handle_the_selection(window):
     view = window.panel.view
     view.zoom(0.5)
