@@ -80,6 +80,10 @@ class Scan:
         The channel shown.
     nfft :
         Window length in frames.
+    padding :
+        How many times its own length a window is made with zeros before it
+        is transformed. More gives more bins, which draws the spectrum more
+        smoothly along frequency without resolving more.
     max_windows :
         Windows read per column where the scan samples, which it does where
         covering everything would take more than twice as many.
@@ -96,6 +100,7 @@ class Scan:
         *,
         channel: int = 0,
         nfft: int = 1024,
+        padding: int = 1,
         max_windows: int = 32,
         seed: int = 0,
     ) -> None:
@@ -107,7 +112,8 @@ class Scan:
         self.width = int(width)
         self.channel = channel
         self.nfft = nfft
-        self.nbins = nfft // 2 + 1
+        self.padding = padding
+        self.nbins = nfft * padding // 2 + 1
         #: Frames per column.
         self.span = (self.stop - self.start) / self.width
         needed = max(1, math.ceil(self.span / (nfft // 2)))
@@ -197,7 +203,7 @@ class Scan:
         high = core.max(axis=1).reshape(starts.shape)
         frames -= frames.mean(axis=1, keepdims=True)
         frames *= self._window
-        spectrum = np.fft.rfft(frames, axis=1)
+        spectrum = np.fft.rfft(frames, n=self.nfft * self.padding, axis=1)
         power = (spectrum.real**2 + spectrum.imag**2).astype(np.float32)
         power *= self._scale
         power = power.reshape(*starts.shape, self.nbins)

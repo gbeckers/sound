@@ -39,6 +39,20 @@ def test_zoomed_in_it_is_an_exact_spectrogram(make_wav):
     assert np.allclose(snap.low[inner], -0.5, atol=0.01)
 
 
+def test_zero_padding_adds_bins_and_keeps_levels(make_wav):
+    with AudioFile(make_wav("tone.wav", tone(96000, 3000))) as sound:
+        plain = Scan(sound, 0, sound.nframes, 100)
+        padded = Scan(sound, 0, sound.nframes, 100, padding=4)
+        assert plain.run() and padded.run()
+        plain, padded = plain.snapshot(), padded.snapshot()
+    assert padded.mean.shape == (100, 2049)
+    bin_hz = 48000 / 4096
+    assert np.allclose(padded.mean.argmax(axis=1) * bin_hz, 3000, atol=bin_hz)
+    # The peak is as high or a little higher, being drawn more finely.
+    ratio = padded.mean[2:-2].max(axis=1) / plain.mean[2:-2].max(axis=1)
+    assert ((ratio >= 0.999) & (ratio < 1.5)).all()
+
+
 def test_zoomed_out_it_samples(make_wav):
     samples = np.concatenate([np.zeros(100_000), tone(100_000, 6000)])
     with AudioFile(make_wav("late.wav", samples)) as sound:

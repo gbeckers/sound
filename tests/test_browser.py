@@ -14,7 +14,14 @@ pytest.importorskip("ruamel.yaml")
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from soundgui.browser import _MIN_SPAN, BrowserWindow, ViewSettings, _clock
+from soundgui.browser import (
+    _MIN_SPAN,
+    BrowserWindow,
+    ViewSettings,
+    _clock,
+    _duration,
+    _round_duration,
+)
 from soundgui.explorer import _BROWSER_TAB, ExplorerWindow
 
 
@@ -126,7 +133,9 @@ def test_settings_last_between_sessions(app, wav, tmp_path):
     second.panel.restore(store())
     second.show()
     app.processEvents()
-    assert second.panel.view.settings == ViewSettings(256, "max", 45)
+    assert second.panel.view.settings == ViewSettings(
+        nfft=256, statistic="max", db_range=45
+    )
     assert second.panel.nfft.currentData() == 256
     assert second.panel.settings_panel.isVisible()
     assert second.panel.view.finish()
@@ -142,6 +151,75 @@ def test_settings_that_make_no_sense_are_not_taken(app, tmp_path):
     window = BrowserWindow()
     window.panel.restore(store)
     assert window.panel.view.settings == ViewSettings(db_range=140)
+
+
+def test_zero_padding_gives_more_bins(window):
+    panel, view = window.panel, window.panel.view
+    panel.padding.setCurrentIndex(2)
+    assert view.settings.padding == 4
+    assert view.finish()
+    assert view._picture.image.height() == 2049
+    assert brightest_row(view) == pytest.approx(3000 / 24000, abs=0.005)
+
+
+def test_colormaps_and_fixed_levels(window):
+    panel, view = window.panel, window.panel.view
+    form = panel._levels_form
+    assert form.isRowVisible(panel.db_range) and not form.isRowVisible(panel.db_high)
+    following = view._picture.pixels.copy()
+
+    panel.colormap.setCurrentIndex(panel.colormap.findData("grey"))
+    assert view.settings.colormap == "grey"
+    grey = view._picture.pixels
+    assert (grey != following).any()
+    assert ((grey >> 16 & 0xFF) == (grey & 0xFF)).all()
+    # White is the lowest level: the tone is the darkest row.
+    loudest = (following & 0xFF00).sum(axis=1).argmax()
+    assert (grey & 0xFF).sum(axis=1).argmin() == loudest
+
+    panel.auto_levels.setCurrentIndex(1)
+    assert view.settings.auto_levels is False
+    assert not form.isRowVisible(panel.db_range) and form.isRowVisible(panel.db_low)
+    # The tone is 6 dB below full scale: between these levels it is all white,
+    panel.db_high.setValue(20)
+    panel.db_low.setValue(15)
+    assert (view._picture.pixels == 0xFFFFFFFF).all()
+    # and with the highest colour below it, it is black.
+    panel.db_high.setValue(-10)
+    assert panel.db_low.value() == -15  # stays under the highest
+    assert (view._picture.pixels == 0xFF000000).any()
+
+
+def test_scale_bar_is_a_round_part_of_the_view(window, app):
+    panel, view = window.panel, window.panel.view
+    assert view.settings.scale_bar
+    duration, length = view._scale_bar()  # 2 s are shown
+    assert duration == 0.2
+    assert length == pytest.approx((view.width() - 62) / 10)
+    with_bar = window.grab().toImage()
+    panel.scale_bar.setChecked(False)
+    app.processEvents()
+    assert not view.settings.scale_bar
+    assert window.grab().toImage() != with_bar
+
+
+def test_round_durations():
+    assert [_round_duration(s) for s in (0.00037, 0.0031, 0.9, 7, 4000, 400000)] == [
+        pytest.approx(0.0002),
+        0.002,
+        0.5,
+        5,
+        3600,
+        4 * 86400,
+    ]
+    assert [_duration(s) for s in (0.0002, 0.5, 5, 120, 7200, 4 * 86400)] == [
+        "0.2 ms",
+        "500 ms",
+        "5 s",
+        "2 min",
+        "2 h",
+        "4 d",
+    ]
 
 
 def test_zooming_and_moving_stay_within_the_recording(window):

@@ -23,7 +23,15 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QPointF,
+    QRectF,
+    QSettings,
+    QSignalBlocker,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -41,6 +49,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -73,7 +82,6 @@ _MIN_SPAN = 4.0
 # A new view replaces the stretched old one once its first round is done, or
 # after this many seconds if the disk is slow.
 _PATIENCE = 0.3
-_GAP_COLOR = 0xFF3A3A3A
 _TIME_STEPS = (
     (0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5)
     + (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800)
@@ -81,31 +89,96 @@ _TIME_STEPS = (
 )
 
 
-def _colormap() -> np.ndarray:
-    """256 colours from black through purple and orange to pale yellow."""
-    anchors = np.array(
-        [
-            (0, 0, 4),
-            (28, 16, 68),
-            (79, 18, 123),
-            (129, 37, 129),
-            (181, 54, 122),
-            (229, 80, 100),
-            (251, 135, 97),
-            (254, 194, 135),
-            (252, 253, 191),
-        ],
-        dtype=float,
-    )
-    at = np.linspace(0, len(anchors) - 1, 256)
+@dataclass(frozen=True)
+class _Colormap:
+    """Colours for levels from the lowest to the highest."""
+
+    label: str
+    colors: np.ndarray  # 256 of them, as 0xFFRRGGBB
+    gap: int  # where nothing was recorded
+    ink: QColor  # what can be read on the lowest colour
+
+
+def _colormap(label: str, gap: int, *anchors: tuple[int, int, int]) -> _Colormap:
+    """A colormap through ``anchors``, which are evenly spaced."""
+    points = np.array(anchors, dtype=float)
+    at = np.linspace(0, len(points) - 1, 256)
     r, g, b = (
-        np.interp(at, np.arange(len(anchors)), anchors[:, i]).astype(np.uint32)
+        np.interp(at, np.arange(len(points)), points[:, i]).astype(np.uint32)
         for i in range(3)
     )
-    return np.uint32(0xFF000000) | (r << 16) | (g << 8) | b
+    dark = sum(anchors[0]) < 384
+    return _Colormap(
+        label,
+        np.uint32(0xFF000000) | (r << 16) | (g << 8) | b,
+        gap,
+        QColor(255, 255, 255) if dark else QColor(0, 0, 0),
+    )
 
 
-_COLORS = _colormap()
+# The first is the default. A gap must not look like any level.
+_COLORMAPS = {
+    "magma": _colormap(
+        "Magma",
+        0xFF3A3A3A,
+        (0, 0, 4),
+        (28, 16, 68),
+        (79, 18, 123),
+        (129, 37, 129),
+        (181, 54, 122),
+        (229, 80, 100),
+        (251, 135, 97),
+        (254, 194, 135),
+        (252, 253, 191),
+    ),
+    "inferno": _colormap(
+        "Inferno",
+        0xFF3A3A3A,
+        (0, 0, 4),
+        (31, 12, 72),
+        (85, 15, 109),
+        (136, 34, 106),
+        (186, 54, 85),
+        (227, 89, 51),
+        (249, 140, 10),
+        (249, 201, 50),
+        (252, 255, 164),
+    ),
+    "viridis": _colormap(
+        "Viridis",
+        0xFF3A3A3A,
+        (68, 1, 84),
+        (71, 44, 122),
+        (59, 81, 139),
+        (44, 113, 142),
+        (33, 144, 141),
+        (39, 173, 129),
+        (92, 200, 99),
+        (170, 220, 50),
+        (253, 231, 37),
+    ),
+    "grey": _colormap("Grey on white", 0xFFB9CDE0, (255, 255, 255), (0, 0, 0)),
+    "grey_r": _colormap("Grey on black", 0xFF2B4257, (0, 0, 0), (255, 255, 255)),
+}
+
+
+def _duration(seconds: float) -> str:
+    """A round duration in words: ``"20 ms"``, ``"5 s"``, ``"2 h"``."""
+    for unit, name in ((86400, "d"), (3600, "h"), (60, "min"), (1, "s")):
+        if seconds >= unit:
+            return f"{seconds / unit:g} {name}"
+    return f"{seconds * 1000:g} ms"
+
+
+def _round_duration(most: float) -> float:
+    """The longest round duration that is not longer than ``most`` seconds."""
+    if most >= 2 * 86400:
+        return 86400.0 * math.floor(most / 86400)
+    fitting = [step for step in _TIME_STEPS if step <= most]
+    if fitting:
+        return fitting[-1]
+    decade = 10.0 ** math.floor(math.log10(most))
+    return max(m for m in (1, 2, 5) if m * decade <= most * (1 + 1e-9)) * decade
 
 
 def _clock(seconds: float, step: float) -> str:
@@ -179,11 +252,24 @@ class ViewSettings:
     sessions under the names of the fields.
     """
 
+    #: Frames in a window.
     nfft: int = 1024
+    #: How many times its length a window is made with zeros.
+    padding: int = 1
     #: What a pixel shows of the windows read for it: ``"mean"`` or ``"max"``.
     statistic: str = "mean"
-    #: Decibels between the brightest and the darkest colour.
+    #: A key of ``_COLORMAPS``.
+    colormap: str = "magma"
+    #: Whether the highest colour is the highest level in view, with the
+    #: lowest ``db_range`` below it. Otherwise the colours run from ``db_low``
+    #: to ``db_high``, in decibels relative to a full-scale sine, and mean the
+    #: same wherever one looks.
+    auto_levels: bool = True
     db_range: int = 70
+    db_high: int = 0
+    db_low: int = -90
+    #: Whether a bar of a round duration lies over the spectrogram.
+    scale_bar: bool = True
 
 
 @dataclass
@@ -291,10 +377,11 @@ class SpectrogramView(QWidget):
     def apply(self, settings: ViewSettings) -> None:
         """Make the picture as ``settings`` say, reading again only if needed."""
         old, self.settings = self.settings, settings
-        if settings.nfft != old.nfft:
+        if (settings.nfft, settings.padding) != (old.nfft, old.padding):
             self._rescan()
         elif settings != old:
             self._render()
+        self.update()
 
     # --- scanning --------------------------------------------------------
 
@@ -311,6 +398,7 @@ class SpectrogramView(QWidget):
             self._columns(),
             channel=self.channel,
             nfft=self.settings.nfft,
+            padding=self.settings.padding,
         )
         self._scan_began = time.monotonic()
         self._worker.submit(self.scan)
@@ -364,12 +452,18 @@ class SpectrogramView(QWidget):
 
         power = (snap.peak if self.settings.statistic == "max" else snap.mean)[source]
         level = 10.0 * np.log10(np.maximum(power, 1e-20))
-        top = float(level[~gap].max())
-        db_range = self.settings.db_range
-        index = (level - (top - db_range)) * (255.0 / db_range)
+        settings = self.settings
+        if settings.auto_levels:
+            ceiling = float(level[~gap].max())
+            floor = ceiling - settings.db_range
+        else:
+            ceiling = float(settings.db_high)
+            floor = min(float(settings.db_low), ceiling - 1.0)
+        index = (level - floor) * (255.0 / (ceiling - floor))
         index = np.clip(index, 0, 255).astype(np.uint8)
-        pixels = _COLORS[index]
-        pixels[gap] = _GAP_COLOR
+        colormap = _COLORMAPS[settings.colormap]
+        pixels = colormap.colors[index]
+        pixels[gap] = colormap.gap
         pixels = np.ascontiguousarray(pixels.T[::-1])  # rows, highest bin first
         height, width = pixels.shape
         image = QImage(
@@ -456,7 +550,8 @@ class SpectrogramView(QWidget):
         painter.fillRect(self.rect(), palette.window())
         wave, plot = self._wave_rect(), self._plot_rect()
         painter.fillRect(wave, palette.base())
-        painter.fillRect(plot, QColor(0, 0, 4))
+        colormap = _COLORMAPS[self.settings.colormap]
+        painter.fillRect(plot, QColor.fromRgb(int(colormap.colors[0])))
         sound, picture = self.sound, self._picture
         if sound is None or self.stop <= self.start:
             return
@@ -470,6 +565,8 @@ class SpectrogramView(QWidget):
             )
             painter.restore()
             self._paint_wave(painter, wave, picture, x0, x1)
+        if self.settings.scale_bar:
+            self._paint_scale_bar(painter, plot, colormap)
         painter.setPen(palette.windowText().color())
         self._paint_time_axis(painter, plot)
         self._paint_frequency_axis(painter, plot)
@@ -521,6 +618,42 @@ class SpectrogramView(QWidget):
                 _clock(tick % 86400 if clock else tick, step),
             )
             tick += step
+
+    def _scale_bar(self) -> tuple[float, float]:
+        """Seconds that the scale bar stands for, and its length in pixels."""
+        assert self.sound is not None
+        seconds = (self.stop - self.start) / self.sound.samplerate
+        duration = _round_duration(seconds / 5)
+        return duration, duration / seconds * self._columns()
+
+    def _paint_scale_bar(
+        self, painter: QPainter, plot: QRectF, colormap: _Colormap
+    ) -> None:
+        duration, length = self._scale_bar()
+        text = _duration(duration)
+        metrics = painter.fontMetrics()
+        width = max(length, metrics.horizontalAdvance(text))
+        box = QRectF(
+            plot.left() + 10, plot.top() + 10, width + 16, metrics.height() + 20
+        )
+        backdrop = QColor.fromRgb(int(colormap.colors[0]))
+        backdrop.setAlpha(170)
+        painter.save()
+        painter.setClipRect(plot)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(backdrop)
+        painter.drawRoundedRect(box, 4, 4)
+        painter.setPen(colormap.ink)
+        painter.drawText(
+            QRectF(box.left(), box.top() + 4, box.width(), metrics.height()),
+            Qt.AlignmentFlag.AlignCenter,
+            text,
+        )
+        left, y = box.center().x() - length / 2, box.bottom() - 8
+        painter.fillRect(QRectF(left, y - 1, length, 2), colormap.ink)
+        for x in (left, left + length - 1):
+            painter.fillRect(QRectF(x, y - 4, 1, 8), colormap.ink)
+        painter.restore()
 
     def _paint_frequency_axis(self, painter: QPainter, plot: QRectF) -> None:
         assert self.sound is not None
@@ -645,7 +778,7 @@ class BrowserPanel(QStackedWidget):
         controls.addWidget(settings_button)
 
         self.settings_panel = self._build_settings()
-        self._settings_width = self.settings_panel.sizeHint().width()
+        self._settings_width = self.settings_panel.minimumWidth()
         self.settings_panel.hide()
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.view)
@@ -696,6 +829,16 @@ class BrowserPanel(QStackedWidget):
             "Samples in each window that a spectrum is taken of: more shows "
             "frequency more finely and time less so."
         )
+        self.padding = QComboBox()
+        self.padding.addItem("None", 1)
+        for times in (2, 4):
+            self.padding.addItem(f"{times} × window", times)
+        self.padding.setToolTip(
+            "Zeros added to each window, to the length given, before its "
+            "spectrum is taken. This draws the spectrum more smoothly along "
+            "frequency; it does not tell frequencies apart any better, and "
+            "takes that many times the work."
+        )
         self.statistic = QComboBox()
         self.statistic.addItem("Mean", "mean")
         self.statistic.addItem("Maximum", "max")
@@ -703,59 +846,136 @@ class BrowserPanel(QStackedWidget):
             "What a pixel shows of the windows read for it: their mean, which "
             "is the background, or their maximum, which brings out short sounds."
         )
+        self.colormap = QComboBox()
+        for key, colormap in _COLORMAPS.items():
+            self.colormap.addItem(colormap.label, key)
+        self.auto_levels = QComboBox()
+        self.auto_levels.addItem("Follow the view", True)
+        self.auto_levels.addItem("Fixed", False)
+        self.auto_levels.setToolTip(
+            "Follow the view: the highest colour is the highest level in "
+            "view, so every view uses all colours.\n"
+            "Fixed: the colours stand for the same levels wherever you look, "
+            "so that views can be compared."
+        )
         self.db_range = QSpinBox()
         self.db_range.setRange(20, 140)
-        self.db_range.setSingleStep(5)
-        self.db_range.setSuffix(" dB")
         self.db_range.setToolTip(
-            "Decibels between the brightest and the darkest colour."
+            "Decibels between the highest level in view and the lowest colour."
         )
-        self._show(self.view.settings)
-        self.nfft.currentIndexChanged.connect(self._settings_edited)
-        self.statistic.currentIndexChanged.connect(self._settings_edited)
-        self.db_range.valueChanged.connect(self._settings_edited)
+        self.db_high = QSpinBox()
+        self.db_high.setRange(-150, 20)
+        self.db_high.setToolTip(
+            "The level of the highest colour, in decibels relative to a "
+            "sine that is as large as the recording can hold."
+        )
+        self.db_low = QSpinBox()
+        self.db_low.setMinimum(-200)
+        self.db_low.setToolTip(
+            "The level of the lowest colour, in decibels relative to a "
+            "sine that is as large as the recording can hold."
+        )
+        for spin in (self.db_range, self.db_high, self.db_low):
+            spin.setSingleStep(5)
+            spin.setSuffix(" dB")
+        self.scale_bar = QCheckBox("Time scale bar")
+        self.scale_bar.setToolTip(
+            "A bar of a round duration over the spectrogram, to see at a "
+            "glance how much time the view holds."
+        )
 
+        # By the names of the fields of ViewSettings.
+        self._widgets: dict[str, QComboBox | QSpinBox | QCheckBox] = {
+            name: getattr(self, name) for name in vars(ViewSettings())
+        }
         inside = QWidget()
         boxes = QVBoxLayout(inside)
         for title, rows in (
-            ("Spectrogram", (("Window", self.nfft), ("Show", self.statistic))),
-            ("Display", (("Range", self.db_range),)),
+            (
+                "Spectrogram",
+                (
+                    ("Window", self.nfft),
+                    ("Zero padding", self.padding),
+                    ("Show", self.statistic),
+                ),
+            ),
+            (
+                "Colours",
+                (
+                    ("Colormap", self.colormap),
+                    ("Levels", self.auto_levels),
+                    ("Range", self.db_range),
+                    ("Highest", self.db_high),
+                    ("Lowest", self.db_low),
+                ),
+            ),
+            ("Overlays", ((None, self.scale_bar),)),
         ):
             box = QGroupBox(title)
             form = QFormLayout(box)
+            if title == "Colours":
+                self._levels_form = form
             for label, widget in rows:
-                form.addRow(label, widget)
+                if label is None:
+                    form.addRow(widget)
+                else:
+                    form.addRow(label, widget)
             boxes.addWidget(box)
         boxes.addStretch(1)
+        width = inside.sizeHint().width()  # with every row there is
+
+        self._show(self.view.settings)
+        for widget in self._widgets.values():
+            if isinstance(widget, QComboBox):
+                widget.currentIndexChanged.connect(self._settings_edited)
+            elif isinstance(widget, QSpinBox):
+                widget.valueChanged.connect(self._settings_edited)
+            else:
+                widget.toggled.connect(self._settings_edited)
 
         panel = QScrollArea()  # there will be more settings than fit a window
         panel.setWidget(inside)
         panel.setWidgetResizable(True)
         panel.setFrameShape(QFrame.Shape.NoFrame)
         panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        panel.setMinimumWidth(inside.sizeHint().width())
+        panel.setMinimumWidth(width)
         return panel
 
     def _show(self, settings: ViewSettings) -> None:
         """Put ``settings`` in the widgets; what a widget cannot show it keeps."""
-        for combo, value in (
-            (self.nfft, settings.nfft),
-            (self.statistic, settings.statistic),
-        ):
-            index = combo.findData(value)
-            if index >= 0:
-                combo.setCurrentIndex(index)
-        self.db_range.setValue(settings.db_range)
+        for name, widget in self._widgets.items():
+            value = getattr(settings, name)
+            with QSignalBlocker(widget):
+                if isinstance(widget, QComboBox):
+                    index = widget.findData(value)
+                    if index >= 0:
+                        widget.setCurrentIndex(index)
+                elif isinstance(widget, QSpinBox):
+                    widget.setValue(value)
+                else:
+                    widget.setChecked(value)
+        self._settings_edited()
 
     def _settings_edited(self) -> None:
-        settings = ViewSettings(
-            nfft=self.nfft.currentData(),
-            statistic=self.statistic.currentData(),
-            db_range=self.db_range.value(),
-        )
+        # The lowest colour stays below the highest.
+        with QSignalBlocker(self.db_low):
+            self.db_low.setMaximum(self.db_high.value() - 5)
+        found = {}
+        for name, widget in self._widgets.items():
+            if isinstance(widget, QComboBox):
+                found[name] = widget.currentData()
+            elif isinstance(widget, QSpinBox):
+                found[name] = widget.value()
+            else:
+                found[name] = widget.isChecked()
+        settings = ViewSettings(**found)
+        form = self._levels_form
+        form.setRowVisible(self.db_range, settings.auto_levels)
+        form.setRowVisible(self.db_high, not settings.auto_levels)
+        form.setRowVisible(self.db_low, not settings.auto_levels)
         self.view.apply(settings)
         if self._store is not None:
-            for name, value in vars(settings).items():
+            for name, value in found.items():
                 self._store.setValue(name, value)
 
     def _show_settings(self, shown: bool) -> None:
