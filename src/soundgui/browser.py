@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -400,11 +401,10 @@ class SpectrogramView(QWidget):
                 f"sampled: {scan.nwindows} windows per pixel, "
                 f"{share:.2g} % of the sound"
             )
-        parts = [f"{format_duration(seconds)} shown", resolution, quality]
+        parts = [self.pointer] if self.pointer else []
+        parts += [f"{format_duration(seconds)} shown", resolution, quality]
         if not scan.done:
             parts.append(f"refining {100 * scan.snapshot().progress:.0f} %")
-        if self.pointer:
-            parts.append(self.pointer)
         return " · ".join(parts)
 
     # --- geometry --------------------------------------------------------
@@ -643,6 +643,11 @@ class BrowserPanel(QStackedWidget):
         controls.addStretch(1)
 
         self.status = QLabel()
+        # The text changes while reading; its width must not ask for room, or
+        # it resizes the view, which starts the reading again, without end.
+        self.status.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self.status.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
