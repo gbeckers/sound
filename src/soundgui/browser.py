@@ -7,6 +7,8 @@ first and refined while the view stays the same (see :mod:`soundgui._scan`).
 That makes a recording of many hours as quick to open as a short one.
 
 Scroll to zoom at the pointer, drag to move, Home for the whole recording.
+How the picture is made is set in a panel on the right, which is hidden until
+the Settings button is pressed.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -41,12 +43,18 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -162,6 +170,22 @@ class _Worker(threading.Thread):
                 self.error = str(e)
 
 
+@dataclass(frozen=True)
+class ViewSettings:
+    """How a :class:`SpectrogramView` makes its picture.
+
+    Everything the user can set that is not a matter of which sound, channel
+    or stretch of time is looked at; :class:`BrowserPanel` keeps these between
+    sessions under the names of the fields.
+    """
+
+    nfft: int = 1024
+    #: What a pixel shows of the windows read for it: ``"mean"`` or ``"max"``.
+    statistic: str = "mean"
+    #: Decibels between the brightest and the darkest colour.
+    db_range: int = 70
+
+
 @dataclass
 class _Picture:
     """A rendered scan, and the frames it shows."""
@@ -188,9 +212,7 @@ class SpectrogramView(QWidget):
         super().__init__(parent)
         self.sound: Sound | None = None
         self.channel = 0
-        self.nfft = 1024
-        self.statistic = "mean"
-        self.db_range = 70
+        self.settings = ViewSettings()
         self.start = 0.0
         self.stop = 0.0
         self.pointer = ""
@@ -266,19 +288,13 @@ class SpectrogramView(QWidget):
             self.channel = channel
             self._rescan()
 
-    def set_nfft(self, nfft: int) -> None:
-        if nfft != self.nfft:
-            self.nfft = nfft
+    def apply(self, settings: ViewSettings) -> None:
+        """Make the picture as ``settings`` say, reading again only if needed."""
+        old, self.settings = self.settings, settings
+        if settings.nfft != old.nfft:
             self._rescan()
-
-    def set_statistic(self, statistic: str) -> None:
-        """Show the ``"mean"`` or the ``"max"`` of the windows of each pixel."""
-        self.statistic = statistic
-        self._render()
-
-    def set_db_range(self, db_range: int) -> None:
-        self.db_range = db_range
-        self._render()
+        elif settings != old:
+            self._render()
 
     # --- scanning --------------------------------------------------------
 
@@ -294,7 +310,7 @@ class SpectrogramView(QWidget):
             self.stop,
             self._columns(),
             channel=self.channel,
-            nfft=self.nfft,
+            nfft=self.settings.nfft,
         )
         self._scan_began = time.monotonic()
         self._worker.submit(self.scan)
@@ -346,10 +362,11 @@ class SpectrogramView(QWidget):
         source = np.where(snap.visited, columns, nearest)
         gap = ~have[source]
 
-        power = (snap.peak if self.statistic == "max" else snap.mean)[source]
+        power = (snap.peak if self.settings.statistic == "max" else snap.mean)[source]
         level = 10.0 * np.log10(np.maximum(power, 1e-20))
         top = float(level[~gap].max())
-        index = (level - (top - self.db_range)) * (255.0 / self.db_range)
+        db_range = self.settings.db_range
+        index = (level - (top - db_range)) * (255.0 / db_range)
         index = np.clip(index, 0, 255).astype(np.uint8)
         pixels = _COLORS[index]
         pixels[gap] = _GAP_COLOR
@@ -587,10 +604,12 @@ class SpectrogramView(QWidget):
 
 
 class BrowserPanel(QStackedWidget):
-    """One recording to look at, with the settings of the picture above it.
+    """One recording to look at, with what to do with it in a bar above it.
 
     A widget for any window: it shows either the recording or a message.
-    :attr:`changed` is emitted whenever it shows something else.
+    :attr:`changed` is emitted whenever it shows something else. The settings
+    of the picture are in a panel on the right that :attr:`settings_action`
+    shows and hides; :meth:`restore` makes them last between sessions.
     """
 
     changed = Signal()
@@ -600,47 +619,41 @@ class BrowserPanel(QStackedWidget):
         self.path: Path | None = None
         self.sound: Sound | None = None
         self.title = ""
+        self._store: QSettings | None = None
 
         self.view = SpectrogramView()
         self.channel = QComboBox()
         self.channel.currentIndexChanged.connect(
             lambda i: self.view.set_channel(max(i, 0))
         )
-        self.statistic = QComboBox()
-        self.statistic.addItem("Mean", "mean")
-        self.statistic.addItem("Maximum", "max")
-        self.statistic.setToolTip(
-            "What a pixel shows of the windows read for it: their mean, which "
-            "is the background, or their maximum, which brings out short sounds."
+
+        self.settings_action = QAction("Settings", self)
+        self.settings_action.setCheckable(True)
+        self.settings_action.setShortcut(QKeySequence("Ctrl+,"))
+        self.settings_action.setToolTip(
+            "Show or hide the settings of the picture, on the right (Ctrl+,)"
         )
-        self.statistic.currentIndexChanged.connect(
-            lambda: self.view.set_statistic(self.statistic.currentData())
-        )
-        self.nfft = QComboBox()
-        for n in (256, 512, 1024, 2048, 4096):
-            self.nfft.addItem(str(n), n)
-        self.nfft.setCurrentIndex(2)
-        self.nfft.currentIndexChanged.connect(
-            lambda: self.view.set_nfft(self.nfft.currentData())
-        )
-        self.db_range = QSpinBox()
-        self.db_range.setRange(20, 140)
-        self.db_range.setSingleStep(5)
-        self.db_range.setSuffix(" dB")
-        self.db_range.setValue(self.view.db_range)
-        self.db_range.valueChanged.connect(self.view.set_db_range)
+        self.settings_action.toggled.connect(self._show_settings)
+        self.addAction(self.settings_action)
+        settings_button = QToolButton()
+        settings_button.setDefaultAction(self.settings_action)
 
         controls = QHBoxLayout()
-        for label, widget in (
-            ("Channel", self.channel),
-            ("Show", self.statistic),
-            ("Window", self.nfft),
-            ("Range", self.db_range),
-        ):
-            controls.addWidget(QLabel(label))
-            controls.addWidget(widget)
-            controls.addSpacing(12)
+        controls.addWidget(QLabel("Channel"))
+        controls.addWidget(self.channel)
         controls.addStretch(1)
+        controls.addWidget(settings_button)
+
+        self.settings_panel = self._build_settings()
+        self._settings_width = self.settings_panel.sizeHint().width()
+        self.settings_panel.hide()
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.addWidget(self.view)
+        self.splitter.addWidget(self.settings_panel)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setStretchFactor(0, 1)  # the window's width is the view's
+        self.splitter.setStretchFactor(1, 0)
+        self.splitter.splitterMoved.connect(self._divider_moved)
 
         self.status = QLabel()
         # The text changes while reading; its width must not ask for room, or
@@ -657,7 +670,7 @@ class BrowserPanel(QStackedWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addLayout(controls)
-        layout.addWidget(self.view, 1)
+        layout.addWidget(self.splitter, 1)
         layout.addWidget(self.status)
 
         self.message = QLabel()
@@ -671,6 +684,117 @@ class BrowserPanel(QStackedWidget):
         self.addWidget(self.message)
         self.addWidget(content)
         self.show_message(hint)
+
+    # --- settings --------------------------------------------------------
+
+    def _build_settings(self) -> QWidget:
+        """The panel of settings: one box of widgets for each kind of setting."""
+        self.nfft = QComboBox()
+        for n in (256, 512, 1024, 2048, 4096):
+            self.nfft.addItem(str(n), n)
+        self.nfft.setToolTip(
+            "Samples in each window that a spectrum is taken of: more shows "
+            "frequency more finely and time less so."
+        )
+        self.statistic = QComboBox()
+        self.statistic.addItem("Mean", "mean")
+        self.statistic.addItem("Maximum", "max")
+        self.statistic.setToolTip(
+            "What a pixel shows of the windows read for it: their mean, which "
+            "is the background, or their maximum, which brings out short sounds."
+        )
+        self.db_range = QSpinBox()
+        self.db_range.setRange(20, 140)
+        self.db_range.setSingleStep(5)
+        self.db_range.setSuffix(" dB")
+        self.db_range.setToolTip(
+            "Decibels between the brightest and the darkest colour."
+        )
+        self._show(self.view.settings)
+        self.nfft.currentIndexChanged.connect(self._settings_edited)
+        self.statistic.currentIndexChanged.connect(self._settings_edited)
+        self.db_range.valueChanged.connect(self._settings_edited)
+
+        inside = QWidget()
+        boxes = QVBoxLayout(inside)
+        for title, rows in (
+            ("Spectrogram", (("Window", self.nfft), ("Show", self.statistic))),
+            ("Display", (("Range", self.db_range),)),
+        ):
+            box = QGroupBox(title)
+            form = QFormLayout(box)
+            for label, widget in rows:
+                form.addRow(label, widget)
+            boxes.addWidget(box)
+        boxes.addStretch(1)
+
+        panel = QScrollArea()  # there will be more settings than fit a window
+        panel.setWidget(inside)
+        panel.setWidgetResizable(True)
+        panel.setFrameShape(QFrame.Shape.NoFrame)
+        panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel.setMinimumWidth(inside.sizeHint().width())
+        return panel
+
+    def _show(self, settings: ViewSettings) -> None:
+        """Put ``settings`` in the widgets; what a widget cannot show it keeps."""
+        for combo, value in (
+            (self.nfft, settings.nfft),
+            (self.statistic, settings.statistic),
+        ):
+            index = combo.findData(value)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        self.db_range.setValue(settings.db_range)
+
+    def _settings_edited(self) -> None:
+        settings = ViewSettings(
+            nfft=self.nfft.currentData(),
+            statistic=self.statistic.currentData(),
+            db_range=self.db_range.value(),
+        )
+        self.view.apply(settings)
+        if self._store is not None:
+            for name, value in vars(settings).items():
+                self._store.setValue(name, value)
+
+    def _show_settings(self, shown: bool) -> None:
+        self.settings_panel.setVisible(shown)
+        if shown:
+            width = self._settings_width
+            self.splitter.setSizes([max(self.splitter.width() - width, 1), width])
+        if self._store is not None:
+            self._store.setValue("panel/open", shown)
+
+    def _divider_moved(self) -> None:
+        self._settings_width = self.splitter.sizes()[1]
+        if self._store is not None:
+            self._store.setValue("panel/width", self._settings_width)
+
+    def restore(self, store: QSettings) -> None:
+        """Take settings and panel as ``store`` has them, and keep them there.
+
+        Without this the panel starts with the defaults and remembers nothing.
+        """
+        self._store = None  # nothing is written back while reading
+
+        def stored(name: str, default):
+            try:
+                return store.value(name, default, type=type(default))
+            except (TypeError, ValueError):  # not written by us
+                return default
+
+        defaults = vars(ViewSettings())
+        self._show(ViewSettings(**{n: stored(n, d) for n, d in defaults.items()}))
+        self._settings_width = max(
+            int(stored("panel/width", self._settings_width)),
+            self.settings_panel.minimumWidth(),
+        )
+        shown = bool(stored("panel/open", False))
+        self.settings_action.setChecked(shown)
+        self._store = store
+
+    # --- what is shown ---------------------------------------------------
 
     def open(self, path: str | Path) -> bool:
         """Show the audio file or sidecar at ``path``; returns whether it could."""
@@ -750,6 +874,8 @@ class BrowserWindow(QMainWindow):
             action("&Whole recording", view.show_all, QKeySequence("Ctrl+0")),
         ]
         view_menu.addActions(self._view_actions)
+        view_menu.addSeparator()
+        view_menu.addAction(self.panel.settings_action)
 
     def _sync(self) -> None:
         """Make title and menus follow what the panel shows."""
@@ -788,5 +914,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     app = QApplication.instance() or QApplication(argv)
     window = BrowserWindow(argv[1] if len(argv) > 1 else None)
+    window.panel.restore(QSettings("sound", "browser"))
     window.show()
     return app.exec()

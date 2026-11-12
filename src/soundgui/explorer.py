@@ -609,6 +609,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = QSettings("sound", "explorer")
     path = argv[1] if len(argv) > 1 else settings.value("root")
     window = ExplorerWindow(path if path and Path(path).exists() else None)
+    window.browser.restore(QSettings("sound", "browser"))
     window.show()
     status = app.exec()
     if window.root is not None:

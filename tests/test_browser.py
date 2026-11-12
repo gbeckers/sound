@@ -11,9 +11,10 @@ pytest.importorskip("PySide6")
 pytest.importorskip("yaml")
 pytest.importorskip("ruamel.yaml")
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from soundgui.browser import _MIN_SPAN, BrowserWindow, _clock
+from soundgui.browser import _MIN_SPAN, BrowserWindow, ViewSettings, _clock
 from soundgui.explorer import _BROWSER_TAB, ExplorerWindow
 
 
@@ -84,8 +85,63 @@ def test_channel_and_window_change_the_picture(window):
     assert view.finish()
     assert view._picture.image.height() == 129
     panel.statistic.setCurrentIndex(1)
-    assert view.statistic == "max"
+    assert view.settings.statistic == "max"
     assert brightest_row(view) == pytest.approx(0.5, abs=0.01)
+
+
+def test_settings_are_in_a_panel_that_is_hidden_at_first(window, app):
+    panel, view = window.panel, window.panel.view
+    assert panel.settings_panel.isHidden()
+    width = view.width()
+    panel.settings_action.trigger()
+    app.processEvents()
+    assert panel.settings_panel.isVisible()
+    assert view.width() < width
+    assert panel.settings_panel.width() == panel._settings_width
+    assert view.finish()
+    assert view._picture.image.width() == view.width() - 62
+    panel.db_range.setValue(40)
+    assert view.settings.db_range == 40
+    panel.settings_action.trigger()
+    app.processEvents()
+    assert panel.settings_panel.isHidden()
+    assert view.width() == width
+
+
+def test_settings_last_between_sessions(app, wav, tmp_path):
+    def store():
+        return QSettings(str(tmp_path / "browser.ini"), QSettings.Format.IniFormat)
+
+    first = BrowserWindow(wav)
+    first.panel.restore(store())
+    assert first.panel.view.settings == ViewSettings()
+    assert not first.panel.settings_action.isChecked()
+    first.panel.nfft.setCurrentIndex(0)
+    first.panel.statistic.setCurrentIndex(1)
+    first.panel.db_range.setValue(45)
+    first.panel.settings_action.trigger()
+    first.close()
+
+    second = BrowserWindow(wav)
+    second.panel.restore(store())
+    second.show()
+    app.processEvents()
+    assert second.panel.view.settings == ViewSettings(256, "max", 45)
+    assert second.panel.nfft.currentData() == 256
+    assert second.panel.settings_panel.isVisible()
+    assert second.panel.view.finish()
+    assert second.panel.view._picture.image.height() == 129
+    second.close()
+
+
+def test_settings_that_make_no_sense_are_not_taken(app, tmp_path):
+    store = QSettings(str(tmp_path / "browser.ini"), QSettings.Format.IniFormat)
+    store.setValue("nfft", 1000)
+    store.setValue("statistic", "median")
+    store.setValue("db_range", 100000)
+    window = BrowserWindow()
+    window.panel.restore(store)
+    assert window.panel.view.settings == ViewSettings(db_range=140)
 
 
 def test_zooming_and_moving_stay_within_the_recording(window):
