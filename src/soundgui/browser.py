@@ -14,6 +14,10 @@ selected can be dragged to change it; small squares mark the sides. Enter
 zooms to what is selected, and Escape or a Shift-click or Ctrl-click lets go
 of it. Space plays what is selected, or what is in view if nothing is, and
 pauses it.
+The Channel button says which channels are shown, one below the other. All of
+them are drawn to the same scale, so that they can be compared, and what is
+selected is selected in all. The channel that is played is the one last
+clicked in; its name is lit.
 How the picture is made is set in a panel on the right, which is hidden until
 the Settings button is pressed.
 """
@@ -24,13 +28,14 @@ import math
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import (
+    QEvent,
     QPointF,
     QRectF,
     QSettings,
@@ -65,6 +70,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -87,6 +94,8 @@ from .inspector import _FILE_FILTER
 _HINT = "Open an audio file or sidecar with File ▸ Open, or drop one here."
 _LEFT, _RIGHT, _BOTTOM, _TOP = 52, 10, 24, 6
 _WAVE_HEIGHT, _WAVE_GAP = 64, 6
+# Between the channels, if more than one is shown.
+_LANE_GAP = 12
 # How near in pixels the pointer must be to a side of the selection to take
 # hold of it, and the size of the squares that mark the sides.
 _GRAB, _HANDLE = 5, 7
@@ -310,7 +319,7 @@ class Selection:
 
 @dataclass
 class _Picture:
-    """A rendered scan, and the frames it shows."""
+    """A rendered scan of one channel, and the frames it shows."""
 
     image: QImage
     pixels: np.ndarray  # what the image is a view on
@@ -322,17 +331,22 @@ class _Picture:
 
 
 class SpectrogramView(QWidget):
-    """Oscillogram and spectrogram of one channel of a Sound.
+    """Oscillogram and spectrogram of one or more channels of a Sound.
 
     :attr:`changed` is emitted whenever the view, what is known about it or
     the place of the pointer changes; :meth:`describe` says what is shown.
+    :attr:`listened` is emitted when :attr:`channel` becomes another.
     """
 
     changed = Signal()
+    listened = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.sound: Sound | None = None
+        #: The channels shown, from top to bottom; see :meth:`set_channels`.
+        self.channels: tuple[int, ...] = (0,)
+        #: The one of them that is played: the one last clicked in.
         self.channel = 0
         self.settings = ViewSettings()
         self.start = 0.0
@@ -346,6 +360,10 @@ class SpectrogramView(QWidget):
         # all frequencies), and whether the pointer has left that place.
         self._selecting: tuple[float, float, float, float | None] | None = None
         self._selecting_moved = False
+        # Which of the channels shown a drag began in, counted from the top.
+        self._lane = 0
+        # Where the pointer is, for a line through all channels.
+        self._pointer_x: float | None = None
         # While a side or corner of the selection is dragged: what was
         # selected, the sides in time and frequency that follow the pointer,
         # and how far in pixels they were from it when taken.
@@ -354,7 +372,7 @@ class SpectrogramView(QWidget):
         ) = None
         self.scan: Scan | None = None
         self._worker: _Worker | None = None
-        self._picture: _Picture | None = None
+        self._pictures: dict[int, _Picture] = {}  # by channel
         self._shown: tuple[Scan, int] | None = None
         self._scan_began = 0.0
         self._drag: tuple[float, float, float] | None = None
@@ -383,9 +401,10 @@ class SpectrogramView(QWidget):
             self._worker = None
         self._poll.stop()
         self.sound = sound
-        self.scan = self._picture = self._shown = None
+        self.scan = self._shown = None
+        self._pictures = {}
         self.selection = self._selecting = self._adjusting = self.playhead = None
-        self.channel = 0
+        self.channels, self.channel = (0,), 0
         self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
         if sound is not None and sound.nframes > 0:
             self._worker = _Worker()
@@ -469,9 +488,36 @@ class SpectrogramView(QWidget):
             self.set_view(self.selection.start - margin, self.selection.stop + margin)
 
     def set_channel(self, channel: int) -> None:
-        if channel != self.channel:
+        """Show one channel alone."""
+        self.set_channels((channel,))
+
+    def set_channels(self, channels: Sequence[int]) -> None:
+        """Show these channels, one below the other.
+
+        The one that is played stays the same if it is among them.
+        """
+        channels = tuple(channels) or (0,)
+        if channels == self.channels:
+            return
+        self.channels = channels
+        self._pictures = {c: p for c, p in self._pictures.items() if c in channels}
+        self._rescan()
+        self.update()
+        if self.channel not in channels:
+            self.listen(channels[0])
+        self.changed.emit()
+
+    def listen(self, channel: int) -> None:
+        """Make ``channel``, one of those shown, the one that is played."""
+        if channel != self.channel and channel in self.channels:
             self.channel = channel
-            self._rescan()
+            self.update()
+            self.listened.emit()
+
+    @property
+    def _picture(self) -> _Picture | None:
+        """The picture of the first channel shown."""
+        return self._pictures.get(self.channels[0])
 
     def apply(self, settings: ViewSettings) -> None:
         """Make the picture as ``settings`` say, reading again only if needed."""
@@ -495,7 +541,7 @@ class SpectrogramView(QWidget):
             self.start,
             self.stop,
             self._columns(),
-            channel=self.channel,
+            channels=self.channels,
             nfft=self.settings.nfft,
             padding=self.settings.padding,
         )
@@ -525,17 +571,19 @@ class SpectrogramView(QWidget):
         if scan is None:
             return
         version = scan.version
-        picture = self._paint_picture(scan, scan.snapshot())
-        if picture is not None:
-            self._picture = picture
+        pictures = self._paint_pictures(scan, scan.snapshots())
+        if pictures:
+            self._pictures = pictures
             self._shown = (scan, version)
             self.update()
             self.changed.emit()
 
-    def _paint_picture(self, scan: Scan, snap: Snapshot) -> _Picture | None:
+    def _paint_pictures(self, scan: Scan, snaps: list[Snapshot]) -> dict[int, _Picture]:
+        """A picture of each channel of ``scan``, all to the same scale."""
+        snap = snaps[0]  # which columns hold data is the same for all
         have = snap.count > 0
         if not have.any():
-            return None
+            return {}
         # A column that is not reached yet borrows from the nearest that is.
         columns = np.arange(scan.width)
         filled = np.flatnonzero(have)
@@ -549,28 +597,43 @@ class SpectrogramView(QWidget):
         source = np.where(snap.visited, columns, nearest)
         gap = ~have[source]
 
-        power = (snap.peak if self.settings.statistic == "max" else snap.mean)[source]
-        level = 10.0 * np.log10(np.maximum(power, 1e-20))
         settings = self.settings
+        levels = []
+        for snap in snaps:
+            power = (snap.peak if settings.statistic == "max" else snap.mean)[source]
+            levels.append(10.0 * np.log10(np.maximum(power, 1e-20)))
         if settings.auto_levels:
-            ceiling = float(level[~gap].max())
+            ceiling = max(float(level[~gap].max()) for level in levels)
             floor = ceiling - settings.db_range
         else:
             ceiling = float(settings.db_high)
             floor = min(float(settings.db_low), ceiling - 1.0)
-        index = (level - floor) * (255.0 / (ceiling - floor))
-        index = np.clip(index, 0, 255).astype(np.uint8)
-        colormap = _COLORMAPS[settings.colormap]
-        pixels = colormap.colors[index]
-        pixels[gap] = colormap.gap
-        pixels = np.ascontiguousarray(pixels.T[::-1])  # rows, highest bin first
-        height, width = pixels.shape
-        image = QImage(
-            pixels.data, width, height, 4 * width, QImage.Format.Format_RGB32
+        amplitude = max(
+            float(max(np.abs(snap.low).max(), np.abs(snap.high).max(), 1e-9))
+            for snap in snaps
         )
-        low, high = snap.low[source], snap.high[source]
-        amplitude = float(max(np.abs(low).max(), np.abs(high).max(), 1e-9))
-        return _Picture(image, pixels, scan.start, scan.stop, low, high, amplitude)
+        colormap = _COLORMAPS[settings.colormap]
+        pictures = {}
+        for channel, snap, level in zip(scan.channels, snaps, levels, strict=True):
+            index = (level - floor) * (255.0 / (ceiling - floor))
+            index = np.clip(index, 0, 255).astype(np.uint8)
+            pixels = colormap.colors[index]
+            pixels[gap] = colormap.gap
+            pixels = np.ascontiguousarray(pixels.T[::-1])  # highest bin first
+            height, width = pixels.shape
+            image = QImage(
+                pixels.data, width, height, 4 * width, QImage.Format.Format_RGB32
+            )
+            pictures[channel] = _Picture(
+                image,
+                pixels,
+                scan.start,
+                scan.stop,
+                snap.low[source],
+                snap.high[source],
+                amplitude,
+            )
+        return pictures
 
     def finish(self, timeout: float = 30.0) -> bool:
         """Wait until the view is as good as it gets; returns whether it is."""
@@ -626,13 +689,40 @@ class SpectrogramView(QWidget):
 
     # --- geometry --------------------------------------------------------
 
-    def _wave_rect(self) -> QRectF:
-        return QRectF(_LEFT, _TOP, self._columns(), _WAVE_HEIGHT)
+    def _lanes(self) -> list[tuple[QRectF, QRectF]]:
+        """Where the oscillogram and the spectrogram of each channel are."""
+        n = len(self.channels)
+        room = self.height() - _TOP - _BOTTOM - (n - 1) * _LANE_GAP
+        height = max(n, room) / n
+        wave = float(_WAVE_HEIGHT)
+        if n > 1:  # less of it, to leave the room to the spectrograms
+            wave = min(wave, max(16.0, round(0.15 * height)))
+        lanes = []
+        for lane in range(n):
+            top = round(_TOP + lane * (height + _LANE_GAP))
+            bottom = round(_TOP + lane * (height + _LANE_GAP) + height)
+            plot_top = top + wave + _WAVE_GAP
+            lanes.append(
+                (
+                    QRectF(_LEFT, top, self._columns(), wave),
+                    QRectF(_LEFT, plot_top, self._columns(), max(1, bottom - plot_top)),
+                )
+            )
+        return lanes
 
-    def _plot_rect(self) -> QRectF:
-        top = _TOP + _WAVE_HEIGHT + _WAVE_GAP
-        height = max(1, self.height() - top - _BOTTOM)
-        return QRectF(_LEFT, top, self._columns(), height)
+    def _lane_at(self, y: float) -> int:
+        """Which of the channels shown is at height ``y``, or nearest to it."""
+        lanes = self._lanes()
+        for lane, (_, plot) in enumerate(lanes):
+            if y <= plot.bottom() + _LANE_GAP / 2:
+                return lane
+        return len(lanes) - 1
+
+    def _wave_rect(self, lane: int = 0) -> QRectF:
+        return self._lanes()[lane][0]
+
+    def _plot_rect(self, lane: int = 0) -> QRectF:
+        return self._lanes()[lane][1]
 
     def _x_of(self, frame: float) -> float:
         return _LEFT + (frame - self.start) / (self.stop - self.start) * self._columns()
@@ -640,16 +730,16 @@ class SpectrogramView(QWidget):
     def _frame_at(self, x: float) -> float:
         return self.start + (x - _LEFT) / self._columns() * (self.stop - self.start)
 
-    def _frequency_at(self, y: float) -> float:
+    def _frequency_at(self, y: float, lane: int = 0) -> float:
         assert self.sound is not None
-        plot = self._plot_rect()
+        plot = self._plot_rect(lane)
         return (plot.bottom() - y) / plot.height() * self.sound.samplerate / 2
 
-    def _selection_rect(self) -> tuple[float, float, float, float]:
-        """Left, right, top and bottom of the selection in the spectrogram."""
+    def _selection_rect(self, lane: int = 0) -> tuple[float, float, float, float]:
+        """Left, right, top and bottom of the selection in a spectrogram."""
         assert self.sound is not None and self.selection is not None
         nyquist = self.sound.samplerate / 2
-        plot = self._plot_rect()
+        plot = self._plot_rect(lane)
         return (
             self._x_of(self.selection.start),
             self._x_of(self.selection.stop),
@@ -661,13 +751,14 @@ class SpectrogramView(QWidget):
         """The sides of the selection that can be taken hold of at a place.
 
         Of time ``"start"`` or ``"stop"`` and of frequency ``"low"`` or
-        ``"high"``, or ``None``; both at a corner. In the oscillogram there
+        ``"high"``, or ``None``; both at a corner. In an oscillogram there
         are only sides of time.
         """
         if self.sound is None or self.selection is None or self.stop <= self.start:
             return None, None
-        wave, plot = self._wave_rect(), self._plot_rect()
-        x0, x1, y0, y1 = self._selection_rect()
+        lane = self._lane_at(y)
+        wave, plot = self._lanes()[lane]
+        x0, x1, y0, y1 = self._selection_rect(lane)
         if not (plot.left() <= x <= plot.right() and x0 - _GRAB <= x <= x1 + _GRAB):
             return None, None
         time = None
@@ -697,39 +788,87 @@ class SpectrogramView(QWidget):
         painter = QPainter(self)
         palette = self.palette()
         painter.fillRect(self.rect(), palette.window())
-        wave, plot = self._wave_rect(), self._plot_rect()
-        painter.fillRect(wave, palette.base())
+        lanes = self._lanes()
         colormap = _COLORMAPS[self.settings.colormap]
-        painter.fillRect(plot, QColor.fromRgb(int(colormap.colors[0])))
-        sound, picture = self.sound, self._picture
+        for wave, plot in lanes:
+            painter.fillRect(wave, palette.base())
+            painter.fillRect(plot, QColor.fromRgb(int(colormap.colors[0])))
+        sound = self.sound
         if sound is None or self.stop <= self.start:
             return
-        if picture is not None:
-            x0, x1 = self._x_of(picture.start), self._x_of(picture.stop)
-            painter.save()
-            painter.setClipRect(plot)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawImage(
-                QRectF(x0, plot.top(), x1 - x0, plot.height()), picture.image
-            )
-            painter.restore()
-            self._paint_wave(painter, wave, picture, x0, x1)
-        if self.selection is not None:
-            self._paint_selection(painter, wave, plot, self.selection, colormap)
-        if self.settings.scale_bar:
-            self._paint_scale_bar(painter, plot, colormap)
-        if self.playhead is not None and self.start <= self.playhead <= self.stop:
-            x = round(self._x_of(self.playhead))
-            painter.fillRect(
-                QRectF(x, wave.top(), 1, wave.height()), palette.highlight()
-            )
-            painter.fillRect(QRectF(x, plot.top(), 1, plot.height()), colormap.ink)
-        painter.setPen(palette.windowText().color())
-        self._paint_time_axis(painter, plot)
-        self._paint_frequency_axis(painter, plot)
+        stacked = len(lanes) > 1
+        for lane, (wave, plot) in enumerate(lanes):
+            channel = self.channels[lane]
+            picture = self._pictures.get(channel)
+            if picture is not None:
+                x0, x1 = self._x_of(picture.start), self._x_of(picture.stop)
+                painter.save()
+                painter.setClipRect(plot)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                painter.drawImage(
+                    QRectF(x0, plot.top(), x1 - x0, plot.height()), picture.image
+                )
+                painter.restore()
+                # The oscillograms are to one scale: it is said once.
+                self._paint_wave(painter, wave, picture, x0, x1, label=lane == 0)
+            if self.selection is not None:
+                self._paint_selection(painter, wave, plot, lane, colormap)
+            if lane == 0 and self.settings.scale_bar:
+                self._paint_scale_bar(painter, plot, colormap)
+            if stacked:
+                self._paint_name(painter, plot, channel, colormap)
+                x = self._pointer_x
+                if x is not None and plot.left() <= x <= plot.right():
+                    line = QColor(colormap.ink)
+                    line.setAlpha(110)
+                    painter.fillRect(
+                        QRectF(round(x), plot.top(), 1, plot.height()), line
+                    )
+            if self.playhead is not None and self.start <= self.playhead <= self.stop:
+                x = round(self._x_of(self.playhead))
+                painter.fillRect(
+                    QRectF(x, wave.top(), 1, wave.height()), palette.highlight()
+                )
+                painter.fillRect(QRectF(x, plot.top(), 1, plot.height()), colormap.ink)
+            painter.setPen(palette.windowText().color())
+            self._paint_frequency_axis(painter, plot, unit=plot is lanes[-1][1])
+        self._paint_time_axis(painter, lanes[-1][1])
+
+    def _paint_name(
+        self, painter: QPainter, plot: QRectF, channel: int, colormap: _Colormap
+    ) -> None:
+        """The name of a channel in a corner; lit if it is the one played."""
+        assert self.sound is not None
+        name = self.sound.channel_names[channel]
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(name) + 16
+        box = QRectF(plot.right() - width - 10, plot.top() + 10, width, 22)
+        box.setHeight(min(box.height(), max(1.0, plot.height() - 12)))
+        palette = self.palette()
+        if channel == self.channel:
+            backdrop = palette.highlight().color()
+            ink = palette.highlightedText().color()
+        else:
+            backdrop = QColor.fromRgb(int(colormap.colors[0]))
+            backdrop.setAlpha(170)
+            ink = QColor(colormap.ink)
+        painter.save()
+        painter.setClipRect(plot)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(backdrop)
+        painter.drawRoundedRect(box, 4, 4)
+        painter.setPen(ink)
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+        painter.restore()
 
     def _paint_wave(
-        self, painter: QPainter, wave: QRectF, picture: _Picture, x0: float, x1: float
+        self,
+        painter: QPainter,
+        wave: QRectF,
+        picture: _Picture,
+        x0: float,
+        x1: float,
+        label: bool = True,
     ) -> None:
         n = len(picture.low)
         xs = x0 + (np.arange(n) + 0.5) * (x1 - x0) / n
@@ -746,6 +885,8 @@ class SpectrogramView(QWidget):
         painter.setBrush(color)
         painter.drawPolygon(QPolygonF(outline))
         painter.restore()
+        if not label:
+            return
         peak = 20 * math.log10(picture.amplitude)
         painter.setPen(self.palette().windowText().color())
         painter.drawText(
@@ -781,10 +922,10 @@ class SpectrogramView(QWidget):
         painter: QPainter,
         wave: QRectF,
         plot: QRectF,
-        selection: Selection,
+        lane: int,
         colormap: _Colormap,
     ) -> None:
-        x0, x1, y0, y1 = self._selection_rect()
+        x0, x1, y0, y1 = self._selection_rect(lane)
         painter.save()
         painter.setClipRect(plot)
         fill = QColor(colormap.ink)
@@ -861,7 +1002,9 @@ class SpectrogramView(QWidget):
             painter.fillRect(QRectF(x, y - 4, 1, 8), colormap.ink)
         painter.restore()
 
-    def _paint_frequency_axis(self, painter: QPainter, plot: QRectF) -> None:
+    def _paint_frequency_axis(
+        self, painter: QPainter, plot: QRectF, unit: bool = True
+    ) -> None:
         assert self.sound is not None
         nyquist = self.sound.samplerate / 2
         step = _nice_step(30 * nyquist / plot.height())
@@ -875,6 +1018,8 @@ class SpectrogramView(QWidget):
                 f"{frequency / 1000:g}",
             )
             frequency += step
+        if not unit:
+            return
         painter.drawText(
             QRectF(0, plot.bottom() + 5, _LEFT - 6, _BOTTOM - 5),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
@@ -898,20 +1043,22 @@ class SpectrogramView(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self.sound is None:
             return
         x, y = event.position().x(), event.position().y()
+        lane = self._lane = self._lane_at(y)
+        self.listen(self.channels[lane])
         modifiers = event.modifiers()
         time_only = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         if time_only or modifiers & Qt.KeyboardModifier.ShiftModifier:
-            plot = self._plot_rect()
+            plot = self._plot_rect(lane)
             x = min(max(x, plot.left()), plot.right())
-            # With Ctrl and from the oscillogram all frequencies are selected.
+            # With Ctrl and from an oscillogram all frequencies are selected.
             band = not time_only and y >= plot.top()
-            frequency = self._frequency_at(y) if band else None
+            frequency = self._frequency_at(y, lane) if band else None
             self._selecting = (x, y, self._frame_at(x), frequency)
             self._selecting_moved = False
             return
         time, side = self._sides_at(x, y)
         if self.selection is not None and (time or side):
-            x0, x1, y0, y1 = self._selection_rect()
+            x0, x1, y0, y1 = self._selection_rect(lane)
             dx = (x0 if time == "start" else x1) - x
             dy = (y0 if side == "high" else y1) - y
             self._adjusting = (self.selection, time, side, dx, dy)
@@ -951,14 +1098,15 @@ class SpectrogramView(QWidget):
         """
         assert self._adjusting is not None and self.sound is not None
         was, time, frequency, dx, dy = self._adjusting
-        plot = self._plot_rect()
+        plot = self._plot_rect(self._lane)
         start, stop, low, high = was.start, was.stop, was.low, was.high
         if time is not None:
             at = self._frame_at(min(max(x + dx, plot.left()), plot.right()))
             at = min(max(at, 0.0), float(self.sound.nframes))
             start, stop = (was.stop if time == "start" else was.start), at
         if frequency is not None:
-            at = self._frequency_at(min(max(y + dy, plot.top()), plot.bottom()))
+            at = min(max(y + dy, plot.top()), plot.bottom())
+            at = self._frequency_at(at, self._lane)
             at = min(max(at, 0.0), self.sound.samplerate / 2)
             low, high = (was.high if frequency == "low" else was.low), at
         if start != stop and low != high:  # else it would be let go of
@@ -970,12 +1118,13 @@ class SpectrogramView(QWidget):
         if not self._selecting_moved and abs(x - x0) < 3 and abs(y - y0) < 3:
             return
         self._selecting_moved = True
-        plot = self._plot_rect()
+        plot = self._plot_rect(self._lane)
         x = min(max(x, plot.left()), plot.right())
         if frequency is None:
             self.select(frame, self._frame_at(x))
         else:
-            self.select(frame, self._frame_at(x), frequency, self._frequency_at(y))
+            high = self._frequency_at(y, self._lane)
+            self.select(frame, self._frame_at(x), frequency, high)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self.sound is None or self.stop <= self.start:
@@ -991,7 +1140,8 @@ class SpectrogramView(QWidget):
             x, start, stop = self._drag
             shift = (x - position.x()) / self._columns() * (stop - start)
             self.set_view(start + shift, stop + shift)
-        plot = self._plot_rect()
+        self._point_line(position.x())
+        plot = self._plot_rect(self._lane_at(position.y()))
         frame = min(max(self._frame_at(position.x()), self.start), self.stop)
         seconds = frame / self.sound.samplerate
         step = (self.stop - self.start) / self.sound.samplerate / self._columns()
@@ -1007,6 +1157,17 @@ class SpectrogramView(QWidget):
             share = (plot.bottom() - position.y()) / plot.height()
             self.pointer += f", {share * self.sound.samplerate / 2000:.2f} kHz"
         self.changed.emit()
+
+    def _point_line(self, x: float | None) -> None:
+        """Move the line that follows the pointer through all channels."""
+        old, self._pointer_x = self._pointer_x, x
+        if len(self.channels) > 1:
+            for at in (old, x):  # only where the line was and is
+                if at is not None:
+                    self.update(int(at) - 2, 0, 5, self.height())
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._point_line(None)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
@@ -1026,6 +1187,17 @@ class SpectrogramView(QWidget):
             self.clear_selection()
         else:
             super().keyPressEvent(event)
+
+
+class _TickMenu(QMenu):
+    """A menu that stays open while things in it are ticked."""
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        action = self.activeAction()
+        if action is not None and action.isCheckable() and action.isEnabled():
+            action.trigger()
+        else:
+            super().mouseReleaseEvent(event)
 
 
 class SelectionInfo(QLabel):
@@ -1065,7 +1237,7 @@ class SelectionInfo(QLabel):
         sound, selection, settings = view.sound, view.selection, view.settings
         key = None
         if path and sound and selection and settings.selection_info:
-            key = (path, selection, view.channel, settings.nfft, settings.padding)
+            key = (path, selection, view.channels, settings.nfft, settings.padding)
         if key == self._key:
             return
         self._key = key
@@ -1098,7 +1270,7 @@ class SelectionInfo(QLabel):
     def _start(self) -> None:
         if self._key is None:
             return
-        path, selection, channel, nfft, padding = self._key
+        path, selection, channels, nfft, padding = self._key
         try:
             if self._sound is None or self._path != path:
                 self.close_sound(keep=True)
@@ -1107,7 +1279,7 @@ class SelectionInfo(QLabel):
                 self._sound,
                 selection.start,
                 selection.stop,
-                channel=channel,
+                channels=channels,
                 nfft=nfft,
                 padding=padding,
             )
@@ -1129,10 +1301,12 @@ class SelectionInfo(QLabel):
         elif scan.done:
             self._poll.stop()
             selection = self._key[1]
-            found = measure(scan, scan.snapshot(), selection.low, selection.high)
-            if found is None:
-                text = "Nothing was recorded here."
-            else:
+            lines = []
+            for channel, snap in zip(scan.channels, scan.snapshots(), strict=True):
+                found = measure(scan, snap, selection.low, selection.high)
+                if found is None:
+                    lines = ["Nothing was recorded here."]
+                    break
                 text = (
                     f"Peak frequency {found.peak_frequency / 1000:.2f} kHz · "
                     f"level {found.band_level:.1f} dB · "
@@ -1140,7 +1314,10 @@ class SelectionInfo(QLabel):
                 )
                 if found.share < 1:
                     text += f" · estimated from {100 * found.share:.2g} % of it"
-            self.setText(f"{self._where}\n{text}")
+                if len(scan.channels) > 1:  # a line for each, by its name
+                    text = f"{scan.sound.channel_names[channel]}: {text}"
+                lines.append(text)
+            self.setText("\n".join([self._where, *lines]))
 
     def finish(self, timeout: float = 30.0) -> bool:
         """Wait for the measurements; returns whether they are there."""
@@ -1188,8 +1365,14 @@ class BrowserPanel(QStackedWidget):
 
         self.view = SpectrogramView()
         self.info = SelectionInfo()
-        self.channel = QComboBox()
-        self.channel.currentIndexChanged.connect(self._set_channel)
+        self.channel = QPushButton()
+        self.channel.setMenu(_TickMenu(self.channel))
+        self.channel.setToolTip(
+            "The channels that are shown, one below the other.\n"
+            "Of several, the one last clicked in is the one that is played."
+        )
+        self._channel_actions: list[QAction] = []
+        self.view.listened.connect(self._listen)
 
         self.player = Player(self)
         self._play_sound: Sound | None = None  # the player reads one of its own
@@ -1284,11 +1467,48 @@ class BrowserPanel(QStackedWidget):
         self.status.setText(text)
         self.info.show_for(self.path, self.view)
 
-    def _set_channel(self, index: int) -> None:
-        self.view.set_channel(max(index, 0))
-        if self.player.feed is not None:
-            self.player.feed.channel = max(index, 0)  # heard from here on
+    def _fill_channels(self, names: Sequence[str]) -> None:
+        """Offer the channels of a sound to choose from; the first is shown."""
+        menu = self.channel.menu()
+        menu.clear()
+        everything = menu.addAction("All channels")
+        everything.setEnabled(len(names) > 1)
+        everything.triggered.connect(lambda: self.show_channels(range(len(names))))
+        menu.addSeparator()
+        self._channel_actions = []
+        for name in names:
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(self._channels_ticked)
+            self._channel_actions.append(action)
+        self.show_channels([0])
+
+    def _channels_ticked(self) -> None:
+        ticked = [i for i, a in enumerate(self._channel_actions) if a.isChecked()]
+        # The last one cannot be taken away: its tick is put back.
+        self.show_channels(ticked or self.view.channels)
+
+    def show_channels(self, channels: Iterable[int]) -> None:
+        """Show these channels of the sound, one below the other."""
+        actions = self._channel_actions
+        shown = sorted({c for c in channels if 0 <= c < len(actions)})
+        if not shown:
+            return
+        for index, action in enumerate(actions):
+            action.setChecked(index in shown)
+        if len(shown) == len(actions) > 1:
+            text = "All channels"
+        elif len(shown) <= 3:
+            text = ", ".join(actions[c].text() for c in shown)
+        else:
+            text = f"{len(shown)} channels"
+        self.channel.setText(text)
+        self.view.set_channels(shown)
         self._view_changed()
+
+    def _listen(self) -> None:
+        if self.player.feed is not None:
+            self.player.feed.channel = self.view.channel  # heard from here on
 
     # --- playing ---------------------------------------------------------
 
@@ -1617,11 +1837,8 @@ class BrowserPanel(QStackedWidget):
             self.changed.emit()
             return False
         self.sound = sound
-        self.channel.blockSignals(True)
-        self.channel.clear()
-        self.channel.addItems(sound.channel_names)
-        self.channel.blockSignals(False)
         self.view.set_sound(sound)
+        self._fill_channels(sound.channel_names)
         self.setCurrentIndex(1)
         self._sync_player()
         self.changed.emit()

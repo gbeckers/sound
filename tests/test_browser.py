@@ -88,8 +88,10 @@ def test_shows_a_file_from_beginning_to_end(window):
 
 def test_channel_and_window_change_the_picture(window):
     panel, view = window.panel, window.panel.view
-    assert [panel.channel.itemText(i) for i in range(2)] == ["ch0", "ch1"]
-    panel.channel.setCurrentIndex(1)
+    assert [a.text() for a in panel._channel_actions] == ["ch0", "ch1"]
+    assert panel.channel.text() == "ch0"
+    panel.show_channels([1])
+    assert panel.channel.text() == "ch1"
     assert view.finish()
     assert brightest_row(view) == pytest.approx(0.5, abs=0.01)
     panel.nfft.setCurrentIndex(0)
@@ -399,7 +401,7 @@ def test_what_is_selected_is_described_and_measured(window, app):
     assert info.text().split("\n")[1] == (
         "Peak frequency 3.00 kHz · level -6.2 dB · largest sample -6.2 dB"
     )
-    panel.channel.setCurrentIndex(1)  # 12 kHz: little of it in this band
+    panel.show_channels([1])  # 12 kHz: little of it in this band
     assert info.finish()
     level = float(info.text().split("level ")[1].split(" dB")[0])
     assert level < -60
@@ -410,6 +412,67 @@ def test_what_is_selected_is_described_and_measured(window, app):
     assert info.isVisible() and info.finish()
     view.clear_selection()
     assert info.isHidden()
+
+
+def test_channels_are_shown_one_below_the_other(window, app):
+    panel, view = window.panel, window.panel.view
+    alone = view._plot_rect()
+    everything, _, left, right = panel.channel.menu().actions()
+    everything.trigger()
+    assert view.channels == (0, 1) and view.channel == 0
+    assert panel.channel.text() == "All channels"
+    assert left.isChecked() and right.isChecked()
+    assert view.finish()
+    upper, lower = view._plot_rect(0), view._plot_rect(1)
+    assert upper.top() < alone.top() and lower.bottom() == alone.bottom()
+    assert view._wave_rect(1).top() > upper.bottom()
+    assert upper.height() == pytest.approx(lower.height(), abs=1)
+    # 3 kHz above, 12 kHz below, and as bright: they are to one scale.
+    rows = {}
+    for channel, picture in view._pictures.items():
+        strength = picture.pixels.astype(np.int64).sum(axis=1)
+        rows[channel] = 1 - strength.argmax() / (len(strength) - 1)
+    assert rows[0] == pytest.approx(0.125, abs=0.01)
+    assert rows[1] == pytest.approx(0.5, abs=0.01)
+    assert view._pictures[0].pixels.max() == view._pictures[1].pixels.max()
+    assert not window.grab().isNull()
+
+    # What is selected in one is selected in all, by the scale of that one;
+    # and the channel clicked in is the one that is played.
+    heard = []
+    view.listened.connect(lambda: heard.append(view.channel))
+    x = int(lower.left()) + 100
+    shift_drag(view, (x, int(lower.center().y())), (x + 200, int(lower.top())))
+    assert view.channel == 1 and heard == [1]
+    assert view.selection.low == pytest.approx(12000, abs=200)
+    assert view.selection.high == 24000
+    for lane in (0, 1):
+        _, _, top, bottom = view._selection_rect(lane)
+        plot = view._plot_rect(lane)
+        assert top == plot.top()
+        assert bottom == pytest.approx(plot.center().y(), abs=2)
+    # A side of it can be dragged in the other.
+    app.processEvents()  # the selection is described: less room
+    x0, x1, y0, y1 = (round(v) for v in view._selection_rect(0))
+    drag(view, ((x0 + x1) // 2, y1), ((x0 + x1) // 2, y1 + 30))
+    assert view.selection.low < 11000 and view.channel == 0
+
+    view.select(24000, 72000, 2000, 4000)
+    assert panel.info.finish()
+    where, first, second = panel.info.text().split("\n")
+    assert first.startswith("ch0: Peak frequency 3.00 kHz · level -6.2 dB")
+    assert second.startswith("ch1: Peak frequency ")
+    assert float(second.split("level ")[1].split(" dB")[0]) < -60
+
+    # The ticks say what is shown; the last one stays.
+    left.trigger()
+    assert view.channels == (1,) and view.channel == 1
+    assert panel.channel.text() == "ch1" and not left.isChecked()
+    right.trigger()
+    assert view.channels == (1,) and right.isChecked()
+    assert view.finish()
+    assert view._plot_rect().height() > upper.height()
+    assert brightest_row(view) == pytest.approx(0.5, abs=0.01)
 
 
 def test_playing_what_is_selected(window, app):

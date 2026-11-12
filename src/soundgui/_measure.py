@@ -8,6 +8,7 @@ sample of it if it is long. Nothing here depends on Qt.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -47,12 +48,24 @@ def measuring_scan(
     stop: float,
     *,
     channel: int = 0,
+    channels: Sequence[int] | None = None,
     nfft: int = 1024,
     padding: int = 1,
 ) -> Scan:
-    """The scan to run for :func:`measure` of frames ``[start, stop)``."""
+    """The scan to run for :func:`measure` of frames ``[start, stop)``.
+
+    Of ``channel``, or of each of ``channels``: every snapshot of the scan
+    is measured by itself.
+    """
     return Scan(
-        sound, start, stop, _COLUMNS, channel=channel, nfft=nfft, padding=padding
+        sound,
+        start,
+        stop,
+        _COLUMNS,
+        channel=channel,
+        channels=channels,
+        nfft=nfft,
+        padding=padding,
     )
 
 

@@ -113,6 +113,23 @@ def test_a_part_of_one_channel(make_wav):
     assert np.allclose(snap.mean.argmax(axis=1) * 48000 / 256, 9000, atol=200)
 
 
+def test_channels_are_read_together(make_wav):
+    left, right = tone(48000, 2000), 0.5 * tone(48000, 9000)
+    path = make_wav("stereo.wav", np.stack([left, right], axis=1))
+    with AudioFile(path) as sound:
+        both = Scan(sound, 0, 48000, 16, channels=(1, 0), nfft=256, max_windows=4)
+        assert both.run() and not both.exact
+        for channel, snap in zip((1, 0), both.snapshots(), strict=True):
+            one = Scan(sound, 0, 48000, 16, channel=channel, nfft=256, max_windows=4)
+            one.run()
+            alone = one.snapshot()
+            for name in ("mean", "peak", "low", "high", "count", "visited"):
+                assert np.array_equal(getattr(snap, name), getattr(alone, name))
+        assert np.array_equal(both.snapshot().mean, both.snapshots()[0].mean)
+        with pytest.raises(ValueError):
+            Scan(sound, 0, 48000, 16, channels=())
+
+
 def test_a_view_outside_the_sound_is_refused(make_wav):
     with AudioFile(make_wav("tone.wav", tone(1000, 100))) as sound:
         with pytest.raises(ValueError):

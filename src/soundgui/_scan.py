@@ -1,7 +1,8 @@
 """Spectrogram of a stretch of a Sound, built up from samples of it.
 
 A :class:`Scan` describes one picture: a range of frames shown as ``width``
-columns. It never reads more than it has to. Each column is divided into
+columns, of one channel or of several that are read together. It never reads
+more than it has to. Each column is divided into
 strata, and one FFT window is read per stratum, the strata being visited in an
 order that keeps the windows evenly spread at every moment. The first round
 gives one window per column, which is enough for a coarse picture; later
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -78,6 +79,10 @@ class Scan:
         Number of columns.
     channel :
         The channel shown.
+    channels :
+        The channels shown, if they are more than one or not ``channel``.
+        They are read together, from the same windows, and each has its own
+        :meth:`snapshot`.
     nfft :
         Window length in frames.
     padding :
@@ -99,6 +104,7 @@ class Scan:
         width: int,
         *,
         channel: int = 0,
+        channels: Sequence[int] | None = None,
         nfft: int = 1024,
         padding: int = 1,
         max_windows: int = 32,
@@ -110,7 +116,10 @@ class Scan:
         self.start = float(start)
         self.stop = float(stop)
         self.width = int(width)
-        self.channel = channel
+        #: The channels read, in the order of the snapshots.
+        self.channels = (channel,) if channels is None else tuple(channels)
+        if not self.channels:
+            raise ValueError("no channels to show")
         self.nfft = nfft
         self.padding = padding
         self.nbins = nfft * padding // 2 + 1
@@ -142,10 +151,12 @@ class Scan:
         self._extent_stops = np.array([e.stop for e in sound.coverage], dtype="i8")
 
         self._lock = threading.Lock()
-        self._total = np.zeros((self.width, self.nbins), dtype=np.float32)
-        self._peak = np.zeros((self.width, self.nbins), dtype=np.float32)
-        self._low = np.full(self.width, np.inf, dtype=np.float32)
-        self._high = np.full(self.width, -np.inf, dtype=np.float32)
+        # Per channel; what follows them is the same for all channels.
+        shape = (len(self.channels), self.width)
+        self._total = np.zeros((*shape, self.nbins), dtype=np.float32)
+        self._peak = np.zeros((*shape, self.nbins), dtype=np.float32)
+        self._low = np.full(shape, np.inf, dtype=np.float32)
+        self._high = np.full(shape, -np.inf, dtype=np.float32)
         self._count = np.zeros(self.width, dtype=np.int32)
         self._visited = np.zeros(self.width, dtype=bool)
         self._windows_done = 0
@@ -198,38 +209,44 @@ class Scan:
         starts = np.rint(centres - self.nfft / 2).astype(np.int64)
         frames, valid = self._read_windows(starts.ravel())
 
-        core = frames[:, (self.nfft - self._core) // 2 :][:, : self._core]
-        low = core.min(axis=1).reshape(starts.shape)
-        high = core.max(axis=1).reshape(starts.shape)
-        frames -= frames.mean(axis=1, keepdims=True)
+        # The first axis of all of these is the channel.
+        shape = (len(self.channels), *starts.shape)
+        core = frames[..., (self.nfft - self._core) // 2 :][..., : self._core]
+        low = core.min(axis=-1).reshape(shape)
+        high = core.max(axis=-1).reshape(shape)
+        frames -= frames.mean(axis=-1, keepdims=True)
         frames *= self._window
-        spectrum = np.fft.rfft(frames, n=self.nfft * self.padding, axis=1)
+        spectrum = np.fft.rfft(frames, n=self.nfft * self.padding, axis=-1)
         power = (spectrum.real**2 + spectrum.imag**2).astype(np.float32)
         power *= self._scale
-        power = power.reshape(*starts.shape, self.nbins)
+        power = power.reshape(*shape, self.nbins)
         valid = valid.reshape(starts.shape)
         counts = valid.sum(axis=1)
-        low = np.where(valid, low, np.inf).min(axis=1) * self._unit
-        high = np.where(valid, high, -np.inf).max(axis=1) * self._unit
+        low = np.where(valid, low, np.inf).min(axis=2) * self._unit
+        high = np.where(valid, high, -np.inf).max(axis=2) * self._unit
 
         with self._lock:
-            self._low[columns] = np.minimum(self._low[columns], low)
-            self._high[columns] = np.maximum(self._high[columns], high)
-            self._total[columns] += power.sum(axis=1)
-            self._peak[columns] = np.maximum(self._peak[columns], power.max(axis=1))
+            self._low[:, columns] = np.minimum(self._low[:, columns], low)
+            self._high[:, columns] = np.maximum(self._high[:, columns], high)
+            self._total[:, columns] += power.sum(axis=2)
+            self._peak[:, columns] = np.maximum(
+                self._peak[:, columns], power.max(axis=2)
+            )
             self._count[columns] += counts
             self._visited[columns] = True
             self._windows_done += starts.size
             self.version += 1
 
     def _read_windows(self, starts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Windows beginning at ``starts`` as float32 rows, and which hold data.
+        """Windows beginning at ``starts``, and which of them hold data.
 
-        A window that reaches past the recorded stretch it is centred in is
+        The windows are float32, one row per window for each channel:
+        ``(channels, windows, nfft)``. A window that reaches past the recorded stretch it is centred in is
         padded with zeros; one centred in a gap holds no data.
         """
         nfft = self.nfft
-        frames = np.zeros((len(starts), nfft), dtype=np.float32)
+        channels = list(self.channels)
+        frames = np.zeros((len(channels), len(starts), nfft), dtype=np.float32)
         centres = starts + nfft // 2
         extent = np.searchsorted(self._extent_starts, centres, side="right") - 1
         valid = (extent >= 0) & (centres < self._extent_stops[np.maximum(extent, 0)])
@@ -244,33 +261,48 @@ class Scan:
             and last <= self._extent_stops[extent[0]]
         )
         if together:
-            block = self.sound.read_frames(first, last - first, self.channel)
-            frames[:] = block[(starts - first)[:, None] + np.arange(nfft)[None, :]]
+            block = self.sound.read_frames(first, last - first, channels)
+            index = (starts - first)[:, None] + np.arange(nfft)[None, :]
+            frames[:] = np.moveaxis(block[index], -1, 0)
             return frames, valid
         for i in np.flatnonzero(valid):
             lo = max(int(starts[i]), int(self._extent_starts[extent[i]]))
             hi = min(int(starts[i]) + nfft, int(self._extent_stops[extent[i]]))
             if hi > lo:
                 offset = lo - int(starts[i])
-                frames[i, offset : offset + hi - lo] = self.sound.read_frames(
-                    lo, hi - lo, self.channel
-                )
+                frames[:, i, offset : offset + hi - lo] = self.sound.read_frames(
+                    lo, hi - lo, channels
+                ).T
         return frames, valid
 
     # --- looking ---------------------------------------------------------
 
     def snapshot(self) -> Snapshot:
-        """A copy of what is known now. Safe to call while the scan runs."""
+        """A copy of what is known now of the first channel, or the only one.
+
+        Safe to call while the scan runs, as is :meth:`snapshots`.
+        """
+        return self._snapshots(range(1))[0]
+
+    def snapshots(self) -> list[Snapshot]:
+        """Copies of what is known now, of each of :attr:`channels`."""
+        return self._snapshots(range(len(self.channels)))
+
+    def _snapshots(self, which: range) -> list[Snapshot]:
         with self._lock:
             count = self._count.copy()
-            mean = self._total / np.maximum(count, 1)[:, None]
-            return Snapshot(
-                mean=mean,
-                peak=self._peak.copy(),
-                low=np.where(count > 0, self._low, 0.0),
-                high=np.where(count > 0, self._high, 0.0),
-                count=count,
-                visited=self._visited.copy(),
-                progress=self._windows_done / (self.width * self.nwindows),
-                done=self.done,
-            )
+            visited = self._visited.copy()
+            progress = self._windows_done / (self.width * self.nwindows)
+            return [
+                Snapshot(
+                    mean=self._total[i] / np.maximum(count, 1)[:, None],
+                    peak=self._peak[i].copy(),
+                    low=np.where(count > 0, self._low[i], 0.0),
+                    high=np.where(count > 0, self._high[i], 0.0),
+                    count=count,
+                    visited=visited,
+                    progress=progress,
+                    done=self.done,
+                )
+                for i in which
+            ]
