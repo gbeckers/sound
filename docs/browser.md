@@ -1,0 +1,281 @@
+# Using the sound browser
+
+The browser shows a recording as an oscillogram and a spectrogram that you can
+zoom, select in and listen to. It opens recordings of any length at once,
+because it only reads what is needed for the pixels on screen.
+
+- [Starting it](#starting-it)
+- [What you see](#what-you-see)
+- [Moving and zooming](#moving-and-zooming)
+- [Selecting](#selecting)
+- [Playing](#playing)
+- [Channels](#channels)
+- [Settings](#settings)
+- [All gestures and keys](#all-gestures-and-keys)
+
+## Starting it
+
+```
+sound-browser [FILE]
+python -m soundgui browse [FILE]
+```
+
+`FILE` is an audio file or a sidecar (`.yaml`) that describes a recording of
+several files. Without one, open a file with **File ▸ Open…** (Ctrl+O) or drop
+it on the window.
+
+The browser is also the **Browser** tab of the explorer (`sound-explorer`),
+where it shows the recording that is selected in the list.
+
+## What you see
+
+![The browser showing an hour of a recording](images/browser-overview.png)
+
+*A recording of an hour from the Costa Rican rainforest. The status line says
+that this picture is a sample of the sound.*
+
+From top to bottom:
+
+- **The toolbar**: Play and Stop, the **Channel** button, and on the right the
+  **Settings** button.
+- **The oscillogram**: a narrow strip with the waveform. The number to its
+  left is the level of the largest sample in view, in decibels relative to
+  full scale.
+- **The spectrogram**: time runs from left to right, frequency from bottom
+  (0) to top (half the sample rate), in kHz. The bar in the top-left corner
+  shows how long a round stretch of time is at the current zoom.
+- **The time axis**: time of day if the recording knows when it started,
+  otherwise time since its beginning.
+- **Details of the selection**: two or more lines that appear when something
+  is selected (see [Selecting](#selecting)).
+- **The status line**: where the pointer is (time and frequency), what is
+  selected, how much time is in view, and how the picture was made.
+
+### How the picture is made
+
+When you look at a long stretch, the browser does not read all of it. It reads
+a sample of short windows for each pixel, shows a coarse picture at once and
+then refines it while you leave the view alone. The status line says so:
+
+- `sampled: 32 windows per pixel, 19 % of the sound` means the picture is an
+  estimate. Short sounds can be missed; zoom in to be sure.
+- `all of it read` means the picture is exact.
+- `refining 40 %` means it is still improving.
+
+A stretch in which nothing was recorded (a gap between files) is drawn in a
+flat colour that no level has.
+
+## Moving and zooming
+
+Only time is zoomed and moved. The frequency axis always shows everything from
+0 to half the sample rate.
+
+| To | Do this |
+|---|---|
+| Zoom in or out at the pointer | Scroll up or down |
+| Move earlier or later | Drag with the left button, or scroll sideways, or Shift + scroll |
+| Move by a fifth of the view | Left and Right arrow keys |
+| Zoom in or out at the centre | Up and Down arrow keys, or `+` and `-`, or **View ▸ Zoom in / Zoom out** |
+| Show the whole recording | Home, or **View ▸ Whole recording** (Ctrl+0) |
+| Zoom to what is selected | Enter, or **View ▸ Zoom to selection** (Ctrl+E) |
+
+Zooming with the scroll wheel keeps the moment under the pointer where it is,
+so point at what you want to see and scroll. Zooming in stops when a pixel is
+four samples wide.
+
+The arrow keys, Home, Enter and Escape act on the picture when it has the
+keyboard focus; click in it once if they do not respond.
+
+### If you are used to pyqtgraph
+
+- Dragging with the left button moves the view, as there, but only in time.
+- The scroll wheel zooms, as there, but only in time.
+- The right mouse button does nothing: there is no right-drag zoom and no
+  context menu. Use the scroll wheel or the keys.
+- There is no "auto range" button; press Home.
+- The axes cannot be dragged to stretch them.
+
+## Selecting
+
+A selection is a stretch of time, with or without a band of frequencies. It is
+drawn as a rectangle in the spectrogram and as a coloured stretch in the
+oscillogram.
+
+| To select | Do this |
+|---|---|
+| A stretch of time and a band of frequencies | Shift + drag in the spectrogram |
+| A stretch of time, all frequencies | Ctrl + drag anywhere, or Shift + drag in the oscillogram |
+| Nothing (let go of the selection) | Escape, or Shift + click, or Ctrl + click |
+
+On a Mac, Ctrl is the Command key.
+
+![A selection of time and frequencies](images/browser-selection.png)
+
+*A minute of the same recording, with a few calls selected between 9.5 and
+15.5 kHz. The small squares mark the sides that can be dragged; the lines under
+the picture describe the selection.*
+
+### Changing a selection
+
+You do not have to draw a selection again to correct it.
+
+- Move the pointer onto a side of the rectangle. It turns into a resize arrow,
+  and dragging moves that side. No key is needed.
+- A corner moves two sides at once.
+- The small squares mark the sides. You can take hold of a side anywhere
+  along it, not only at the square.
+- In the oscillogram, the left and right ends of the selection can be dragged
+  in the same way.
+- Dragging the top or bottom of a selection of all frequencies turns it into a
+  band.
+- Dragging a side past the opposite one turns the selection over; it does not
+  disappear.
+
+Away from the sides, dragging still moves the view.
+
+### Details of the selection
+
+Under the picture, the first line says where the selection begins and ends,
+how long it is, which samples (frames) it covers, and the band of frequencies
+if there is one. The next line gives measurements:
+
+- **Peak frequency**: where the spectrum is highest within the selected band.
+- **Level**: the mean level within the selected band.
+- **Largest sample**: the largest sample in the selected time, at any
+  frequency.
+
+Levels are in decibels relative to a sine as large as the recording can hold.
+For a long selection the measurements are made from a sample of it; the line
+then ends with `estimated from … % of it`.
+
+The text can be selected with the mouse and copied. The lines can be turned
+off in the settings (**Details of the selection**).
+
+## Playing
+
+| To | Do this |
+|---|---|
+| Play, pause, go on | Space, or the Play button |
+| Stop | The Stop button, or **Play ▸ Stop** |
+
+- **What is played**: the selection if there is one, otherwise what is in
+  view.
+- **Which frequencies**: if the selection has a band of frequencies, only that
+  band is played, so that a soft sound is not drowned by what is above and
+  below it. Turn off **Only selected frequencies** in the settings to hear
+  everything.
+- **Which channel**: one channel is played. With one channel shown it is that
+  one; with several, see [Channels](#channels).
+- A line moves through the picture at the place that is heard.
+
+To hear sounds that are too high for the ear, such as bats, set **Speed** in
+the settings to a fraction. Slower is also lower: at 1/8 everything is three
+octaves down. A new speed counts from the next time that playing starts.
+**Gain** makes soft recordings louder.
+
+## Channels
+
+The **Channel** button shows which channels you are looking at. Click it for a
+menu:
+
+- **All channels** shows every channel.
+- Below it is each channel with a tick mark. Click a channel to add it or take
+  it away; the menu stays open so that you can tick several. Click outside the
+  menu to close it. The last tick cannot be removed.
+
+With several channels shown:
+
+- They are stacked, each with its own oscillogram and spectrogram and its name
+  in the top-right corner. There is one time axis at the bottom.
+- They are drawn to the same scale, in colour and in the height of the
+  oscillogram, so that a sound that is louder in one channel looks louder
+  there.
+- A thin vertical line follows the pointer through all channels, to compare
+  when something happens in each.
+- A selection is the same in all channels. You can make it or change it in any
+  of them.
+- The details of the selection have one line of measurements for each channel,
+  beginning with its name. Comparing the levels tells you in which channel a
+  sound was louder.
+
+![Two channels, one below the other](images/browser-channels.png)
+
+*Both channels of the recording. The selection is in both, there is a line of
+measurements for each, and `ch1` is highlighted: it is the one that is played.*
+
+### Which channel is played
+
+The channel you last clicked in is the one that is played. Its name in the
+corner is highlighted. Any click with the left button counts, also the start
+of a drag. Clicking in another channel while sound is playing switches to that
+channel.
+
+Each spectrogram gets less height as you add channels, so with many channels
+tick only the ones you want to compare.
+
+## Settings
+
+![The settings panel](images/browser-settings.png)
+
+The **Settings** button (Ctrl+,) shows or hides a panel on the right. Settings
+are kept between sessions. Each has a tooltip.
+
+**Spectrogram**
+
+- **Window**: samples in each window that a spectrum is taken of (256 to
+  4096). More shows frequency more finely and time less finely.
+- **Zero padding**: draws the spectrum more smoothly along frequency. It does
+  not tell frequencies apart any better and takes more work.
+- **Show**: what a pixel shows of the windows read for it. **Mean** shows the
+  background; **Maximum** brings out short sounds, which is useful when zoomed
+  far out.
+
+**Colours**
+
+- **Colormap**: the colours used.
+- **Levels**: with **Follow the view**, the highest colour is the highest
+  level in view, and **Range** sets how many decibels below it the lowest
+  colour is. The same sound can then get another colour when you zoom or move.
+  With **Fixed**, colours run from **Lowest** to **Highest** and mean the same
+  level wherever you look, so that views can be compared.
+
+**Playing**
+
+- **Speed**: from 2 × down to 1/32.
+- **Gain**: how much louder sound is played than it was recorded. What gets
+  louder than full scale is cut off, which you hear as distortion.
+- **Only selected frequencies**: see [Playing](#playing).
+
+**Also show**
+
+- **Time scale bar** and **Details of the selection**.
+
+## All gestures and keys
+
+**Mouse**
+
+| Gesture | What it does |
+|---|---|
+| Scroll | Zoom in or out at the pointer |
+| Scroll sideways, or Shift + scroll | Move earlier or later |
+| Drag | Move earlier or later |
+| Drag a side or corner of the selection | Change the selection |
+| Shift + drag in a spectrogram | Select time and frequencies |
+| Shift + drag in an oscillogram | Select time |
+| Ctrl + drag | Select time |
+| Shift + click, Ctrl + click | Let go of the selection |
+| Click in a channel | Make it the channel that is played |
+
+**Keys**
+
+| Key | What it does |
+|---|---|
+| Space | Play, pause, go on |
+| Left, Right | Move by a fifth of the view |
+| Up, `+` | Zoom in |
+| Down, `-` | Zoom out |
+| Home, Ctrl+0 | Whole recording |
+| Enter, Ctrl+E | Zoom to the selection |
+| Escape | Let go of the selection |
+| Ctrl+, | Show or hide the settings |
+| Ctrl+O | Open a file |
