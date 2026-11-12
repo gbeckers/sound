@@ -11,12 +11,14 @@ pytest.importorskip("PySide6")
 pytest.importorskip("yaml")
 pytest.importorskip("ruamel.yaml")
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from soundgui.browser import (
     _MIN_SPAN,
     BrowserWindow,
+    Selection,
     ViewSettings,
     _clock,
     _duration,
@@ -220,6 +222,71 @@ def test_round_durations():
         "2 h",
         "4 d",
     ]
+
+
+def shift_drag(view, begin, end):
+    shift = Qt.KeyboardModifier.ShiftModifier
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, shift, QPoint(*begin))
+    QTest.mouseMove(view, QPoint(*end))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, shift, QPoint(*end))
+
+
+def test_shift_drag_selects_time_and_frequencies(window, app):
+    view = window.panel.view
+    plot = view._plot_rect()
+    left, width = int(plot.left()), int(plot.width())
+    middle = int(plot.center().y())
+    bare = window.grab().toImage()
+    # From right to left and from the middle to the top.
+    shift_drag(view, (left + width // 2, middle), (left + width // 4, int(plot.top())))
+    selection = view.selection
+    assert selection.start == pytest.approx(24000, abs=200)
+    assert selection.stop == pytest.approx(48000, abs=200)
+    assert selection.low == pytest.approx(12000, abs=100)
+    assert selection.high == 24000
+    assert "selected 0:00:00.5" in window.panel.status.text()
+    assert "–24.00 kHz" in window.panel.status.text()
+    assert window.grab().toImage() != bare
+
+    view.zoom_to_selection()
+    margin = 0.05 * (selection.stop - selection.start)
+    assert view.start == pytest.approx(selection.start - margin)
+    assert view.stop == pytest.approx(selection.stop + margin)
+    assert view.selection == selection  # zooming keeps it
+    view.show_all()
+
+    # In the oscillogram only time is selected, and not beyond the sound.
+    wave = int(view._wave_rect().center().y())
+    shift_drag(view, (left + width // 2, wave), (left + 2 * width, wave))
+    assert (view.selection.low, view.selection.high) == (0, 24000)
+    assert view.selection.stop == 96000
+    parts = window.panel.status.text().split(" · ")
+    assert [p for p in parts if p.startswith("selected")] == ["selected 0:00:01.000"]
+
+    shift_drag(view, (left + 50, middle), (left + 50, middle))  # a Shift-click
+    assert view.selection is None
+
+
+def test_plain_drag_still_moves_and_keys_handle_the_selection(window):
+    view = window.panel.view
+    view.zoom(0.5)
+    start = view.start
+    plot = view._plot_rect()
+    x, y = int(plot.center().x()), int(plot.center().y())
+    none = Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, none, QPoint(x, y))
+    QTest.mouseMove(view, QPoint(x + 100, y))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, none, QPoint(x + 100, y))
+    assert view.start < start and view.selection is None
+
+    view.select(50000, 40000, 5000, 1e9)  # in any order, cut to what there is
+    assert view.selection == Selection(40000, 50000, 5000, 24000)
+    QTest.keyClick(view, Qt.Key.Key_Return)
+    assert (view.start, view.stop) == (39500, 50500)
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert view.selection is None
+    view.select(100, 100)
+    assert view.selection is None
 
 
 def test_zooming_and_moving_stay_within_the_recording(window):
