@@ -69,8 +69,9 @@ flat colour that no level has.
 
 ## Moving and zooming
 
-Only time is zoomed and moved. The frequency axis always shows everything from
-0 to half the sample rate.
+Scrolling and dragging in the picture zoom and move in time only. The
+frequencies have gestures of their own; see
+[Zooming in frequency](#zooming-in-frequency).
 
 | To | Do this |
 |---|---|
@@ -88,14 +89,42 @@ four samples wide.
 The arrow keys, Home, Enter and Escape act on the picture when it has the
 keyboard focus; click in it once if they do not respond.
 
+### Zooming in frequency
+
+At first the frequency axis shows everything from 0 to half the sample rate.
+To look at a part of it:
+
+| To | Do this |
+|---|---|
+| Zoom in or out at the pointer | Ctrl + scroll in a spectrogram, or scroll on the frequency axis (the numbers at the left) |
+| Move to higher or lower frequencies | Drag the frequency axis up or down, or Page Up and Page Down |
+| Zoom in or out at the centre | Ctrl + Up and Ctrl + Down |
+| Zoom to the selected time and frequencies | Shift + Enter, or **View ▸ Zoom to selection, also in frequency** (Ctrl+Shift+E) |
+| Show all frequencies again | Double-click the frequency axis, or **View ▸ All frequencies** (Ctrl+Shift+0) |
+
+- The frequencies stay as you set them while you zoom and move in time, and
+  also when you open another recording, so that you can look at the same band
+  in one recording after another.
+- All channels show the same frequencies.
+- Zooming in does not make the picture sharper than its windows allow: for
+  more detail in frequency choose a longer **Window** or more **Zero padding**
+  in the settings.
+- With **Levels** on **Follow the view**, the brightest colour is the highest
+  level among the frequencies shown. Zooming in on a band of soft sound
+  therefore brings it out, also if there is loud sound elsewhere.
+- What is played does not depend on the frequencies shown. To hear a band
+  alone, select it.
+
 ### If you are used to pyqtgraph
 
 - Dragging with the left button moves the view, as there, but only in time.
-- The scroll wheel zooms, as there, but only in time.
+- The scroll wheel zooms, as there, but only in time; with Ctrl it zooms in
+  frequency.
 - The right mouse button does nothing: there is no right-drag zoom and no
   context menu. Use the scroll wheel or the keys.
 - There is no "auto range" button; press Home.
-- The axes cannot be dragged to stretch them.
+- Dragging the frequency axis moves the frequencies; it does not stretch
+  them. Scroll on it to zoom.
 
 ## Selecting
 
@@ -306,6 +335,9 @@ are kept between sessions. Each has a tooltip.
 | Scroll | Zoom in or out at the pointer |
 | Scroll sideways, or Shift + scroll | Move earlier or later |
 | Drag | Move earlier or later |
+| Ctrl + scroll, or scroll on the frequency axis | Zoom in or out in frequency at the pointer |
+| Drag the frequency axis | Move to higher or lower frequencies |
+| Double-click the frequency axis | All frequencies |
 | Drag a side or corner of the selection | Change the selection |
 | Shift + drag in a spectrogram | Select time and frequencies |
 | Shift + drag in an oscillogram | Select time |
@@ -323,6 +355,10 @@ are kept between sessions. Each has a tooltip.
 | Down, `-` | Zoom out |
 | Home, Ctrl+0 | Whole recording |
 | Enter, Ctrl+E | Zoom to the selection |
+| Shift + Enter, Ctrl+Shift+E | Zoom to the selection, also in frequency |
+| Ctrl + Up, Ctrl + Down | Zoom in or out in frequency |
+| Page Up, Page Down | Move to higher or lower frequencies |
+| Ctrl+Shift+0 | All frequencies |
 | Escape | Let go of the selection |
 | Ctrl+, | Show or hide the settings |
 | Ctrl+O | Open a file |

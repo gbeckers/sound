@@ -12,7 +12,8 @@ pytest.importorskip("PySide6")
 pytest.importorskip("yaml")
 pytest.importorskip("ruamel.yaml")
 
-from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -385,6 +386,73 @@ def test_plain_drag_still_moves_and_keys_handle_the_selection(window):
     assert view.selection is None
     view.select(100, 100)
     assert view.selection is None
+
+
+def test_frequencies_are_zoomed_and_moved(window, app):
+    view = window.panel.view
+    plot = view._plot_rect()
+    x, middle = int(plot.center().x()), plot.center().y()
+    assert view.band is None and (view.low, view.high) == (0, 24000)
+    whole = window.grab().toImage()
+
+    # With Ctrl, the wheel zooms frequencies at the pointer, and not time.
+    def wheel(x, y, turned, modifiers=Qt.KeyboardModifier.NoModifier):
+        place = QPointF(x, y)
+        event = QWheelEvent(
+            place,
+            view.mapToGlobal(place),
+            QPoint(),
+            QPoint(0, turned),
+            Qt.MouseButton.NoButton,
+            modifiers,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(view, event)
+
+    wheel(x, middle, 120, Qt.KeyboardModifier.ControlModifier)
+    assert (view.low, view.high) == pytest.approx((3000, 21000))
+    assert (view.start, view.stop) == (0, 96000)
+    assert view._frequency_at(middle) == pytest.approx(12000)
+    assert view._y_of(12000) == pytest.approx(middle)
+    assert window.grab().toImage() != whole
+    # So does the wheel on the frequency axis; there a drag moves them.
+    wheel(10, plot.bottom(), 120)
+    assert (view.low, view.high) == pytest.approx((3000, 16500))
+    drag(view, (10, int(middle)), (10, int(middle + plot.height() / 3)))
+    assert (view.low, view.high) == pytest.approx((7500, 21000), abs=30)
+    drag(view, (10, int(middle)), (10, 0))  # not beyond 0 Hz
+    assert (view.low, view.high) == pytest.approx((0, 13500))
+    # The 3 kHz of channel 0 is where it belongs, and what is selected too.
+    assert brightest_row(view) == pytest.approx(0.125, abs=0.01)
+    view.select(24000, 72000, 2700, 5400)
+    app.processEvents()  # the selection is described: less room
+    plot = view._plot_rect()
+    _, _, top, bottom = view._selection_rect()
+    assert top == pytest.approx(plot.bottom() - 0.4 * plot.height())
+    assert bottom == pytest.approx(plot.bottom() - 0.2 * plot.height())
+    QTest.keyClick(view, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert (view.low, view.high) == pytest.approx((2565, 5535))
+    assert (view.start, view.stop) == (21600, 74400)
+    QTest.keyClick(view, Qt.Key.Key_PageUp)
+    assert view.low == pytest.approx(2565 + 594)
+    QTest.keyClick(view, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+    assert view.high - view.low == pytest.approx(5940)
+    assert not window.grab().isNull()
+    # Not closer than is of use; and all again with a double click there.
+    view.zoom_band(1e-9)
+    assert view.high - view.low == pytest.approx(120)
+    QTest.mouseDClick(view, Qt.MouseButton.LeftButton, pos=QPoint(10, int(middle)))
+    assert view.band is None and (view.low, view.high) == (0, 24000)
+
+    # The highest colour is the highest level of what is shown: of the soft
+    # there is more to see without the loud.
+    view.clear_selection()
+    view.show_all()
+    assert view.finish()
+    dark = (view._picture.pixels == view._picture.pixels.min()).mean()
+    view.set_band(6000, 9000)
+    assert (view._picture.pixels == view._picture.pixels.min()).mean() < dark
 
 
 def test_times_and_frequencies_are_written_at_the_selection(window, app):

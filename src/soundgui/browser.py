@@ -15,6 +15,9 @@ zooms to what is selected, and Escape or a Shift-click or Ctrl-click lets go
 of it. Space plays what is selected, or from the left of the view onwards if
 nothing is, and pauses it. When what is heard leaves the view on the right,
 the view goes on to what comes next.
+Frequencies are zoomed with Ctrl and the wheel, or with the wheel on the
+frequency axis, which can also be dragged to move them and double-clicked to
+see all again. Shift-Enter zooms to what is selected in frequency as well.
 The Channel button says which channels are shown, one below the other. All of
 them are drawn to the same scale, so that they can be compared, and what is
 selected is selected in all. The channel that is played is the one last
@@ -103,6 +106,8 @@ _LANE_GAP = 12
 _GRAB, _HANDLE = 5, 7
 # Fewest frames per column: zooming in stops here.
 _MIN_SPAN = 4.0
+# How many times less than all frequencies can be shown.
+_MOST_BAND_ZOOM = 200.0
 # A new view replaces the stretched old one once its first round is done, or
 # after this many seconds if the disk is slow.
 _PATIENCE = 0.3
@@ -358,6 +363,9 @@ class SpectrogramView(QWidget):
         self.settings = ViewSettings()
         self.start = 0.0
         self.stop = 0.0
+        #: The frequencies shown, as (lowest, highest) in Hz; ``None`` is all
+        #: of them. See :meth:`set_band`.
+        self.band: tuple[float, float] | None = None
         self.pointer = ""
         #: The frame that is heard, shown as a line; see :meth:`set_playhead`.
         self.playhead: float | None = None
@@ -383,6 +391,8 @@ class SpectrogramView(QWidget):
         self._shown: tuple[Scan, int] | None = None
         self._scan_began = 0.0
         self._drag: tuple[float, float, float] | None = None
+        # A drag along a frequency axis: where it began, and the band then.
+        self._drag_band: tuple[float, float, float] | None = None
 
         self.setMinimumSize(320, 240)
         self.setMouseTracking(True)
@@ -413,6 +423,11 @@ class SpectrogramView(QWidget):
         self.selection = self._selecting = self._adjusting = self.playhead = None
         self.channels, self.channel = (0,), 0
         self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
+        # The frequencies stay as they were, as far as this sound has them.
+        if sound is not None and self.band is not None:
+            low, high = self.band
+            self.band = None
+            self.set_band(low, high)
         if sound is not None and sound.nframes > 0:
             self._worker = _Worker()
             self._rescan()
@@ -431,6 +446,50 @@ class SpectrogramView(QWidget):
             self._rescan()
             self.update()
             self.changed.emit()
+
+    @property
+    def low(self) -> float:
+        """The lowest frequency shown, in Hz."""
+        return self.band[0] if self.band else 0.0
+
+    @property
+    def high(self) -> float:
+        """The highest frequency shown, in Hz."""
+        if self.band:
+            return self.band[1]
+        return self.sound.samplerate / 2 if self.sound else 0.0
+
+    def set_band(self, low: float, high: float) -> None:
+        """Show the frequencies from ``low`` to ``high`` Hz.
+
+        Moved and widened to what is possible, as :meth:`set_view` does with
+        time. It stays so for the sounds that are shown after this one.
+        """
+        if self.sound is None:
+            return
+        nyquist = self.sound.samplerate / 2
+        span = min(max(high - low, nyquist / _MOST_BAND_ZOOM), nyquist)
+        low = min(max(low, 0.0), nyquist - span)
+        band = None if span >= nyquist else (low, low + span)
+        if band != self.band:
+            self.band = band
+            if self.settings.auto_levels:
+                self._render()  # the highest level in view may be another
+            self.update()
+            self.changed.emit()
+
+    def zoom_band(self, factor: float, at: float | None = None) -> None:
+        """Show ``factor`` times as many frequencies, keeping ``at`` Hz in place."""
+        at = (self.low + self.high) / 2 if at is None else at
+        self.set_band(at - (at - self.low) * factor, at + (self.high - at) * factor)
+
+    def pan_band(self, fraction: float) -> None:
+        """Move the frequencies shown up by ``fraction`` of their span."""
+        shift = (self.high - self.low) * fraction
+        self.set_band(self.low + shift, self.high + shift)
+
+    def show_all_frequencies(self) -> None:
+        self.set_band(0.0, math.inf)
 
     def zoom(self, factor: float, at: float | None = None) -> None:
         """Show ``factor`` times as much, keeping frame ``at`` where it is."""
@@ -488,8 +547,16 @@ class SpectrogramView(QWidget):
             self.update()
             self.changed.emit()
 
-    def zoom_to_selection(self) -> None:
-        """Show the selected time, with a little on both sides."""
+    def zoom_to_selection(self, band: bool = False) -> None:
+        """Show the selected time, with a little on both sides.
+
+        With ``band`` also the selected frequencies, if they are not all.
+        """
+        selection = self.selection
+        nyquist = self.sound.samplerate / 2 if self.sound else 0.0
+        if band and selection and (selection.low > 0 or selection.high < nyquist):
+            margin = 0.05 * (selection.high - selection.low)
+            self.set_band(selection.low - margin, selection.high + margin)
         if self.selection is not None:
             margin = 0.05 * (self.selection.stop - self.selection.start)
             self.set_view(self.selection.start - margin, self.selection.stop + margin)
@@ -631,7 +698,12 @@ class SpectrogramView(QWidget):
             power = (snap.peak if settings.statistic == "max" else snap.mean)[source]
             levels.append(10.0 * np.log10(np.maximum(power, 1e-20)))
         if settings.auto_levels:
-            ceiling = max(float(level[~gap].max()) for level in levels)
+            # Of the frequencies that are shown.
+            nbins = levels[0].shape[1]
+            nyquist = scan.sound.samplerate / 2
+            first = min(int(self.low / nyquist * nbins), nbins - 1)
+            last = max(math.ceil(self.high / nyquist * nbins), first + 1)
+            ceiling = max(float(level[~gap, first:last].max()) for level in levels)
             floor = ceiling - settings.db_range
         else:
             ceiling = float(settings.db_high)
@@ -760,20 +832,23 @@ class SpectrogramView(QWidget):
         return self.start + (x - _LEFT) / self._columns() * (self.stop - self.start)
 
     def _frequency_at(self, y: float, lane: int = 0) -> float:
-        assert self.sound is not None
         plot = self._plot_rect(lane)
-        return (plot.bottom() - y) / plot.height() * self.sound.samplerate / 2
+        share = (plot.bottom() - y) / plot.height()
+        return self.low + share * (self.high - self.low)
+
+    def _y_of(self, frequency: float, lane: int = 0) -> float:
+        plot = self._plot_rect(lane)
+        share = (frequency - self.low) / (self.high - self.low)
+        return plot.bottom() - share * plot.height()
 
     def _selection_rect(self, lane: int = 0) -> tuple[float, float, float, float]:
         """Left, right, top and bottom of the selection in a spectrogram."""
         assert self.sound is not None and self.selection is not None
-        nyquist = self.sound.samplerate / 2
-        plot = self._plot_rect(lane)
         return (
             self._x_of(self.selection.start),
             self._x_of(self.selection.stop),
-            plot.bottom() - self.selection.high / nyquist * plot.height(),
-            plot.bottom() - self.selection.low / nyquist * plot.height(),
+            self._y_of(self.selection.high, lane),
+            self._y_of(self.selection.low, lane),
         )
 
     def _sides_at(self, x: float, y: float) -> tuple[str | None, str | None]:
@@ -834,8 +909,18 @@ class SpectrogramView(QWidget):
                 painter.save()
                 painter.setClipRect(plot)
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                # Its rows are all frequencies, the highest first.
+                image, nyquist = picture.image, sound.samplerate / 2
+                rows = image.height() / nyquist
                 painter.drawImage(
-                    QRectF(x0, plot.top(), x1 - x0, plot.height()), picture.image
+                    QRectF(x0, plot.top(), x1 - x0, plot.height()),
+                    image,
+                    QRectF(
+                        0,
+                        (nyquist - self.high) * rows,
+                        image.width(),
+                        (self.high - self.low) * rows,
+                    ),
                 )
                 painter.restore()
                 # The oscillograms are to one scale: it is said once.
@@ -1140,11 +1225,11 @@ class SpectrogramView(QWidget):
         self, painter: QPainter, plot: QRectF, unit: bool = True
     ) -> None:
         assert self.sound is not None
-        nyquist = self.sound.samplerate / 2
-        step = _nice_step(30 * nyquist / plot.height())
-        frequency = 0.0
-        while frequency <= nyquist:
-            y = plot.bottom() - frequency / nyquist * plot.height()
+        low, high = self.low, self.high
+        step = _nice_step(30 * (high - low) / plot.height())
+        frequency = math.ceil(low / step - 1e-9) * step
+        while frequency <= high + 1e-9 * step:
+            y = plot.bottom() - (frequency - low) / (high - low) * plot.height()
             painter.drawLine(QPointF(_LEFT - 4, y), QPointF(_LEFT, y))
             painter.drawText(
                 QRectF(0, y - 10, _LEFT - 6, 20),
@@ -1168,7 +1253,18 @@ class SpectrogramView(QWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta()
-        if delta.x() or event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        position = event.position()
+        control = event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        if control or position.x() < _LEFT:
+            # Frequencies: with Ctrl, or on their axis. Some systems turn the
+            # wheel sideways when a key is held.
+            lane = self._lane_at(position.y())
+            plot = self._plot_rect(lane)
+            y = min(max(position.y(), plot.top()), plot.bottom())
+            turned = delta.y() or delta.x()
+            if turned and self.sound is not None:
+                self.zoom_band(0.75 ** (turned / 120), self._frequency_at(y, lane))
+        elif delta.x() or event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             self.pan(-(delta.x() or delta.y()) / 1200)
         elif delta.y():
             self.zoom(0.75 ** (delta.y() / 120), self._frame_at(event.position().x()))
@@ -1181,6 +1277,9 @@ class SpectrogramView(QWidget):
         self.listen(self.channels[lane])
         modifiers = event.modifiers()
         time_only = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        if x < _LEFT and not modifiers:  # on a frequency axis
+            self._drag_band = (y, self.low, self.high)
+            return
         if time_only or modifiers & Qt.KeyboardModifier.ShiftModifier:
             plot = self._plot_rect(lane)
             x = min(max(x, plot.left()), plot.right())
@@ -1203,15 +1302,21 @@ class SpectrogramView(QWidget):
         if self._selecting is not None and not self._selecting_moved:
             self.clear_selection()  # a Shift-click or Ctrl-click
         was_selecting = self._selecting is not None
-        self._drag = self._selecting = self._adjusting = None
+        self._drag = self._drag_band = self._selecting = self._adjusting = None
         if was_selecting:
             self.update()  # the squares are back
         self._point(event.position().x(), event.position().y())
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.position().x() < _LEFT:  # on a frequency axis
+            self.show_all_frequencies()
+
     def _point(self, x: float, y: float) -> None:
         """Show with the cursor what a drag from here would do."""
         time, frequency = self._sides_at(x, y)
-        if time and frequency:
+        if x < _LEFT and self.sound is not None:
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+        elif time and frequency:
             falling = (time == "start") == (frequency == "high")
             self.setCursor(
                 Qt.CursorShape.SizeFDiagCursor
@@ -1268,6 +1373,11 @@ class SpectrogramView(QWidget):
             self._drag_selection(position.x(), position.y())
         elif self._adjusting is not None:
             self._drag_side(position.x(), position.y())
+        elif self._drag_band is not None:
+            y, low, high = self._drag_band
+            height = self._plot_rect(self._lane).height()
+            shift = (position.y() - y) / height * (high - low)
+            self.set_band(low + shift, high + shift)
         elif self._drag is None:
             self._point(position.x(), position.y())
         if self._drag is not None:
@@ -1275,7 +1385,8 @@ class SpectrogramView(QWidget):
             shift = (x - position.x()) / self._columns() * (stop - start)
             self.set_view(start + shift, stop + shift)
         self._point_line(position.x())
-        plot = self._plot_rect(self._lane_at(position.y()))
+        lane = self._lane_at(position.y())
+        plot = self._plot_rect(lane)
         frame = min(max(self._frame_at(position.x()), self.start), self.stop)
         seconds = frame / self.sound.samplerate
         step = (self.stop - self.start) / self.sound.samplerate / self._columns()
@@ -1288,8 +1399,8 @@ class SpectrogramView(QWidget):
         else:
             self.pointer = _clock(seconds, step)
         if plot.top() <= position.y() <= plot.bottom():
-            share = (plot.bottom() - position.y()) / plot.height()
-            self.pointer += f", {share * self.sound.samplerate / 2000:.2f} kHz"
+            frequency = self._frequency_at(position.y(), lane)
+            self.pointer += f", {frequency / 1000:.2f} kHz"
         self.changed.emit()
 
     def _point_line(self, x: float | None) -> None:
@@ -1305,7 +1416,17 @@ class SpectrogramView(QWidget):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
-        if key == Qt.Key.Key_Left:
+        control = event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        if control and key == Qt.Key.Key_Up:
+            self.zoom_band(0.5)
+        elif control and key == Qt.Key.Key_Down:
+            self.zoom_band(2.0)
+        elif key == Qt.Key.Key_PageUp:
+            self.pan_band(0.2)
+        elif key == Qt.Key.Key_PageDown:
+            self.pan_band(-0.2)
+        elif key == Qt.Key.Key_Left:
             self.pan(-0.2)
         elif key == Qt.Key.Key_Right:
             self.pan(0.2)
@@ -1316,7 +1437,7 @@ class SpectrogramView(QWidget):
         elif key == Qt.Key.Key_Home:
             self.show_all()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.zoom_to_selection()
+            self.zoom_to_selection(band=bool(shift))
         elif key == Qt.Key.Key_Escape:
             self.clear_selection()
         else:
@@ -2088,7 +2209,19 @@ class BrowserWindow(QMainWindow):
             ),
             action("&Whole recording", view.show_all, QKeySequence("Ctrl+0")),
             action(
-                "Zoom to &selection", view.zoom_to_selection, QKeySequence("Ctrl+E")
+                "Zoom to &selection",
+                lambda: view.zoom_to_selection(),
+                QKeySequence("Ctrl+E"),
+            ),
+            action(
+                "Zoom to selection, also in &frequency",
+                lambda: view.zoom_to_selection(band=True),
+                QKeySequence("Ctrl+Shift+E"),
+            ),
+            action(
+                "&All frequencies",
+                view.show_all_frequencies,
+                QKeySequence("Ctrl+Shift+0"),
             ),
         ]
         view_menu.addActions(self._view_actions)
