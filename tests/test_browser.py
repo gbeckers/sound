@@ -556,11 +556,24 @@ def test_playing_what_is_selected(window, app):
     player.stop()
     panel.play_speed.setCurrentIndex(panel.play_speed.findData(1.0))
 
-    # Without a selection it is what is in view, and Stop ends it.
+    # Without a selection it is from the view on, and the view goes along.
     view.clear_selection()
-    view.set_view(48000, 96000)
+    view.set_view(24000, 36000)
     panel.toggle_play()
-    assert player.feed.pieces == [(48000, 96000)]
+    assert player.feed.pieces == [(24000, 96000)]
+    deadline = time.monotonic() + 10
+    while view.start < 48000 and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert (view.start, view.stop) == (48000, 60000)  # two pages on
+    assert view.start <= view.playhead < view.stop
+    # Not for who looks elsewhere; and Stop ends it.
+    view.set_view(0, 12000)
+    deadline = time.monotonic() + 0.4
+    while time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert player.active and (view.start, view.stop) == (0, 12000)
     panel.stop_action.trigger()
     assert not player.active and view.playhead is None
     window.panel.show_message("")

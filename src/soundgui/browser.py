@@ -12,8 +12,9 @@ spectrogram, a stretch of time alone in the oscillogram. Ctrl-drag selects a
 stretch of time alone wherever it is done. The sides and corners of what is
 selected can be dragged to change it; small squares mark the sides. Enter
 zooms to what is selected, and Escape or a Shift-click or Ctrl-click lets go
-of it. Space plays what is selected, or what is in view if nothing is, and
-pauses it.
+of it. Space plays what is selected, or from the left of the view onwards if
+nothing is, and pauses it. When what is heard leaves the view on the right,
+the view goes on to what comes next.
 The Channel button says which channels are shown, one below the other. All of
 them are drawn to the same scale, so that they can be compared, and what is
 selected is selected in all. The channel that is played is the one last
@@ -1427,7 +1428,7 @@ class BrowserPanel(QStackedWidget):
             button.setDefaultAction(act)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             transport.append(button)
-        self.player.moved.connect(lambda: self.view.set_playhead(self.player.frame))
+        self.player.moved.connect(self._follow_player)
         self.player.changed.connect(self._sync_player)
 
         self.settings_action = QAction("Settings", self)
@@ -1545,7 +1546,11 @@ class BrowserPanel(QStackedWidget):
     # --- playing ---------------------------------------------------------
 
     def toggle_play(self) -> None:
-        """Play what is selected, or else what is in view; pause; or go on."""
+        """Play what is selected, or else from the view on; pause; or go on.
+
+        Without a selection it plays from the left of the view to the end of
+        the sound, and the view goes along: see :meth:`_follow_player`.
+        """
         player, view = self.player, self.view
         if self.sound is None or self.path is None:
             return
@@ -1555,7 +1560,7 @@ class BrowserPanel(QStackedWidget):
         if view.selection is not None:
             start, stop = view.selection.start, view.selection.stop
         else:
-            start, stop = view.start, view.stop
+            start, stop = view.start, float(self.sound.nframes)
         # The frequencies to hear, if they are not all of them.
         self._play_band = None
         selection, settings = view.selection, view.settings
@@ -1580,6 +1585,27 @@ class BrowserPanel(QStackedWidget):
             return
         player.play(feed, settings.play_speed)
 
+    def _follow_player(self) -> None:
+        """Move the line to what is heard, and the view when it leaves that.
+
+        The view goes on to what comes after it when the line passes its right
+        side, as the pages of a book. It stays where it is if the line was not
+        in it: who looks elsewhere while listening is left there.
+        """
+        view, feed, frame = self.view, self.player.feed, self.player.frame
+        before = view.playhead
+        if (
+            feed is not None
+            and frame is not None
+            and before is not None
+            and view.start <= before < view.stop <= frame < feed.pieces[-1][1]
+        ):
+            span = view.stop - view.start
+            # From where it ended, unless a gap in the recording was skipped.
+            start = view.stop if frame < view.stop + span else frame
+            view.set_view(start, start + span)
+        view.set_playhead(frame)
+
     def _sync_player(self) -> None:
         """Make the buttons and the line in the picture follow the player."""
         player = self.player
@@ -1598,8 +1624,8 @@ class BrowserPanel(QStackedWidget):
             tip = "Go on playing (Space)"
         else:
             tip = (
-                "Play what is selected, or what is in view if nothing is "
-                "selected (Space)"
+                "Play what is selected, or from the left of the view onwards "
+                "if nothing is selected (Space)"
             )
         self.play_action.setToolTip(tip)
         self.play_action.setEnabled(self.sound is not None)

@@ -158,15 +158,20 @@ off in the settings (**Details of the selection**).
 | Play, pause, go on | Space, or the Play button |
 | Stop | The Stop button, or **Play ▸ Stop** |
 
-- **What is played**: the selection if there is one, otherwise what is in
-  view.
+- **What is played**: the selection if there is one. Otherwise playing starts
+  at the left of the view and goes on to the end of the recording, or until
+  you stop it.
 - **Which frequencies**: if the selection has a band of frequencies, only that
   band is played, so that a soft sound is not drowned by what is above and
   below it. Turn off **Only selected frequencies** in the settings to hear
   everything.
 - **Which channel**: one channel is played, or two in stereo. With one
   channel shown it is that one; with several, see [Channels](#channels).
-- A line moves through the picture at the place that is heard.
+- A line moves through the picture at the place that is heard. When it
+  reaches the right side, the view moves on to what comes next, like turning a
+  page, so that you can keep watching while you listen at any zoom. If you
+  move the view away from the line yourself, it stays where you put it; bring
+  the line back into view and it is followed again.
 
 To hear sounds that are too high for the ear, such as bats, set **Speed** in
 the settings to a fraction. Slower is also lower: at 1/8 everything is three
