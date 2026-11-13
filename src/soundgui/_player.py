@@ -1,8 +1,8 @@
 """Playing a stretch of a Sound through the default audio output.
 
-:class:`Feed` turns frames of one channel into the 16-bit samples that are
-played, reading no more than is asked for, so that a stretch of hours starts
-as quickly as one of seconds. On the way it can keep only a band of
+:class:`Feed` turns frames of one channel, or of two for stereo, into the
+16-bit samples that are played, reading no more than is asked for, so that a
+stretch of hours starts as quickly as one of seconds. On the way it can keep only a band of
 frequencies, make them louder, and stretch them in time. :class:`Player`
 hands the samples to the audio device bit by bit and knows which frame is
 being heard.
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Sequence
 
 import numpy as np
 from PySide6.QtCore import QIODevice, QObject, QTimer, Signal
@@ -40,22 +41,29 @@ def band_filter(samplerate: float, low: float, high: float) -> np.ndarray:
 
 
 def _filtered(samples: np.ndarray, taps: np.ndarray) -> np.ndarray:
-    """``samples`` through ``taps``, less the ends that lack what is around."""
+    """``samples`` through ``taps``, less the ends that lack what is around.
+
+    The samples are frames by channels; each channel is filtered by itself.
+    """
     size = 1 << (len(samples) - 1).bit_length()
-    spectrum = np.fft.rfft(samples, size) * np.fft.rfft(taps, size)
-    return np.fft.irfft(spectrum, size)[len(taps) - 1 : len(samples)]
+    spectrum = np.fft.rfft(samples, size, axis=0)
+    spectrum *= np.fft.rfft(taps, size)[:, np.newaxis]
+    return np.fft.irfft(spectrum, size, axis=0)[len(taps) - 1 : len(samples)]
 
 
 class Feed:
-    """Frames ``[start, stop)`` of one channel of ``sound`` as 16-bit samples.
+    """Frames ``[start, stop)`` of ``sound`` as 16-bit samples.
+
+    ``channels`` is the channel that is heard, or two of them for stereo: the
+    left one and the right one.
 
     Gaps in the recording are left out: what comes after a gap follows
     directly on what came before it.
 
     Attributes that may be changed while reading, for what is read from then:
 
-    channel :
-        The channel that is heard.
+    channels :
+        The channels that are heard, as a tuple of one or of two.
     band :
         ``(low, high)`` in Hz to hear only those frequencies, or ``None``.
     gain :
@@ -65,7 +73,11 @@ class Feed:
     :attr:`ratio`, to be set before reading, is the number of frames that go
     into one sample: 1 plays the frames as they are, and another number has
     them made by drawing lines between frames, which is rough but enough to
-    play at a rate that the device does not have.
+    play at a rate that the device does not have. :attr:`outputs`, also to
+    be set before reading, is the number of channels of the device, 1 or 2,
+    and so the number of samples that are given for each moment. One channel
+    on a device with two is heard on both sides, and two channels on a device
+    with one are heard as their mean.
     """
 
     def __init__(
@@ -73,15 +85,16 @@ class Feed:
         sound: Sound,
         start: int,
         stop: int,
-        channel: int = 0,
+        channels: int | Sequence[int] = 0,
         *,
         band: tuple[float, float] | None = None,
         gain: float = 0.0,
     ) -> None:
         self.sound = sound
-        self.channel = channel
+        self.channels = (channels,) if isinstance(channels, int) else tuple(channels)
         self.gain = gain
         self.ratio = 1.0
+        self.outputs = 1
         #: The recorded stretches that are played, as (first frame, end).
         self.pieces: list[tuple[int, int]] = []
         # The recorded stretch that each piece is part of.
@@ -117,7 +130,7 @@ class Feed:
 
     @property
     def length(self) -> int:
-        """Samples to give in all."""
+        """Samples to give in all, for each channel of the device."""
         return math.floor(self.total / self.ratio)
 
     def frame_at(self, played: float) -> float:
@@ -130,7 +143,10 @@ class Feed:
         return float(self.pieces[-1][1]) if self.pieces else 0.0
 
     def _frames(self, first: int, last: int) -> np.ndarray:
-        """Played frames ``[first, last)``, counted without the gaps, filtered."""
+        """Played frames ``[first, last)``, counted without the gaps, filtered.
+
+        They are frames by the channels that are heard.
+        """
         taps = self._taps
         half = 0 if taps is None else len(taps) // 2
         blocks = []
@@ -141,16 +157,23 @@ class Feed:
                 continue
             # With what is around it, as far as that was recorded.
             read_lo, read_hi = max(lo - half, begin), min(hi + half, end)
-            block = self.sound.read_frames(read_lo, read_hi - read_lo, self.channel)
+            block = self.sound.read_frames(
+                read_lo, read_hi - read_lo, list(self.channels)
+            )
             block = block.astype(np.float64) * self._unit
             if taps is not None:
-                block = np.pad(block, (read_lo - (lo - half), hi + half - read_hi))
-                block = _filtered(block, taps)
+                missing = (read_lo - (lo - half), hi + half - read_hi)
+                block = _filtered(np.pad(block, (missing, (0, 0))), taps)
             blocks.append(block)
-        return np.concatenate(blocks) if blocks else np.zeros(0)
+        if not blocks:
+            return np.zeros((0, len(self.channels)))
+        return np.concatenate(blocks)
 
     def read(self, count: int) -> bytes:
-        """The next ``count`` samples, or as many as are left."""
+        """The next ``count`` samples, or as many as are left.
+
+        With two :attr:`outputs` there are two for each: left, then right.
+        """
         count = min(count, self.length - self.position)
         if count <= 0:
             return b""
@@ -159,9 +182,16 @@ class Feed:
         last = min(math.floor(at[-1]) + 2, self.total)
         frames = self._frames(first, last)
         if self.ratio != 1.0:
-            frames = np.interp(at - first, np.arange(len(frames)), frames)
+            known = np.arange(len(frames))
+            frames = np.stack(
+                [np.interp(at - first, known, one) for one in frames.T], axis=1
+            )
         self.position += count
-        samples = np.rint(frames[:count] * (32768.0 * 10.0 ** (self.gain / 20.0)))
+        frames = frames[:count]
+        if frames.shape[1] != self.outputs:
+            together = frames.mean(axis=1, keepdims=True)
+            frames = np.repeat(together, self.outputs, axis=1)
+        samples = np.rint(frames * (32768.0 * 10.0 ** (self.gain / 20.0)))
         return np.clip(samples, -32768, 32767).astype("<i2").tobytes()
 
 
@@ -214,34 +244,41 @@ class Player(QObject):
         self.stop()
         self.error = ""
 
-        def at(rate: int) -> QAudioFormat:
-            wanted = QAudioFormat()
-            wanted.setSampleRate(rate)
-            wanted.setChannelCount(1)
-            wanted.setSampleFormat(QAudioFormat.SampleFormat.Int16)
-            return wanted
-
         output = QMediaDevices.defaultAudioOutput()
+
+        def at(rate: int) -> QAudioFormat | None:
+            # With two channels if the device has them, so that what is
+            # played can go from one channel to two and back on the way.
+            for outputs in (2, 1):
+                wanted = QAudioFormat()
+                wanted.setSampleRate(rate)
+                wanted.setChannelCount(outputs)
+                wanted.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+                if output.isFormatSupported(wanted):
+                    return wanted
+            return None
+
         # At the rate that gives the speed if the device has it, and else at
         # a rate that it has, with samples made for it.
         rate = round(feed.sound.samplerate * speed)
         feed.ratio = 1.0
-        if not output.isNull() and not output.isFormatSupported(at(rate)):
+        if not output.isNull() and at(rate) is None:
             rate = output.preferredFormat().sampleRate() or 48000
             feed.ratio = feed.sound.samplerate * speed / rate
+        wanted = None if output.isNull() else at(rate)
         if output.isNull():
             self.error = "There is no audio output to play on."
-        elif not output.isFormatSupported(at(rate)):
+        elif wanted is None:
             self.error = (
                 f"The audio output, {output.description()}, cannot play at "
                 f"{rate} samples per second."
             )
         elif feed.length == 0:
             self.error = "Nothing was recorded in what is to be played."
-        wanted = at(rate)
-        if self.error:
+        if self.error or wanted is None:
             self.changed.emit()
             return False
+        feed.outputs = wanted.channelCount()
         self._sink = QAudioSink(output, wanted, self)
         self._sink.setVolume(self.volume)
         self._device = self._sink.start()
@@ -285,7 +322,7 @@ class Player(QObject):
             return
         try:
             if not self._pending and feed.position < feed.length:
-                self._pending = feed.read(sink.bytesFree() // 2)
+                self._pending = feed.read(sink.bytesFree() // (2 * feed.outputs))
         except Exception as e:  # anything a broken file can throw
             self.stop()
             self.error = str(e)

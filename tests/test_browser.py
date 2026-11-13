@@ -475,6 +475,35 @@ def test_channels_are_shown_one_below_the_other(window, app):
     assert brightest_row(view) == pytest.approx(0.5, abs=0.01)
 
 
+def test_two_channels_are_played_in_stereo(window, app):
+    panel, view, player = window.panel, window.panel.view, window.panel.player
+    player.volume = 0.0
+    heard = []
+    view.listened.connect(lambda: heard.append(view.played))
+    panel.play_stereo.setChecked(True)
+    assert view.played == (0,) and heard == []  # one is shown: no pair
+    panel.show_channels([0, 1])
+    assert view.played == (0, 1) and heard == [(0, 1)]
+    view.listen(1)  # the lowest: with the one above it, which stays left
+    assert view.channel == 1 and view.played == (0, 1) and len(heard) == 1
+    assert not window.grab().isNull()
+
+    view.select(24000, 36000)
+    panel.toggle_play()
+    assert player.active, player.error
+    feed = player.feed
+    assert feed.channels == (0, 1)
+    # While it plays: one channel again, the pair, and what is shown.
+    panel.play_stereo.setChecked(False)
+    assert feed.channels == (1,)
+    panel.play_stereo.setChecked(True)
+    assert feed.channels == (0, 1)
+    panel.show_channels([0])
+    assert feed.channels == (0,)
+    player.stop()
+    assert heard == [(0, 1), (1,), (0, 1), (0,)]
+
+
 def test_playing_what_is_selected(window, app):
     if QMediaDevices.defaultAudioOutput().isNull():
         pytest.skip("no audio output")

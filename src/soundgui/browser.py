@@ -17,7 +17,8 @@ pauses it.
 The Channel button says which channels are shown, one below the other. All of
 them are drawn to the same scale, so that they can be compared, and what is
 selected is selected in all. The channel that is played is the one last
-clicked in; its name is lit.
+clicked in; its name is lit. With Stereo in the settings it and the one below
+it are played, on the left and on the right.
 How the picture is made is set in a panel on the right, which is hidden until
 the Settings button is pressed.
 """
@@ -301,6 +302,8 @@ class ViewSettings:
     play_gain: int = 0
     #: Whether only the selected frequencies are heard.
     play_filtered: bool = True
+    #: Whether two of the channels shown are played, left and right.
+    play_stereo: bool = False
 
 
 # The settings that change the colours of a picture, but not what is read.
@@ -335,7 +338,7 @@ class SpectrogramView(QWidget):
 
     :attr:`changed` is emitted whenever the view, what is known about it or
     the place of the pointer changes; :meth:`describe` says what is shown.
-    :attr:`listened` is emitted when :attr:`channel` becomes another.
+    :attr:`listened` is emitted when :attr:`played` becomes other channels.
     """
 
     changed = Signal()
@@ -346,7 +349,8 @@ class SpectrogramView(QWidget):
         self.sound: Sound | None = None
         #: The channels shown, from top to bottom; see :meth:`set_channels`.
         self.channels: tuple[int, ...] = (0,)
-        #: The one of them that is played: the one last clicked in.
+        #: The one of them last clicked in, which decides what is played; see
+        #: :attr:`played`.
         self.channel = 0
         self.settings = ViewSettings()
         self.start = 0.0
@@ -499,20 +503,38 @@ class SpectrogramView(QWidget):
         channels = tuple(channels) or (0,)
         if channels == self.channels:
             return
+        played = self.played
         self.channels = channels
         self._pictures = {c: p for c, p in self._pictures.items() if c in channels}
         self._rescan()
         self.update()
         if self.channel not in channels:
-            self.listen(channels[0])
+            self.channel = channels[0]
+        if self.played != played:
+            self.listened.emit()
         self.changed.emit()
 
     def listen(self, channel: int) -> None:
         """Make ``channel``, one of those shown, the one that is played."""
         if channel != self.channel and channel in self.channels:
+            played = self.played
             self.channel = channel
             self.update()
-            self.listened.emit()
+            if self.played != played:
+                self.listened.emit()
+
+    @property
+    def played(self) -> tuple[int, ...]:
+        """The channels that are played: one, or the left and the right one.
+
+        They are two if the settings ask for stereo and more than one channel
+        is shown: the one last clicked in and the one below it, or the one
+        above it if it is the lowest. The upper one is heard on the left.
+        """
+        if not self.settings.play_stereo or len(self.channels) < 2:
+            return (self.channel,)
+        upper = min(self.channels.index(self.channel), len(self.channels) - 2)
+        return self.channels[upper : upper + 2]
 
     @property
     def _picture(self) -> _Picture | None:
@@ -521,12 +543,15 @@ class SpectrogramView(QWidget):
 
     def apply(self, settings: ViewSettings) -> None:
         """Make the picture as ``settings`` say, reading again only if needed."""
+        played = self.played
         old, self.settings = self.settings, settings
         if (settings.nfft, settings.padding) != (old.nfft, old.padding):
             self._rescan()
         elif any(getattr(settings, n) != getattr(old, n) for n in _COLOURING):
             self._render()
         self.update()
+        if self.played != played:
+            self.listened.emit()
 
     # --- scanning --------------------------------------------------------
 
@@ -837,15 +862,21 @@ class SpectrogramView(QWidget):
     def _paint_name(
         self, painter: QPainter, plot: QRectF, channel: int, colormap: _Colormap
     ) -> None:
-        """The name of a channel in a corner; lit if it is the one played."""
+        """The name of a channel in a corner; lit if it is played.
+
+        Of two that are played, it also says on which side each is heard.
+        """
         assert self.sound is not None
         name = self.sound.channel_names[channel]
+        played = self.played
+        if len(played) == 2 and channel in played:
+            name += " · left" if channel == played[0] else " · right"
         metrics = painter.fontMetrics()
         width = metrics.horizontalAdvance(name) + 16
         box = QRectF(plot.right() - width - 10, plot.top() + 10, width, 22)
         box.setHeight(min(box.height(), max(1.0, plot.height() - 12)))
         palette = self.palette()
-        if channel == self.channel:
+        if channel in played:
             backdrop = palette.highlight().color()
             ink = palette.highlightedText().color()
         else:
@@ -1369,7 +1400,8 @@ class BrowserPanel(QStackedWidget):
         self.channel.setMenu(_TickMenu(self.channel))
         self.channel.setToolTip(
             "The channels that are shown, one below the other.\n"
-            "Of several, the one last clicked in is the one that is played."
+            "Of several, the one last clicked in is the one that is played;\n"
+            "with Stereo in the settings, it and the one below it are."
         )
         self._channel_actions: list[QAction] = []
         self.view.listened.connect(self._listen)
@@ -1508,7 +1540,7 @@ class BrowserPanel(QStackedWidget):
 
     def _listen(self) -> None:
         if self.player.feed is not None:
-            self.player.feed.channel = self.view.channel  # heard from here on
+            self.player.feed.channels = self.view.played  # heard from here on
 
     # --- playing ---------------------------------------------------------
 
@@ -1538,7 +1570,7 @@ class BrowserPanel(QStackedWidget):
                 self._play_sound,
                 math.floor(start),
                 math.ceil(stop),
-                view.channel,
+                view.played,
                 band=self._play_band if settings.play_filtered else None,
                 gain=settings.play_gain,
             )
@@ -1666,6 +1698,13 @@ class BrowserPanel(QStackedWidget):
             "With frequencies selected in the spectrogram, play only those, "
             "so that soft sounds are not drowned by what is above and below."
         )
+        self.play_stereo = QCheckBox("Stereo")
+        self.play_stereo.setToolTip(
+            "With more than one channel shown, play two of them: the one "
+            "last clicked in and the one below it, the upper one on the left "
+            "and the lower one on the right.\nOtherwise one channel is played, "
+            "on both sides."
+        )
         self.selection_info = QCheckBox("Details of the selection")
         self.selection_info.setToolTip(
             "Under the picture: where what is selected begins and ends, and "
@@ -1708,6 +1747,7 @@ class BrowserPanel(QStackedWidget):
                     ("Speed", self.play_speed),
                     ("Gain", self.play_gain),
                     (None, self.play_filtered),
+                    (None, self.play_stereo),
                 ),
             ),
             ("Also show", ((None, self.scale_bar), (None, self.selection_info))),

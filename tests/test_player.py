@@ -20,11 +20,51 @@ def test_feed_gives_the_frames_asked_for_bit_by_bit(make_wav):
         assert feed.total == feed.length == 300
         assert (samples(feed.read(120)) == ramp[100:220]).all()
         assert feed.position == 120
-        feed.channel = 1  # heard from here on
+        feed.channels = (1,)  # heard from here on
         assert (samples(feed.read(1000)) == -ramp[220:400]).all()
         assert feed.read(10) == b""
         assert feed.frame_at(0) == 100 and feed.frame_at(150) == 250
         assert feed.frame_at(1e9) == 400
+
+
+def test_feed_gives_two_channels_for_stereo(make_wav):
+    ramp = np.arange(-500, 500)
+    data = np.stack([ramp, -ramp, ramp * 2], axis=1)
+    with AudioFile(make_wav("ramp.wav", data)) as sound:
+        feed = Feed(sound, 100, 400, (2, 1))
+        feed.outputs = 2
+        assert feed.length == 300
+        heard = samples(feed.read(120)).reshape(-1, 2)  # left, right, left, ...
+        assert (heard[:, 0] == 2 * ramp[100:220]).all()
+        assert (heard[:, 1] == -ramp[100:220]).all()
+        assert feed.position == 120 and feed.frame_at(120) == 220
+        feed.channels = (0,)  # one channel is heard on both sides
+        heard = samples(feed.read(80)).reshape(-1, 2)
+        assert (heard[:, 0] == ramp[220:300]).all()
+        assert (heard[:, 1] == ramp[220:300]).all()
+        # A device with one channel gets the mean of the two.
+        feed.channels, feed.outputs = (0, 2), 1
+        assert (samples(feed.read(1000)) == np.rint(1.5 * ramp[300:400])).all()
+        # Made for another rate, each channel by itself.
+        feed = Feed(sound, 100, 200, (0, 1))
+        feed.outputs, feed.ratio = 2, 0.5
+        heard = samples(feed.read(1000)).reshape(-1, 2)
+        assert len(heard) == 200
+        assert heard[:4, 0].tolist() == [-400, -400, -399, -398]
+        assert (heard[:, 1] == -heard[:, 0]).all()
+
+
+def test_feed_filters_each_channel_by_itself(make_wav):
+    soft, loud = tone(48000, 3000, 1000), tone(48000, 12000, 20000)
+    data = np.round(np.stack([soft + loud, loud], axis=1))
+    with AudioFile(make_wav("two.wav", data)) as sound:
+        feed = Feed(sound, 12000, 36000, (0, 1), band=(2000, 4000))
+        feed.outputs = 2
+        heard = samples(b"".join(feed.read(n) for n in (5000, 99999)))
+        heard = heard.reshape(-1, 2)
+        assert len(heard) == 24000
+        assert np.abs(heard[:, 0] - soft[12000:36000]).max() <= 3
+        assert np.abs(heard[:, 1]).max() <= 8
 
 
 def test_feed_leaves_gaps_out(make_wav):

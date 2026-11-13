@@ -164,8 +164,8 @@ off in the settings (**Details of the selection**).
   band is played, so that a soft sound is not drowned by what is above and
   below it. Turn off **Only selected frequencies** in the settings to hear
   everything.
-- **Which channel**: one channel is played. With one channel shown it is that
-  one; with several, see [Channels](#channels).
+- **Which channel**: one channel is played, or two in stereo. With one
+  channel shown it is that one; with several, see [Channels](#channels).
 - A line moves through the picture at the place that is heard.
 
 To hear sounds that are too high for the ear, such as bats, set **Speed** in
@@ -210,6 +210,22 @@ corner is highlighted. Any click with the left button counts, also the start
 of a drag. Clicking in another channel while sound is playing switches to that
 channel.
 
+### Stereo
+
+Tick **Stereo** in the settings to hear two channels at once, one in each ear.
+It counts when more than one channel is shown:
+
+- With two channels shown, both are played: the upper one on the left, the
+  lower one on the right.
+- With more than two, it is the channel you last clicked in and the one shown
+  below it. If you clicked in the lowest one, it is that one and the one above
+  it. The upper of the two is always on the left.
+- Both names are highlighted, and say **left** and **right**.
+
+To hear two channels that are not next to each other, show only those two.
+With one channel shown, or with **Stereo** off, one channel is played and you
+hear it on both sides. All of this can be changed while sound is playing.
+
 Each spectrogram gets less height as you add channels, so with many channels
 tick only the ones you want to compare.
 
@@ -245,6 +261,8 @@ are kept between sessions. Each has a tooltip.
 - **Gain**: how much louder sound is played than it was recorded. What gets
   louder than full scale is cut off, which you hear as distortion.
 - **Only selected frequencies**: see [Playing](#playing).
+- **Stereo**: play two of the channels shown, left and right; see
+  [Stereo](#stereo).
 
 **Also show**
 
@@ -264,7 +282,7 @@ are kept between sessions. Each has a tooltip.
 | Shift + drag in an oscillogram | Select time |
 | Ctrl + drag | Select time |
 | Shift + click, Ctrl + click | Let go of the selection |
-| Click in a channel | Make it the channel that is played |
+| Click in a channel | Make it the channel that is played (with **Stereo**: it and the one below it) |
 
 **Keys**
 
