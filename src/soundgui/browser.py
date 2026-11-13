@@ -76,6 +76,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
+    QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -1600,16 +1602,73 @@ class SelectionInfo(QLabel):
             self.hide()
 
 
+class _Stopped(Exception):
+    """Saving was stopped by the user."""
+
+
+class _Saver(threading.Thread):
+    """Writes a stretch of a recording to a new file, away from the window.
+
+    It reads from a Sound of its own. ``done`` and ``total`` say how far it
+    is; when it has ended, ``error`` says what went wrong, if anything, and
+    ``stopped`` whether that was :meth:`stop`.
+    """
+
+    def __init__(
+        self,
+        source: Path,
+        target: Path,
+        start: int,
+        stop: int,
+        *,
+        fill: float | None,
+        overwrite: bool,
+    ) -> None:
+        super().__init__(daemon=True)
+        self.source, self.target = source, target
+        self.frames = (start, stop)
+        self.fill, self.overwrite = fill, overwrite
+        self.done, self.total = 0, stop - start
+        self.error = ""
+        self.stopped = False
+        self._stop_asked = threading.Event()
+
+    def stop(self) -> None:
+        self._stop_asked.set()
+
+    def _progress(self, done: int, total: int) -> None:
+        self.done = done
+        if self._stop_asked.is_set():
+            raise _Stopped
+
+    def run(self) -> None:
+        try:
+            with open_sound(self.source) as sound:
+                sound.write(
+                    self.target,
+                    *self.frames,
+                    fill=self.fill,
+                    overwrite=self.overwrite,
+                    progress=self._progress,
+                )
+        except _Stopped:
+            self.stopped = True
+        except Exception as e:  # anything a file or a disk can throw
+            self.error = str(e) or type(e).__name__
+
+
 class BrowserPanel(QStackedWidget):
     """One recording to look at, with what to do with it in a bar above it.
 
     A widget for any window: it shows either the recording or a message.
-    :attr:`changed` is emitted whenever it shows something else. The settings
+    :attr:`changed` is emitted whenever it shows something else, and
+    :attr:`saved` with its path when a file has been written. The settings
     of the picture are in a panel on the right that :attr:`settings_action`
     shows and hides; :meth:`restore` makes them last between sessions.
     """
 
     changed = Signal()
+    saved = Signal(Path)
 
     def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1654,6 +1713,22 @@ class BrowserPanel(QStackedWidget):
             transport.append(button)
         self.player.moved.connect(self._follow_player)
         self.player.changed.connect(self._sync_player)
+
+        self.save_action = QAction("&Save selection as…", self)
+        self.save_action.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self.save_action.setToolTip(
+            "Write the selected time, of all channels and all frequencies, "
+            "to a new WAVE file"
+        )
+        self.save_action.triggered.connect(self.choose_save)
+        self.save_action.setEnabled(False)
+        self._saver: _Saver | None = None
+        self._saving: QProgressDialog | None = None
+        self._saved = ""  # what the status line says of the last file written
+        self._saved_selection: Selection | None = None
+        self._save_poll = QTimer(self)
+        self._save_poll.setInterval(50)
+        self._save_poll.timeout.connect(self._look_at_saving)
 
         self.settings_action = QAction("Settings", self)
         self.settings_action.setCheckable(True)
@@ -1718,10 +1793,18 @@ class BrowserPanel(QStackedWidget):
 
     def _view_changed(self) -> None:
         text = self.view.describe()
+        # What was saved, for as long as that is what is selected.
+        if self._saved and self.view.selection == self._saved_selection:
+            text = f"{self._saved} · {text}"
         if self.player.error:
             text = f"⚠ {self.player.error} · {text}"
         self.status.setText(text)
         self.info.show_for(self.path, self.view)
+        self.save_action.setEnabled(
+            self.sound is not None
+            and self.view.selection is not None
+            and self._saver is None
+        )
 
     def _fill_channels(self, names: Sequence[str]) -> None:
         """Offer the channels of a sound to choose from; the first is shown."""
@@ -1765,6 +1848,125 @@ class BrowserPanel(QStackedWidget):
     def _listen(self) -> None:
         if self.player.feed is not None:
             self.player.feed.channels = self.view.played  # heard from here on
+
+    # --- saving ----------------------------------------------------------
+
+    def choose_save(self) -> None:
+        """Ask where to save what is selected, and save it there."""
+        view, sound = self.view, self.sound
+        if sound is None or self.path is None or view.selection is None:
+            return
+        # Named after the recording and when the selection starts.
+        seconds = view.selection.start / sound.samplerate
+        if sound.start_datetime is not None:
+            seconds = (view._origin() + seconds) % 86400
+        when = _clock(seconds, 1).replace(":", "")
+        stem = self.path.name.removesuffix(".sound.yaml")
+        stem = Path(stem).stem if stem == self.path.name else stem
+        name, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save selection as",
+            str(self.path.with_name(f"{stem}_{when.zfill(6)}.wav")),
+            "WAVE files (*.wav)",
+        )
+        if not name:
+            return
+        target = Path(name)
+        if not target.suffix:
+            target = target.with_suffix(".wav")
+        fill = None
+        start, stop = self._frames_selected()
+        covered = sum(
+            max(0, min(e.stop, stop) - max(e.start, start)) for e in sound.coverage
+        )
+        if covered < stop - start:
+            answer = QMessageBox.question(
+                self,
+                "Save selection as",
+                "In a part of what is selected nothing was recorded.\n\n"
+                "Write silence there?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            fill = 0
+        # The dialog has asked about a file that exists; not about a sidecar.
+        self.save_selection(target, overwrite=target.exists(), fill=fill)
+
+    def _frames_selected(self) -> tuple[int, int]:
+        assert self.view.selection is not None
+        return math.floor(self.view.selection.start), math.ceil(
+            self.view.selection.stop
+        )
+
+    def save_selection(
+        self, target: str | Path, *, overwrite: bool = False, fill: float | None = None
+    ) -> bool:
+        """Start writing the selected time to ``target``; returns whether it did.
+
+        All channels and all frequencies are written, as
+        :meth:`sound.Sound.write` does it. The writing goes on while a window
+        shows how far it is; :attr:`saved` is emitted when the file is there.
+        """
+        if self.sound is None or self.path is None or self.view.selection is None:
+            return False
+        if self._saver is not None:
+            return False
+        start, stop = self._frames_selected()
+        self._saved = ""
+        self._saved_selection = self.view.selection
+        self._saver = _Saver(
+            self.path, Path(target), start, stop, fill=fill, overwrite=overwrite
+        )
+        self._saving = QProgressDialog(
+            f"Saving to {Path(target).name}…", "Stop", 0, 1000, self
+        )
+        self._saving.setWindowTitle("Save selection as")
+        self._saving.setWindowModality(Qt.WindowModality.WindowModal)
+        self._saving.setMinimumDuration(400)  # not for what is done at once
+        self._saving.setAutoClose(False)
+        self._saving.setAutoReset(False)
+        self._saving.canceled.connect(self._saver.stop)
+        self._saver.start()
+        self._save_poll.start()
+        self._view_changed()
+        return True
+
+    def _look_at_saving(self) -> None:
+        saver, dialog = self._saver, self._saving
+        if saver is None:
+            self._save_poll.stop()
+            return
+        if saver.is_alive():
+            if dialog is not None and not dialog.wasCanceled():
+                dialog.setValue(round(1000 * saver.done / saver.total))
+            return
+        self._save_poll.stop()
+        self._saver = self._saving = None
+        if dialog is not None:
+            dialog.canceled.disconnect()
+            dialog.close()
+            dialog.deleteLater()
+        if saver.error:
+            QMessageBox.warning(
+                self, "Save selection as", f"Nothing was saved.\n\n{saver.error}"
+            )
+        elif not saver.stopped:
+            seconds = saver.total / (self.sound.samplerate if self.sound else 1)
+            self._saved = f"Saved {format_duration(seconds)} to {saver.target.name}"
+            sidecar = saver.target.with_name(saver.target.stem + ".sound.yaml")
+            if sidecar.exists():
+                self._saved += f" and {sidecar.name}"
+            self.saved.emit(saver.target)
+        self._view_changed()
+
+    def finish_saving(self, timeout: float = 30.0) -> bool:
+        """Wait until what is being saved is saved; returns whether it was."""
+        saver = self._saver
+        if saver is None:
+            return False
+        saver.join(timeout)
+        self._look_at_saving()
+        return not (saver.is_alive() or saver.error or saver.stopped)
 
     # --- playing ---------------------------------------------------------
 
@@ -2157,6 +2359,11 @@ class BrowserPanel(QStackedWidget):
         self.changed.emit()
 
     def _close_sound(self) -> None:
+        if self._saver is not None:  # what is being saved is not half saved
+            self._saver.stop()
+            self._saver.join()
+            self._look_at_saving()
+        self._saved = ""
         self.view.set_sound(None)  # ends the reading first
         self.player.stop()
         self.player.error = ""
@@ -2198,6 +2405,7 @@ class BrowserWindow(QMainWindow):
         file_menu.addAction(
             action("&Open…", self.choose_file, QKeySequence.StandardKey.Open)
         )
+        file_menu.addAction(self.panel.save_action)
         file_menu.addSeparator()
         file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
 

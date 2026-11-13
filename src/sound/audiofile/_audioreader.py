@@ -96,7 +96,9 @@ class AudioFile(Sound):
         ``tzinfo`` or IANA name applied to naive timestamps, which is what
         audio files contain. Defaults to UTC.
     channels :
-        One :class:`~sound.Channel` or name per channel.
+        One :class:`~sound.Channel` or name per channel. By default the
+        names of the tracks in the file's iXML chunk, if it names as many
+        tracks as there are channels, and else ``ch0``, ``ch1``, ….
     metadata :
         Entries that override the descriptive metadata found in the file.
     datachunkindex :
@@ -105,8 +107,10 @@ class AudioFile(Sound):
     Attributes
     ----------
     sources :
-        Where ``samplerate`` and ``start_datetime`` came from: a chunk name
-        such as ``"fmt"`` or ``"bext/timereference"``, or ``"override"``.
+        Where ``samplerate``, ``start_datetime`` and ``channels`` came from:
+        a chunk name such as ``"fmt"``, ``"bext/timereference"`` or
+        ``"iXML/TRACK_LIST"``, or ``"override"``. What the file does not say
+        is not in it.
     """
 
     def __init__(
@@ -125,6 +129,8 @@ class AudioFile(Sound):
         self._path = Path(path)
         self._riff: RIFFWAVEMetaData | None = None
         self._reader: SamplesReader
+        # Whether reads give 24-bit samples in the low bits of an int32.
+        self._int24_as_stored = False
         tags: dict[str, str] = {}
         try:
             self._riff = riff = RIFFWAVEMetaData(self._path)
@@ -143,6 +149,7 @@ class AudioFile(Sound):
                 dtype=dtype,
             )
             samplerate_source = "fmt"
+            self._int24_as_stored = is_int24 and dtype == "native"
         except (RIFFWAVEError, WAVEFmtUnsupportedError) as native_error:
             # Not a WAVE file, or a WAVE codec we do not decode ourselves.
             from ._audioreaderlibsndfile import SoundFileReader
@@ -177,13 +184,25 @@ class AudioFile(Sound):
                 sources["start_datetime"] = source
         if start_datetime is not None and start_datetime.tzinfo is None:
             start_datetime = start_datetime.replace(tzinfo=tz)
+        names = self._embedded.track_names
+        if channels is not None:
+            sources["channels"] = "override"
+        elif (
+            names is not None
+            and len(names) == reader.nchannels
+            and len(set(names)) == len(names)
+        ):
+            channels = names
+            sources["channels"] = "iXML/TRACK_LIST"
         self.sources: Mapping[str, str] = sources
 
-        descriptive = {
+        descriptive: dict[str, Any] = {
             key: value
             for field, key in _DESCRIPTIVE_FIELDS
             if (value := getattr(self._embedded, field)) is not None
         }
+        if self._embedded.location is not None:
+            descriptive["location"] = dict(self._embedded.location)
         descriptive.update(metadata or {})
         super().__init__(
             samplerate=self._nominal_samplerate if samplerate is None else samplerate,

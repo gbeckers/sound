@@ -9,6 +9,7 @@ because it only reads what is needed for the pixels on screen.
 - [Moving and zooming](#moving-and-zooming)
 - [Selecting](#selecting)
 - [Playing](#playing)
+- [Saving a selection](#saving-a-selection)
 - [Channels](#channels)
 - [Settings](#settings)
 - [All gestures and keys](#all-gestures-and-keys)
@@ -231,6 +232,39 @@ the settings to a fraction. Slower is also lower: at 1/8 everything is three
 octaves down. A new speed counts from the next time that playing starts.
 **Gain** makes soft recordings louder.
 
+## Saving a selection
+
+**File ▸ Save selection as…** (Ctrl+Shift+S) writes what is selected to a new
+WAVE file. The recording itself is never changed.
+
+- **What is written**: the selected time, of all channels and of all
+  frequencies. A band of frequencies in the selection is not cut out: the
+  file holds the sound as it was recorded.
+- **How**: the samples are copied as they are in the recording, in the same
+  format (for instance 24-bit), so nothing is lost and nothing is converted.
+- **The name** that is proposed is that of the recording with the time at
+  which the selection starts, for instance `night_041210.wav`.
+- **What the file knows**: when it starts, to the sample, if the recording
+  knows that; the names of the channels; the description, recordist, notes,
+  copyright and location of the recording; and which part of which files it
+  was made from. Other programs can read this too (it is a Broadcast Wave
+  file with an iXML chunk).
+- **A sidecar next to it**, with the same name and `.sound.yaml`, is written
+  if there is something that a WAVE file cannot say, such as the time zone,
+  the unit of a channel, or the microphones. Keep the two together. Without
+  anything of the kind there is only the WAVE file.
+- **Gaps**: if nothing was recorded in a part of the selection, you are asked
+  whether to write silence there.
+
+A long selection takes a moment; a window shows how far it is and has a
+**Stop** button, which leaves nothing behind. When the file is there, the
+status line says so. In the explorer the new file appears in the list if it
+is in the folder that is shown.
+
+To make one file of a recording that consists of several, select all of it,
+or use `Sound.write` in Python (see
+[Reading recordings in Python](library.md)).
+
 ## Channels
 
 The **Channel** button shows which channels you are looking at. Click it for a
@@ -363,3 +397,4 @@ are kept between sessions. Each has a tooltip.
 | Escape | Let go of the selection |
 | Ctrl+, | Show or hide the settings |
 | Ctrl+O | Open a file |
+| Ctrl+Shift+S | Save the selection as a new file |

@@ -186,6 +186,7 @@ class ExplorerWindow(QMainWindow):
 
         self.tabs = QTabWidget()  # in the order of _BROWSER_TAB and the others
         self.browser = BrowserPanel(_BROWSER_HINT)
+        self.browser.saved.connect(self._saved)
         self.tabs.addTab(self.browser, "Browser")
         self.tabs.addTab(self.info, "Info")
         self.tabs.addTab(self._editor_stack, "Sidecar")
@@ -207,6 +208,7 @@ class ExplorerWindow(QMainWindow):
             "&Reload", self.reload, QKeySequence.StandardKey.Refresh
         )
         file_menu.addAction(self._reload_action)
+        file_menu.addAction(self.browser.save_action)
         file_menu.addSeparator()
         file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
 
@@ -288,6 +290,11 @@ class ExplorerWindow(QMainWindow):
         else:
             self.location.setText(str(self.root))
             self.setWindowTitle(f"{self.root.name or self.root} — Recordings Explorer")
+
+    def _saved(self, path: Path) -> None:
+        """List a file that the browser wrote, if it is in the folder."""
+        if self.root is not None and path.resolve().is_relative_to(self.root.resolve()):
+            self.reload()
 
     def reload(self) -> None:
         """Read the folder again, keeping what is open and selected.

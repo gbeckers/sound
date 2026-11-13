@@ -16,8 +16,9 @@ from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox, QTreeWidgetItemIterator
 
+from sound import open_sound
 from soundgui.browser import (
     _MIN_SPAN,
     BrowserWindow,
@@ -728,6 +729,64 @@ def test_clock_labels():
     assert _clock(3723.5, 3600) == "1:02"
     assert _clock(3723.5, 5) == "1:02:03"
     assert _clock(3723.5, 0.1) == "1:02:03.500"
+
+
+def test_what_is_selected_is_saved_to_a_new_file(window, app, wav, tmp_path):
+    panel, view = window.panel, window.panel.view
+    assert not panel.save_action.isEnabled()  # nothing is selected
+    assert not panel.save_selection(tmp_path / "none.wav")
+    view.select(24000.4, 35999.2, 2000, 4000)
+    assert panel.save_action.isEnabled()
+    heard = []
+    panel.saved.connect(heard.append)
+    target = tmp_path / "part.wav"
+    assert panel.save_selection(target)
+    assert not panel.save_action.isEnabled()  # one at a time
+    assert panel.finish_saving()
+    assert heard == [target] and panel.save_action.isEnabled()
+    # The whole frames that the selection touches, of all channels and all
+    # frequencies; and when it began.
+    with open_sound(target) as part, open_sound(wav) as whole:
+        assert (part.nframes, part.nchannels) == (12000, 2)
+        assert (part.read_frames() == whole.read_frames(24000, 12000)).all()
+        assert part.start_datetime == whole.datetime_at(24000)
+    assert panel.status.text().startswith("Saved 0:00:00.250 to part.wav · ")
+    view.select(0, 100)  # said of what was selected then
+    assert "Saved" not in panel.status.text()
+
+    # What goes wrong is said, and leaves nothing.
+    said = []
+    warn = QMessageBox.warning
+    QMessageBox.warning = lambda *args: said.append(args[2])
+    try:
+        assert panel.save_selection(target)  # it exists
+        assert not panel.finish_saving()
+    finally:
+        QMessageBox.warning = warn
+    assert len(said) == 1 and "already exists" in said[0]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["part.wav", "rec.wav"]
+    assert panel.save_selection(target, overwrite=True) and panel.finish_saving()
+    with open_sound(target) as part:
+        assert part.nframes == 100
+
+
+def test_explorer_lists_what_the_browser_saves(app, wav):
+    window = ExplorerWindow(wav)
+    browser = window.browser
+    assert browser.view.finish()
+    browser.view.select(1000, 2000)
+    assert browser.save_selection(wav.with_name("part.wav"))
+    assert browser.finish_saving()
+    names = []
+    iterator = QTreeWidgetItemIterator(window.tree)
+    while (item := iterator.value()) is not None:
+        names.append(item.text(0))
+        iterator += 1
+    assert "part.wav" in names
+    # And goes on showing what it showed.
+    assert browser.path == wav and browser.view.selection is not None
+    assert [p.name for p in window.selected_paths()] == ["rec.wav"]
+    window.close()
 
 
 def test_explorer_browses_what_is_selected_when_looked_at(app, wav):

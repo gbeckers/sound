@@ -101,7 +101,7 @@ def test_describe_without_chunks(rich_wav):
 
 def test_unreadable_chunk_is_reported_not_raised(make_wav):
     path = make_wav("bad.wav", ramp(10), extra=chunk(b"iXML", b"<unclosed>"))
-    with AudioFile(path) as af:
+    with pytest.warns(UserWarning, match="unreadable 'iXML'"), AudioFile(path) as af:
         ixml = describe(af).find("File", "RIFF chunks", "'iXML'")
     assert ixml.find("unreadable").value.startswith("MalformedChunkError")
 

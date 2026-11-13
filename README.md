@@ -31,6 +31,8 @@ as one of a second, and nothing is converted, copied or cached on the way.
 - Listen to what you see. Play only the selected frequencies, so that a soft
   call is not drowned by noise above and below it. Slow playback down to hear
   ultrasound such as bats. Stereo from any two channels.
+- Save a selection as a new file, with its time and description. The original
+  recording is never touched.
 - Several channels one below the other, to the same scale, for microphone
   arrays and stereo pairs.
 - Time of day on the axis when the recording knows when it started.
@@ -89,6 +91,8 @@ with open_sound("night.sound.yaml") as snd:    # or a single audio file
 
     for block in snd.iter_blocks(1_000_000):   # the whole night, bit by bit
         ...
+
+    snd.write("first_minute.wav", 0, int(60 * snd.samplerate))
 ```
 
 A recording that knows when it started can also be read by time of day

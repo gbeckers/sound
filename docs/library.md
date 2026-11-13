@@ -22,6 +22,9 @@ with open_sound("night.wav") as snd:
     print(snd.start_datetime)    # None if the recording does not know
 ```
 
+The channels are named `ch0`, `ch1`, … unless the file names its tracks, as
+many field recorders do (in an iXML chunk), or a sidecar names them.
+
 If a sidecar named after the audio file lies next to it (`night.sound.yaml`
 for `night.wav`), what it says is applied: a corrected sample rate, a start
 time, channel names.
@@ -66,6 +69,41 @@ one {class}`~sound.Sound`:
 with open_sound("night.sound.yaml") as snd:
     print(snd.coverage)    # the stretches in which something was recorded
 ```
+
+## Writing
+
+{meth}`~sound.Sound.write` writes a stretch of a recording, or all of it, to a
+new WAVE file. The files that are read are never changed.
+
+```python
+with open_sound("night.sound.yaml") as snd:
+    rate = snd.samplerate
+
+    # Ten seconds, starting an hour in.
+    snd.write("call.wav", round(3600 * rate), round(3610 * rate))
+
+    # The first channel of a recording of many files, as one file.
+    snd.write("night_left.wav", channels=[0])
+```
+
+- The samples are copied in the encoding of the files that are read (16-, 24-
+  or 32-bit integers, or floating point); nothing is converted. Files of
+  32-bit integers or 64-bit floats are the exception: open them with
+  `dtype="float64"` or `dtype="native"` to copy them exactly, because the
+  default `float32` cannot hold all of their bits.
+- A file larger than 4 GB is written as RF64, which is what WAVE files of
+  that size are.
+- The new file says when it starts and carries the names of the channels and
+  the description, recordist, notes, copyright and location of the recording.
+  What a WAVE file cannot say, such as a time zone, a measured sample rate,
+  the scale and unit of a channel, or the microphones, is written to a
+  sidecar next to it (`call.sound.yaml`), so that {func}`~sound.open_sound`
+  gives it back as it was. Without anything of the kind no sidecar is
+  written.
+- An existing file is replaced only with `overwrite=True`, and a file that
+  the recording itself reads never.
+- A stretch in which nothing was recorded (a gap between files) is written
+  only if you say what to write there, with `fill=0`.
 
 The format of sidecars is described in
 [the design document](design-proposal.md); {func}`~sound.load_sidecar` and

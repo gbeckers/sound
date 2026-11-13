@@ -1,8 +1,8 @@
 """Read-only harvested metadata for an audio file.
 
 :class:`AudioMetadata` is a normalized snapshot of whatever metadata the
-file itself volunteered — combined from any of the bext, olym, LIST-INFO,
-and PEAK chunks of a RIFF/WAVE file, or from libsndfile's tag accessors
+file itself volunteered — combined from any of the bext, olym, iXML,
+LIST-INFO and PEAK chunks of a RIFF/WAVE file, or from libsndfile's tag accessors
 for non-WAVE containers. It is intentionally a small surface of common
 fields, each tagged with the source chunk it came from in
 :attr:`AudioMetadata.sources`.
@@ -18,6 +18,7 @@ having to know which chunk carries which field.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import warnings
 from collections.abc import Mapping
@@ -29,6 +30,7 @@ from sound.audiofile._wavemetadatachunks import (
     ListInfoChunk,
     OlymChunk,
     PEAKChunk,
+    iXMLChunk,
 )
 
 if TYPE_CHECKING:
@@ -71,7 +73,7 @@ class AudioMetadata:
     originator: str | None = None  # bext.originator
     originator_reference: str | None = None  # bext.originatorreference
     title: str | None = None  # LIST-INFO/INAM, sndfile.title
-    comment: str | None = None  # LIST-INFO/ICMT, sndfile.comment
+    comment: str | None = None  # iXML NOTE, LIST-INFO/ICMT, sndfile.comment
     copyright: str | None = None  # LIST-INFO/ICOP, sndfile.copyright
     software: str | None = None  # LIST-INFO/ISFT, sndfile.software
     artist: str | None = None  # LIST-INFO/IART, sndfile.artist
@@ -84,6 +86,13 @@ class AudioMetadata:
     umid: str | None = None  # bext v1+
     coding_history: str | None = None  # bext
     loudness: LoudnessInfo | None = None  # bext v2
+
+    # iXML TRACK_LIST: the name of each track, in the order in which they
+    # are interleaved; only if every track has one.
+    track_names: tuple[str, ...] | None = None
+    # iXML LOCATION, with the keys of a sidecar's ``location``: description,
+    # latitude and longitude (decimal degrees), elevation (metres).
+    location: Mapping[str, Any] | None = None
 
     # PEAK chunk: one ``(value, frame)`` per channel.
     peak_per_channel: tuple[tuple[float, int], ...] | None = None
@@ -196,6 +205,49 @@ def _harvest_olym(
         sources["recording_datetime"] = "olym"
 
 
+def _harvest_ixml(
+    rwf: RIFFWAVEMetaData, data: dict[str, Any], sources: dict[str, str]
+) -> None:
+    """Harvests track names, location and note from an iXML chunk."""
+    root = cast(iXMLChunk, rwf.get_metadatachunk("iXML")).xmlroot
+
+    def text(element: Any, tag: str) -> str | None:
+        return _clean(element.findtext(tag))
+
+    if "comment" not in data and (note := text(root, "NOTE")) is not None:
+        data["comment"] = note
+        sources["comment"] = "iXML/NOTE"
+    tracks = []
+    for position, track in enumerate(root.findall("TRACK_LIST/TRACK")):
+        try:
+            order = int(text(track, "INTERLEAVE_INDEX") or "")
+        except ValueError:
+            order = position + 1
+        tracks.append((order, position, text(track, "NAME")))
+    names = tuple(name for _, _, name in sorted(tracks, key=lambda t: t[:2]))
+    if names and all(names):
+        data["track_names"] = names
+        sources["track_names"] = "iXML/TRACK_LIST"
+    place = root.find("LOCATION")
+    if place is not None:
+        location: dict[str, Any] = {}
+        if (name := text(place, "LOCATION_NAME")) is not None:
+            location["description"] = name
+        try:
+            latitude, longitude = (
+                float(part) for part in (text(place, "LOCATION_GPS") or "").split(",")
+            )
+        except ValueError:
+            pass
+        else:
+            location["latitude"], location["longitude"] = latitude, longitude
+        with contextlib.suppress(ValueError):
+            location["elevation"] = float(text(place, "LOCATION_ALTITUDE") or "")
+        if location:
+            data["location"] = location
+            sources["location"] = "iXML/LOCATION"
+
+
 def _harvest_listinfo(
     rwf: RIFFWAVEMetaData, data: dict[str, Any], sources: dict[str, str]
 ) -> None:
@@ -259,7 +311,7 @@ def harvest_metadata(
 ) -> AudioMetadata:
     """Build an :class:`AudioMetadata` snapshot of what a file says about itself.
 
-    Reads any of bext, olym, LIST-INFO, and PEAK on the RIFF/WAVE side
+    Reads any of bext, olym, iXML, LIST-INFO, and PEAK on the RIFF/WAVE side
     (in that precedence order for fields they share), then fills what is
     still missing from libsndfile's tags. A chunk that fails to parse is
     skipped with a warning — a malformed metadata chunk never blocks reading
@@ -272,6 +324,7 @@ def harvest_metadata(
         for chunkid, harvester in (
             ("bext", _harvest_bext),
             ("olym", _harvest_olym),
+            ("iXML", _harvest_ixml),
             ("LIST-INFO", _harvest_listinfo),
             ("PEAK", _harvest_peak),
         ):

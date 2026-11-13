@@ -22,9 +22,10 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Self
 
@@ -337,6 +338,103 @@ class Sound(ABC):
         stop = self._nframes if stop is None else stop
         for pos in range(start, stop, blocksize):
             yield self.read_frames(pos, min(blocksize, stop - pos), channels)
+
+    # --- writing --------------------------------------------------------
+
+    def write(
+        self,
+        path: str | Path,
+        start: int = 0,
+        stop: int | None = None,
+        channels: ChannelSelector = None,
+        *,
+        fill: float | None = None,
+        overwrite: bool = False,
+        sidecar: bool | None = None,
+        progress: Callable[[int, int], object] | None = None,
+    ) -> Path:
+        """Write frames ``[start, stop)`` to a new WAVE file.
+
+        The whole Sound by default, so this also makes one file of a
+        recording that consists of many. Nothing is changed in the files that
+        the Sound reads.
+
+        The samples are copied, not converted: the new file has the encoding
+        of the files that are read (16-, 24- or 32-bit integers, or floating
+        point). The exception is a Sound whose ``dtype`` cannot hold the
+        samples of its files exactly, which is so for 32-bit integer and
+        64-bit float files read as ``float32``: what such a Sound gives is
+        written, as 32-bit float. A file that would be larger than 4 GB is
+        written as RF64.
+
+        The file says what a WAVE file can say: when the stretch started (in
+        its ``bext`` chunk, to the sample), the names of the channels, and
+        the description, recordist, notes, copyright and location of
+        :attr:`metadata` (in its ``bext``, ``LIST-INFO`` and ``iXML``
+        chunks). A line in the coding history of the ``bext`` chunk says
+        which frames of which files it was made from. What it cannot say is
+        written to a sidecar next to it, ``<stem>.sound.yaml``: a time zone
+        other than UTC, a sample rate that is not a whole number, the scale
+        and unit of a channel, and the rest of the metadata.
+        :func:`~sound.open_sound` then gives back what this Sound says.
+        Without anything of the kind no sidecar is written.
+
+        Parameters
+        ----------
+        path :
+            The file to write, with the extension ``.wav``.
+        start, stop :
+            The frames to write; ``stop`` defaults to the end.
+        channels :
+            The channels to write, as for :meth:`read_frames`; all by default.
+        fill :
+            Value to write where nothing was recorded, e.g. ``0``. By default
+            that of the Sound if it has one, and otherwise a stretch with a
+            gap in it is not written.
+        overwrite :
+            Replace an existing file, and the sidecar that is named after it.
+            A file that this Sound reads is never replaced.
+        sidecar :
+            ``True`` writes a sidecar also if the file says everything,
+            ``False`` writes none and lets go of what the file cannot say.
+        progress :
+            Called with the number of frames written and the number to write,
+            after every block. An exception that it raises stops the writing.
+
+        Returns
+        -------
+        Path
+            The path of the file that was written.
+
+        Raises
+        ------
+        FileExistsError
+            The file or its sidecar exists and ``overwrite`` is false.
+        ValueError
+            The frames are not a stretch of the Sound or include a gap and
+            there is no ``fill``, the path is not a WAVE file or is one of
+            the files that are read, or the samples cannot be written.
+        ImportError
+            A sidecar is needed and PyYAML is not installed.
+
+        Notes
+        -----
+        The file appears under its name when it is complete; if writing
+        fails or is stopped nothing is left behind.
+        """
+        from ._wavewriter import write_wave
+
+        return write_wave(
+            self,
+            path,
+            start,
+            stop,
+            channels,
+            fill=fill,
+            overwrite=overwrite,
+            sidecar=sidecar,
+            progress=progress,
+        )
 
     # --- lifecycle ------------------------------------------------------
 
