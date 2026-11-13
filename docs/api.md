@@ -1,0 +1,62 @@
+# Reference
+
+Everything here is imported from `sound`, for example
+`from sound import open_sound`.
+
+## Opening a recording
+
+```{eval-rst}
+.. autofunction:: sound.open_sound
+```
+
+## Recordings
+
+```{eval-rst}
+.. autoclass:: sound.Sound
+   :members:
+
+.. autoclass:: sound.AudioFile
+   :members:
+   :show-inheritance:
+
+.. autoclass:: sound.SegmentedSound
+   :members:
+   :show-inheritance:
+
+.. autoclass:: sound.ChannelStackSound
+   :members:
+   :show-inheritance:
+```
+
+## What a recording is made of
+
+```{eval-rst}
+.. autoclass:: sound.Channel
+   :members:
+
+.. autoclass:: sound.Extent
+   :members:
+
+.. autoclass:: sound.AudioMetadata
+   :members:
+```
+
+## Sidecars
+
+```{eval-rst}
+.. autoclass:: sound.Sidecar
+   :members:
+
+.. autoclass:: sound.Segment
+   :members:
+
+.. autofunction:: sound.load_sidecar
+
+.. autofunction:: sound.dump_sidecar
+
+.. autofunction:: sound.save_sidecar
+
+.. autofunction:: sound.write_sidecar
+
+.. autofunction:: sound.sound_from_sidecar
+```

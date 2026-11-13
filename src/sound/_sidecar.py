@@ -567,7 +567,8 @@ def write_sidecar(
 
     Returns
     -------
-    The path of the sidecar that was written.
+    Path
+        The path of the sidecar that was written.
 
     Raises
     ------
@@ -639,10 +640,11 @@ def sound_from_sidecar(
 
     Returns
     -------
-    A :class:`~sound.SegmentedSound` of segments, each an
-    :class:`~sound.AudioFile` or, for several files, a
-    :class:`~sound.ChannelStackSound`. A recording that is one segment is
-    returned as that segment itself.
+    Sound
+        A :class:`~sound.SegmentedSound` of segments, each an
+        :class:`~sound.AudioFile` or, for several files, a
+        :class:`~sound.ChannelStackSound`. A recording that is one segment is
+        returned as that segment itself.
 
     Raises
     ------

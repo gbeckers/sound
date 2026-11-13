@@ -25,7 +25,8 @@ several files. Without one, open a file with **File ▸ Open…** (Ctrl+O) or dr
 it on the window.
 
 The browser is also the **Browser** tab of the explorer (`sound-explorer`),
-where it shows the recording that is selected in the list.
+where it shows the recording that is selected in the list. It is the first
+tab there, so a recording is shown as soon as you select it.
 
 ## What you see
 

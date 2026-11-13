@@ -27,7 +27,7 @@ from soundgui.browser import (
     _duration,
     _round_duration,
 )
-from soundgui.explorer import _BROWSER_TAB, ExplorerWindow
+from soundgui.explorer import _BROWSER_TAB, _INFO_TAB, ExplorerWindow
 
 
 @pytest.fixture(scope="module")
@@ -732,7 +732,13 @@ def test_clock_labels():
 
 def test_explorer_browses_what_is_selected_when_looked_at(app, wav):
     window = ExplorerWindow(wav)
-    assert window.browser.sound is None  # the Info tab is in front
+    assert window.tabs.currentIndex() == _BROWSER_TAB == 0  # it is in front
+    assert window.browser.path == wav
+    assert window.info.info is None  # and the others wait
+    window.tabs.setCurrentIndex(_INFO_TAB)
+    window.tree.clearSelection()
+    window.select_path(wav)
+    assert window.browser.sound is None
     window.tabs.setCurrentIndex(_BROWSER_TAB)
     assert window.browser.path == wav
     assert window.browser.view.finish()

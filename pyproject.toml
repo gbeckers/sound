@@ -33,6 +33,11 @@ test = [
     "soundfile>=0.12",
     "pyyaml>=6.0",
 ]
+docs = [
+    "sphinx>=8",
+    "myst-parser>=4",
+    "furo>=2024.8",
+]
 dev = [
     "ruff>=0.15",
     "mypy>=1.11",

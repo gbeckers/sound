@@ -3,8 +3,8 @@
 The left side is the folder as a tree that lists only folders, audio files and
 sidecars, with duration, channels, sample rate and start time next to each
 file. What is selected there is shown on the right, in one tab per thing that
-can be done with it: *Info* is the inspector, *Sidecar* the sidecar editor
-and *Browser* the spectrogram of the recording.
+can be done with it: *Browser* is the spectrogram of the recording, which is
+in front at first, *Info* the inspector and *Sidecar* the sidecar editor.
 
 Selecting an audio file edits the sidecar paired with it, or starts one;
 selecting several audio files starts a sidecar that makes them one recording.
@@ -87,7 +87,8 @@ _BROWSER_SEVERAL = (
     "Files that belong together can be looked at as one recording once a "
     "sidecar describes them."
 )
-_INFO_TAB, _EDITOR_TAB, _BROWSER_TAB = 0, 1, 2
+# The browser first: a file that is selected is seen at once.
+_BROWSER_TAB, _INFO_TAB, _EDITOR_TAB = 0, 1, 2
 
 
 class ExplorerWindow(QMainWindow):
@@ -183,11 +184,11 @@ class ExplorerWindow(QMainWindow):
         self._editor_stack.addWidget(self.editor_message)
         self._editor_stack.addWidget(self.editor)
 
-        self.tabs = QTabWidget()
-        self.tabs.addTab(self.info, "Info")
-        self.tabs.addTab(self._editor_stack, "Sidecar")
+        self.tabs = QTabWidget()  # in the order of _BROWSER_TAB and the others
         self.browser = BrowserPanel(_BROWSER_HINT)
         self.tabs.addTab(self.browser, "Browser")
+        self.tabs.addTab(self.info, "Info")
+        self.tabs.addTab(self._editor_stack, "Sidecar")
         return self.tabs
 
     def _build_menus(self) -> None:

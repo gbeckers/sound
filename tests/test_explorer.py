@@ -13,7 +13,7 @@ pytest.importorskip("ruamel.yaml")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from sound import load_sidecar, open_sound, write_sidecar
-from soundgui.explorer import ExplorerWindow
+from soundgui.explorer import _EDITOR_TAB, _INFO_TAB, ExplorerWindow
 
 
 @pytest.fixture(scope="module")
@@ -101,6 +101,7 @@ def test_rows_show_sidecars_and_what_they_describe(app, folder):
 
 def test_selecting_a_file_shows_its_info(app, folder):
     window = ExplorerWindow(folder)
+    window.tabs.setCurrentIndex(_INFO_TAB)
     assert window.select_path(folder / "day1" / "rec2.wav")
     assert window.info.info.find("Recording", "frames").value == "1,000"
     assert window._copy_all_action.isEnabled()
@@ -117,28 +118,29 @@ def test_a_file_argument_opens_its_folder_and_selects_it(app, folder):
 
 def test_tabs_are_filled_only_when_looked_at(app, folder):
     window = ExplorerWindow(folder)
+    window.tabs.setCurrentIndex(_INFO_TAB)
     window.select_path(folder / "day1" / "rec2.wav")
     assert window.editor.segments == []
-    window.tabs.setCurrentIndex(1)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
     assert [[f.name for f in s] for s in window.editor.segments] == [["rec2.wav"]]
     window.select_path(folder / "day1" / "rec1.wav")
     assert window.info.path.name == "rec2.wav"
-    window.tabs.setCurrentIndex(0)
+    window.tabs.setCurrentIndex(_INFO_TAB)
     assert window.info.path.name == "rec1.wav"
 
 
 def test_an_audio_file_edits_its_paired_sidecar(app, folder):
     window = ExplorerWindow(folder)
-    window.tabs.setCurrentIndex(1)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
     window.select_path(folder / "day2" / "dawn.wav")
     assert window.editor.path == folder / "day2" / "dawn.sound.yaml"
     assert window.editor.samplerate.text() == "999.5"
     window.editor.samplerate.setText("998")
-    assert window.tabs.tabText(1) == "Sidecar *"
+    assert window.tabs.tabText(_EDITOR_TAB) == "Sidecar *"
     window.editor.check()
     assert window._save_action.isEnabled()
     window._save_action.trigger()
-    assert window.tabs.tabText(1) == "Sidecar"
+    assert window.tabs.tabText(_EDITOR_TAB) == "Sidecar"
     assert load_sidecar(folder / "day2" / "dawn.sound.yaml").samplerate == 998
     # The selection stays, and the tree shows the new rate.
     assert [p.name for p in window.selected_paths()] == ["dawn.wav"]
@@ -148,7 +150,7 @@ def test_an_audio_file_edits_its_paired_sidecar(app, folder):
 
 def test_several_audio_files_become_one_recording(app, folder):
     window = ExplorerWindow(folder)
-    window.tabs.setCurrentIndex(1)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
     day1 = window._find(folder / "day1", reveal=True)
     for i in range(day1.childCount()):
         day1.child(i).setSelected(True)
@@ -167,13 +169,13 @@ def test_several_audio_files_become_one_recording(app, folder):
     assert listed["morning.sound.yaml"][4] == "3 files"
     assert listed["rec10.wav"][4] == "morning.sound.yaml"
     assert window.editor.path == target and not window.editor.dirty
-    window.tabs.setCurrentIndex(0)
+    window.tabs.setCurrentIndex(_INFO_TAB)
     assert window.info.info.find("Recording").value == "3 segments"
 
 
 def test_selections_that_cannot_be_edited_are_explained(app, folder):
     window = ExplorerWindow(folder)
-    window.tabs.setCurrentIndex(1)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
     assert "Select a sidecar" in window.editor_message.text()
     day2 = window._find(folder / "day2", reveal=True)
     for i in range(day2.childCount()):
@@ -192,7 +194,7 @@ def test_selections_that_cannot_be_edited_are_explained(app, folder):
 
 def test_unsaved_changes_guard_the_selection(app, folder, monkeypatch):
     window = ExplorerWindow(folder)
-    window.tabs.setCurrentIndex(1)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
     window.select_path(folder / "day2" / "dawn.wav")
     window.editor.samplerate.setText("998")
     answers = iter(

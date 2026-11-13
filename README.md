@@ -1,0 +1,178 @@
+# sound
+
+Tools for scientists and nature recordists who work with audio recordings:
+look at them, listen to them, describe them, and read them in Python, however
+long they are.
+
+A night in the forest is easily ten hours and ten gigabytes, often cut into
+several files by the recorder. `sound` treats such a recording as one thing.
+It reads only the part you ask for, so a recording of a night opens as quickly
+as one of a second, and nothing is converted, copied or cached on the way.
+
+![The browser showing an hour of a recording](docs/images/browser-overview.png)
+
+*An hour of Costa Rican rainforest in the browser.*
+
+> **Status: alpha.** The tools are in daily use by the author, but names,
+> file formats and behaviour can still change between versions. Audio files
+> are never modified: everything `sound` writes goes into small text files
+> next to them.
+
+## What is in it
+
+**A browser for recordings** (`sound-browser`)
+
+- Oscillogram and spectrogram of recordings of any length, shown at once and
+  refined while you look. No waiting for an overview to be computed, no extra
+  files on disk.
+- Zoom from a whole night down to single samples, in time and in frequency.
+- Select a stretch of time and a band of frequencies; read off times,
+  duration, frequencies, peak frequency and level.
+- Listen to what you see. Play only the selected frequencies, so that a soft
+  call is not drowned by noise above and below it. Slow playback down to hear
+  ultrasound such as bats. Stereo from any two channels.
+- Several channels one below the other, to the same scale, for microphone
+  arrays and stereo pairs.
+- Time of day on the axis when the recording knows when it started.
+
+See [Using the sound browser](docs/browser.md) for all of it.
+
+**An explorer for folders of recordings** (`sound-explorer`)
+
+- A folder tree that lists only audio files, with duration, channels, sample
+  rate and start time next to each.
+- Click a file to see its spectrogram, everything that is known about it
+  (including the metadata that recorders write into WAVE files), or its
+  description.
+
+**Descriptions that live next to the audio: sidecars** (`sound-editor`)
+
+A sidecar is a small, readable text file (YAML) next to your audio files. It
+says:
+
+- which files together are one recording: a long recording that the recorder
+  split into parts, channels that were written to separate files, or sessions
+  with silence in between;
+- what the files themselves get wrong or leave out: the true sample rate, when
+  the recording started and in which time zone, what each channel is, and how
+  sample values translate to physical units such as pascal;
+- who recorded what, where and with which equipment.
+
+```yaml
+sound: 1
+segments:
+  - [night_001.wav]
+  - [night_002.wav]
+start: 2025-05-03T04:12:10+02:00
+channels:
+  - name: left
+  - name: right
+metadata:
+  recordist: A. Recordist
+  location: {description: Reed bed, latitude: 52.45, longitude: 5.36}
+  microphones: [Sennheiser MKH 8020, Sennheiser MKH 8020]
+```
+
+You can write sidecars by hand or with the editor.
+
+**A Python library** (`import sound`)
+
+For analysis, the same recordings as NumPy arrays, read on demand:
+
+```python
+from sound import open_sound
+
+with open_sound("night.sound.yaml") as snd:    # or a single audio file
+    print(snd.duration, snd.samplerate, snd.channel_names)
+
+    first_minute = snd.read_frames(0, int(60 * snd.samplerate))
+
+    for block in snd.iter_blocks(1_000_000):   # the whole night, bit by bit
+        ...
+```
+
+A recording that knows when it started can also be read by time of day
+(`snd.read_at(when, duration)`), and a recording of many files behaves exactly
+like one of a single file.
+
+## File formats
+
+Uncompressed WAVE files are read directly, including the large variants
+(RF64, BW64) and the metadata that field recorders embed (`bext`, `iXML`, and
+others). Other formats, such as FLAC, are read through
+[libsndfile](http://www.mega-nerd.com/libsndfile/) if the optional
+`soundfile` package is installed.
+
+## Installing
+
+`sound` needs Python 3.12 or newer. It is not on PyPI yet; install it from
+GitHub:
+
+```
+pip install "sound[gui,sndfile] @ git+https://github.com/gbeckers/sound"
+```
+
+The parts in brackets are optional:
+
+| Extra | Gives you | Installs |
+|---|---|---|
+| `gui` | the browser, explorer, inspector and editor | PySide6, PyYAML, ruamel.yaml |
+| `sidecar` | reading and writing sidecars from Python | PyYAML |
+| `sndfile` | formats other than uncompressed WAVE | soundfile |
+
+Without extras you get the library for WAVE files, which needs only NumPy.
+
+## Getting started
+
+Open a folder of recordings:
+
+```
+sound-explorer /path/to/recordings
+```
+
+or a single recording:
+
+```
+sound-browser recording.wav
+```
+
+In the browser: scroll to zoom, drag to move, Shift + drag to select, Space to
+play. The [browser guide](docs/browser.md) has the rest.
+
+From a terminal, everything that is known about a file:
+
+```
+python -m sound info recording.wav
+```
+
+## Documentation
+
+- [Installing](docs/installing.md)
+- [Using the sound browser](docs/browser.md)
+- [Reading recordings in Python](docs/library.md)
+- [Design of the sidecar format and the `Sound` class](docs/design-proposal.md)
+  (technical)
+
+The same pages, with a reference of the Python library, are built as a website
+with Sphinx from the `docs` folder.
+
+## Contributing and feedback
+
+Reports of files that do not open, of things that are unclear, and of what you
+miss are welcome in the
+[issue tracker](https://github.com/gbeckers/sound/issues). It helps to say
+which recorder made the file.
+
+To work on the code:
+
+```
+git clone https://github.com/gbeckers/sound
+cd sound
+pip install -e ".[dev,docs]"
+pytest
+sphinx-build -b html docs docs/_build/html    # the documentation
+```
+
+## License
+
+BSD 3-clause; see [LICENSE](LICENSE).
