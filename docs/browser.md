@@ -48,8 +48,10 @@ From top to bottom:
   otherwise time since its beginning.
 - **Details of the selection**: two or more lines that appear when something
   is selected (see [Selecting](#selecting)).
-- **The status line**: where the pointer is (time and frequency), what is
-  selected, how much time is in view, and how the picture was made.
+- **The status line**: where the pointer is (time and frequency), how much
+  time is in view, and how the picture was made. It also says how much is
+  selected if that is not written at the selection itself (see
+  [Times and frequencies at the selection](#times-and-frequencies-at-the-selection)).
 
 ### How the picture is made
 
@@ -132,6 +134,27 @@ You do not have to draw a selection again to correct it.
   disappear.
 
 Away from the sides, dragging still moves the view.
+
+### Times and frequencies at the selection
+
+In the spectrogram, small labels at the sides of the selection say what it
+covers:
+
+- when it begins, at its left side, and when it ends, at its right side;
+- how long it is, above it;
+- its highest and lowest frequency, at its top and bottom, if you selected a
+  band of frequencies. For a band that is too flat for two labels, one label
+  gives both.
+
+The labels stand outside the selection where there is room, so that they do
+not cover what you selected, and move inside or to another side near the edges
+of the picture. A label for which there is no free place is left out, and so
+is the time of a side that is out of view. They follow while you drag. With
+several channels shown they are in the channel you last clicked in.
+
+They can be turned off in the settings (**Times and frequencies at the
+selection**), for instance if you find them in the way; the same is said in
+the lines under the picture.
 
 ### Details of the selection
 
@@ -271,7 +294,8 @@ are kept between sessions. Each has a tooltip.
 
 **Also show**
 
-- **Time scale bar** and **Details of the selection**.
+- **Time scale bar**, **Times and frequencies at the selection** and
+  **Details of the selection**.
 
 ## All gestures and keys
 

@@ -297,6 +297,8 @@ class ViewSettings:
     scale_bar: bool = True
     #: Whether what is selected is described and measured under the picture.
     selection_info: bool = True
+    #: Whether its times and frequencies are written at the selection.
+    selection_labels: bool = True
     #: How many times as fast as it was recorded a sound is played.
     play_speed: float = 1.0
     #: Decibels by which it is made louder.
@@ -702,7 +704,8 @@ class SpectrogramView(QWidget):
             )
         parts = [self.pointer] if self.pointer else []
         selection = self.selection
-        if selection is not None:
+        # Not what is already written at the selection itself.
+        if selection is not None and not self.settings.selection_labels:
             length = (selection.stop - selection.start) / sound.samplerate
             text = f"selected {format_duration(length)}"
             if selection.low > 0 or selection.high < sound.samplerate / 2:
@@ -839,6 +842,9 @@ class SpectrogramView(QWidget):
                 self._paint_wave(painter, wave, picture, x0, x1, label=lane == 0)
             if self.selection is not None:
                 self._paint_selection(painter, wave, plot, lane, colormap)
+                # Said once, where it was last worked on.
+                if self.settings.selection_labels and channel == self.channel:
+                    self._paint_selection_labels(painter, plot, lane, colormap)
             if lane == 0 and self.settings.scale_bar:
                 self._paint_scale_bar(painter, plot, colormap)
             if stacked:
@@ -996,6 +1002,102 @@ class SpectrogramView(QWidget):
         fill = self.palette().highlight().color()
         fill.setAlpha(90)
         painter.fillRect(QRectF(x0, wave.top(), x1 - x0, wave.height()), fill)
+        painter.restore()
+
+    def _selection_labels(self, lane: int = 0) -> list[tuple[QRectF, str]]:
+        """What to write at the selection in a spectrogram, and where.
+
+        When it begins and ends, how long it is, and its highest and lowest
+        frequency if it is a band: each near the side that it is of, outside
+        the selection if there is room, where it is in the picture and not
+        over another. What finds no such place is left out.
+        """
+        assert self.sound is not None and self.selection is not None
+        selection, rate = self.selection, self.sound.samplerate
+        plot = self._plot_rect(lane)
+        x0, x1, y0, y1 = self._selection_rect(lane)
+        if x1 <= plot.left() or x0 >= plot.right():
+            return []
+        origin, clock = self._origin(), self.sound.start_datetime is not None
+
+        def time(frame: float) -> str:
+            seconds = frame / rate
+            return _clock((origin + seconds) % 86400 if clock else seconds, 0.001)
+
+        # Where a text can be: before or after a place, above or below one.
+        left, right = max(x0, plot.left()), min(x1, plot.right())
+        middle = (left + right) / 2
+        wanted: list[tuple[str, list[tuple[str, float, str, float]]]] = []
+        if x0 >= plot.left():
+            places = [("<", x0, "v", y1), (">", x0, "v", y1)]
+            places += [("<", x0, "^", y1), (">", x0, "^", y1)]
+            wanted.append((time(selection.start), places))
+        if x1 <= plot.right():
+            places = [(">", x1, "v", y1), ("<", x1, "v", y1)]
+            places += [(">", x1, "^", y1), ("<", x1, "^", y1)]
+            wanted.append((time(selection.stop), places))
+        metrics = self.fontMetrics()
+        height = metrics.height() + 2.0
+        low, high = selection.low / 1000, selection.high / 1000
+        if selection.low <= 0 and selection.high >= rate / 2:
+            pass  # all frequencies: nothing to say
+        elif y1 - y0 < 2 * height + 8:  # too flat for one above the other
+            places = [(">", left, "^", y0), (">", left, "v", y1)]
+            places += [("|", middle, "^", y0), ("|", middle, "v", y1)]
+            places += [("<", right, "^", y0), ("<", right, "v", y1)]
+            # Or beyond the times, if those are above or below it.
+            places += [("|", middle, "v", y1 + height + 3)]
+            places += [("|", middle, "^", y0 - height - 3)]
+            wanted.append((f"{low:.2f} – {high:.2f} kHz", places))
+        else:
+            places = [("<", left, "v", y0), (">", right, "v", y0)]
+            places += [(">", left, "v", y0)]
+            wanted.append((f"{high:.2f} kHz", places))
+            places = [("<", left, "^", y1), (">", right, "^", y1)]
+            places += [(">", left, "^", y1)]
+            wanted.append((f"{low:.2f} kHz", places))
+        # In words below a minute, so that it is not taken for a time.
+        seconds = (selection.stop - selection.start) / rate
+        if seconds < 1:
+            length = f"{seconds * 1000:.1f} ms"
+        elif seconds < 60:
+            length = f"{seconds:.3f} s"
+        else:
+            length = format_duration(seconds)
+        places = [("|", middle, "^", y0), ("|", middle, "v", y0)]
+        places += [("|", middle, "v", y1), (">", left, "^", y0)]
+        # Or beyond what is said of the frequencies of a flat one.
+        places += [("|", middle, "^", y0 - height - 3)]
+        places += [("|", middle, "v", y1 + height + 3)]
+        wanted.append((length, places))
+
+        placed: list[tuple[QRectF, str]] = []
+        for text, places in wanted:
+            width = metrics.horizontalAdvance(text) + 10.0
+            for side, x, level, y in places:
+                x = {"<": x - 3 - width, ">": x + 3, "|": x - width / 2}[side]
+                y = y - 3 - height if level == "^" else y + 3
+                box = QRectF(round(x), round(y), width, height)
+                if plot.contains(box) and not any(
+                    box.intersects(other) for other, _ in placed
+                ):
+                    placed.append((box, text))
+                    break
+        return placed
+
+    def _paint_selection_labels(
+        self, painter: QPainter, plot: QRectF, lane: int, colormap: _Colormap
+    ) -> None:
+        backdrop = QColor.fromRgb(int(colormap.colors[0]))
+        backdrop.setAlpha(170)
+        painter.save()
+        painter.setClipRect(plot)
+        for box, text in self._selection_labels(lane):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(backdrop)
+            painter.drawRoundedRect(box, 3, 3)
+            painter.setPen(colormap.ink)
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
 
     def _scale_bar(self) -> tuple[float, float]:
@@ -1397,6 +1499,7 @@ class BrowserPanel(QStackedWidget):
 
         self.view = SpectrogramView()
         self.info = SelectionInfo()
+        self.status = QLabel()
         self.channel = QPushButton()
         self.channel.setMenu(_TickMenu(self.channel))
         self.channel.setToolTip(
@@ -1462,7 +1565,6 @@ class BrowserPanel(QStackedWidget):
         self.splitter.setStretchFactor(1, 0)
         self.splitter.splitterMoved.connect(self._divider_moved)
 
-        self.status = QLabel()
         # The text changes while reading; its width must not ask for room, or
         # it resizes the view, which starts the reading again, without end.
         self.status.setSizePolicy(
@@ -1736,6 +1838,13 @@ class BrowserPanel(QStackedWidget):
             "Under the picture: where what is selected begins and ends, and "
             "measurements of it. They can be copied."
         )
+        self.selection_labels = QCheckBox("Times and frequencies at the selection")
+        self.selection_labels.setToolTip(
+            "In the spectrogram, at the sides of what is selected: when it "
+            "begins and ends, how long it is, and its highest and lowest "
+            "frequency.\nWith several channels shown, in the one last "
+            "clicked in."
+        )
         self.scale_bar = QCheckBox("Time scale bar")
         self.scale_bar.setToolTip(
             "A bar of a round duration over the spectrogram, to see at a "
@@ -1776,7 +1885,14 @@ class BrowserPanel(QStackedWidget):
                     (None, self.play_stereo),
                 ),
             ),
-            ("Also show", ((None, self.scale_bar), (None, self.selection_info))),
+            (
+                "Also show",
+                (
+                    (None, self.scale_bar),
+                    (None, self.selection_labels),
+                    (None, self.selection_info),
+                ),
+            ),
         ):
             box = QGroupBox(title)
             form = QFormLayout(box)
@@ -1841,7 +1957,7 @@ class BrowserPanel(QStackedWidget):
         form.setRowVisible(self.db_high, not settings.auto_levels)
         form.setRowVisible(self.db_low, not settings.auto_levels)
         self.view.apply(settings)
-        self.info.show_for(self.path, self.view)
+        self._view_changed()  # the status line may say other things
         feed = self.player.feed
         if feed is not None:  # heard from here on; the speed stays as it is
             feed.gain = settings.play_gain

@@ -248,6 +248,9 @@ def test_shift_drag_selects_time_and_frequencies(window, app):
     assert selection.stop == pytest.approx(48000, abs=200)
     assert selection.low == pytest.approx(12000, abs=100)
     assert selection.high == 24000
+    # Said at the selection itself, and in the status line only if not there.
+    assert "selected" not in window.panel.status.text()
+    window.panel.selection_labels.setChecked(False)
     assert "selected 0:00:00.5" in window.panel.status.text()
     assert "–24.00 kHz" in window.panel.status.text()
     assert window.grab().toImage() != bare
@@ -382,6 +385,52 @@ def test_plain_drag_still_moves_and_keys_handle_the_selection(window):
     assert view.selection is None
     view.select(100, 100)
     assert view.selection is None
+
+
+def test_times_and_frequencies_are_written_at_the_selection(window, app):
+    panel, view = window.panel, window.panel.view
+    plot = view._plot_rect()
+
+    def check(*texts):
+        labels = view._selection_labels()
+        assert [text for _, text in labels] == list(texts)
+        boxes = [box for box, _ in labels]
+        assert all(plot.contains(box) for box in boxes)
+        for i, box in enumerate(boxes):
+            assert not any(box.intersects(other) for other in boxes[i + 1 :])
+        return boxes
+
+    # The recording began at 4:12:10. Outside what is selected, by its sides.
+    view.select(24000, 72000, 6000, 18000)
+    begin, end, high, low, length = check(
+        "4:12:10.500", "4:12:11.500", "18.00 kHz", "6.00 kHz", "1.000 s"
+    )
+    x0, x1, y0, y1 = view._selection_rect()
+    assert begin.right() <= x0 and begin.top() >= y1
+    assert end.left() >= x1 and end.top() >= y1
+    assert high.right() <= x0 and high.top() >= y0 and low.bottom() <= y1
+    assert length.bottom() <= y0
+    assert length.center().x() == pytest.approx((x0 + x1) / 2, abs=1)
+    assert not window.grab().isNull()
+    # Of all frequencies there are none to say, and no room below.
+    view.select(24000, 72000)
+    begin, end, length = check("4:12:10.500", "4:12:11.500", "1.000 s")
+    assert begin.right() <= x0 and end.left() >= x1 and length.top() >= plot.top()
+    # Flat, at the edges, or partly out of view: each still has a place, or
+    # is left out.
+    view.select(0, 96000, 0, 300)
+    check("4:12:10.000", "4:12:12.000", "0.00 – 0.30 kHz", "2.000 s")
+    view.select(40000, 40400, 23000, 24000)
+    check("4:12:10.833", "4:12:10.842", "23.00 – 24.00 kHz", "8.3 ms")
+    view.select(24000, 72000, 6000, 18000)
+    view.set_view(48000, 96000)
+    check("4:12:11.500", "18.00 kHz", "6.00 kHz", "1.000 s")
+    view.set_view(80000, 96000)
+    assert view._selection_labels() == []
+
+    panel.selection_labels.setChecked(False)
+    assert not view.settings.selection_labels
+    assert not window.grab().isNull()
 
 
 def test_what_is_selected_is_described_and_measured(window, app):
