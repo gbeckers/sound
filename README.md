@@ -105,7 +105,7 @@ others). Other formats, such as FLAC, are read through
 
 ## Installing
 
-`sound` needs Python 3.12 or newer. It is not on PyPI yet; install it from
+`sound` version 0.2.0 needs Python 3.12 or newer. It is not on PyPI yet; install it from
 GitHub:
 
 ```

@@ -43,8 +43,12 @@ with open_sound("night.wav") as snd:
         ...
 ```
 
-Samples come as `float32` between -1 and 1 unless you ask
-{func}`~sound.open_sound` for another `dtype`.
+Samples come as `float32` unless you ask {func}`~sound.open_sound` for another
+`dtype`. What was recorded as integers (PCM, which is what most recorders
+write) is scaled so that the full scale is -1 to 1. What was recorded as
+floating point numbers (32-bit float recorders) is given as it is in the file,
+and can therefore be beyond -1 and 1: such files have room above full scale,
+and `sound` does not cut it off.
 
 A recording that knows when it started can be read by the clock with
 {meth}`~sound.Sound.read_at`, and {meth}`~sound.Sound.frame_at` and

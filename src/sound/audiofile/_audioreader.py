@@ -81,10 +81,12 @@ class AudioFile(Sound):
     path :
         The audio file.
     dtype :
-        Dtype of the arrays that reads return. ``"float32"`` (default) and
-        ``"float64"`` are normalized to [-1, 1]; ``"int16"`` and ``"int32"``
-        use the full integer range; ``"native"`` returns samples as stored
-        (24-bit PCM sign-extended into int32).
+        Dtype of the arrays that reads return. With ``"float32"`` (default)
+        and ``"float64"`` integer samples are scaled so that full scale is
+        [-1, 1], and floating point samples are returned as stored, which can
+        be beyond that; ``"int16"`` and ``"int32"`` use the full integer
+        range, and cut off what is beyond it; ``"native"`` returns samples as
+        stored (24-bit PCM sign-extended into int32).
     samplerate :
         Overrides the rate in the file header, e.g. with a measured value.
     start_datetime :

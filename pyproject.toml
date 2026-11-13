@@ -1,6 +1,6 @@
 [project]
 name = "sound"
-version = "0.3.0"
+version = "0.2.0"
 description = "python module for scientists and field recordists working with audio files"
 authors = [{name="Gabriël Beckers"}]
 
