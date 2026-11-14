@@ -28,6 +28,7 @@ dependencies = [
 sndfile = ["soundfile>=0.12"]
 sidecar = ["pyyaml>=6.0"]
 gui = ["PySide6>=6.6", "pyyaml>=6.0", "ruamel.yaml>=0.18"]
+all = ["sound[gui,sidecar,sndfile]"]
 test = [
     "pytest-cov>=3.0",
     "soundfile>=0.12",
@@ -50,10 +51,10 @@ dev = [
 ]
 
 [project.gui-scripts]
-sound-explorer = "soundgui.explorer:main"
-sound-inspector = "soundgui.inspector:main"
-sound-editor = "soundgui.editor:main"
-sound-browser = "soundgui.browser:main"
+sound-explorer = "soundgui._launch:explorer"
+sound-inspector = "soundgui._launch:inspector"
+sound-editor = "soundgui._launch:editor"
+sound-browser = "soundgui._launch:browser"
 
 [build-system]
 requires = ["setuptools"]

@@ -7,6 +7,8 @@ folder or for nothing.
 import sys
 from pathlib import Path
 
+from ._launch import run
+
 
 def main() -> int:
     argv = sys.argv[:]
@@ -14,15 +16,10 @@ def main() -> int:
         command = argv.pop(1)
     else:
         command = "inspect" if len(argv) > 1 and Path(argv[1]).is_file() else "explore"
-    if command == "explore":
-        from .explorer import main as run
-    elif command == "edit":
-        from .editor import main as run
-    elif command == "browse":
-        from .browser import main as run
-    else:
-        from .inspector import main as run
-    return run(argv)
+    module = {"explore": "explorer", "edit": "editor", "browse": "browser"}.get(
+        command, "inspector"
+    )
+    return run(module, argv)
 
 
 if __name__ == "__main__":

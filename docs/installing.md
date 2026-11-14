@@ -4,18 +4,26 @@
 GitHub:
 
 ```
-pip install "sound[gui,sndfile] @ git+https://github.com/gbeckers/sound"
+pip install "sound[all] @ git+https://github.com/gbeckers/sound"
 ```
 
-The parts in brackets are optional:
+That installs everything: the library, the programs, and support for all
+file formats. If you only need the library in your own scripts, leave out
+`[all]`; you then get the library for WAVE files, which needs only NumPy:
+
+```
+pip install "sound @ git+https://github.com/gbeckers/sound"
+```
+
+You can also pick the optional parts one by one, for example
+`sound[sndfile]` or `sound[gui,sndfile]`:
 
 | Extra | Gives you | Installs |
 |---|---|---|
 | `gui` | the browser, explorer, inspector and editor | PySide6, PyYAML, ruamel.yaml |
 | `sidecar` | reading and writing sidecars from Python | PyYAML |
 | `sndfile` | formats other than uncompressed WAVE | soundfile |
-
-Without extras you get the library for WAVE files, which needs only NumPy.
+| `all` | all of the above | |
 
 ## File formats
 
@@ -26,7 +34,7 @@ others). Other formats, such as FLAC, are read through libsndfile if the
 
 ## The programs
 
-After installing with the `gui` extra these commands are available:
+After installing with the `all` or `gui` extra these commands are available:
 
 | Command | What it opens |
 |---|---|
