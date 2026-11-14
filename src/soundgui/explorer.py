@@ -35,7 +35,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QFileDialog,
     QHeaderView,
     QLabel,
@@ -54,6 +53,7 @@ from PySide6.QtWidgets import (
 from sound import load_sidecar, open_sound
 from sound._info import _format_rate, format_duration
 
+from ._qt import application
 from .browser import BrowserPanel
 from .editor import EditorPanel, _natural_key
 from .inspector import InfoPanel, is_sidecar, sidecar_for
@@ -613,7 +613,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     Without an argument the folder that was open last time is shown again.
     """
     argv = list(sys.argv if argv is None else argv)
-    app = QApplication.instance() or QApplication(argv)
+    app = application(argv)
     settings = QSettings("sound", "explorer")
     path = argv[1] if len(argv) > 1 else settings.value("root")
     window = ExplorerWindow(path if path and Path(path).exists() else None)

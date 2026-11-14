@@ -60,3 +60,13 @@ Everything here is imported from `sound`, for example
 
 .. autofunction:: sound.sound_from_sidecar
 ```
+
+## Looking at a recording
+
+This is imported from `soundgui`, the graphical part, which needs the `gui`
+extra (see [Installing](installing.md)). {meth}`sound.Sound.browse` does the
+same for a recording that is already open.
+
+```{eval-rst}
+.. autofunction:: soundgui.browse
+```

@@ -29,3 +29,15 @@ def test_other_import_errors_are_not_hidden(monkeypatch):
     monkeypatch.setattr(_launch, "import_module", broken)
     with pytest.raises(ModuleNotFoundError):
         _launch.browser(["sound-browser"])
+
+
+def test_browse_explains_a_missing_gui_package(monkeypatch):
+    import soundgui
+
+    for name in [m for m in sys.modules if m.partition(".")[0] == "PySide6"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.delitem(sys.modules, "soundgui.browser", raising=False)
+    monkeypatch.setitem(sys.modules, "PySide6", None)
+    monkeypatch.setitem(sys.modules, "PySide6.QtCore", None)
+    with pytest.raises(ImportError, match=r"sound\[gui\]"):
+        soundgui.browse("anything.wav")

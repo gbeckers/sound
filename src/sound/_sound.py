@@ -436,6 +436,24 @@ class Sound(ABC):
             progress=progress,
         )
 
+    # --- looking --------------------------------------------------------
+
+    def browse(self, *, title: str | None = None, block: bool | None = None) -> Any:
+        """Open a window that shows this sound as oscillogram and spectrogram.
+
+        This needs the graphical part of the library, which is installed with
+        ``pip install "sound[gui]"``, and raises :class:`ImportError` without
+        it. It is :func:`soundgui.browse` for this sound; see there for
+        ``title`` and ``block``, and for what it returns.
+
+        In IPython and Jupyter the window stays open while you go on working.
+        Anywhere else this waits until you close it. The window reads from
+        this sound as long as it is open, so close the window first.
+        """
+        from soundgui import browse
+
+        return browse(self, title=title, block=block)
+
     # --- lifecycle ------------------------------------------------------
 
     def close(self) -> None:  # noqa: B027 - optional hook, not abstract

@@ -11,8 +11,7 @@ import sys
 from collections.abc import Sequence
 from importlib import import_module
 
-# Top-level modules that the ``gui`` extra installs.
-_GUI_MODULES = ("PySide6", "yaml", "ruamel")
+from . import _GUI_MODULES
 
 _MESSAGE = """\
 {program} needs the graphical part of sound, which is not installed

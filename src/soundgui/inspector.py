@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
 from sound._info import Info, describe_path, format_info
 from sound._sidecar import SIDECAR_SUFFIX
 
+from ._qt import application
+
 _FILE_FILTER = (
     "Recordings (*.wav *.WAV *.bwf *.rf64 *.flac *.ogg *.mp3 *.aiff *.aif "
     "*.yaml *.yml);;All files (*)"
@@ -325,7 +327,7 @@ class InspectorWindow(QMainWindow):
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the inspector; an optional first argument is the file to show."""
     argv = list(sys.argv if argv is None else argv)
-    app = QApplication.instance() or QApplication(argv)
+    app = application(argv)
     window = InspectorWindow(argv[1] if len(argv) > 1 else None)
     window.show()
     return app.exec()

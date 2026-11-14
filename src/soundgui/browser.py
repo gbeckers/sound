@@ -30,6 +30,7 @@ the Settings button is pressed.
 from __future__ import annotations
 
 import math
+import os
 import sys
 import threading
 import time
@@ -41,6 +42,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import (
     QEvent,
+    QEventLoop,
     QPointF,
     QRectF,
     QSettings,
@@ -95,6 +97,7 @@ from sound._info import format_duration
 
 from ._measure import measure, measuring_scan
 from ._player import Feed, Player
+from ._qt import application
 from ._scan import Scan, Snapshot
 from .inspector import _FILE_FILTER
 
@@ -1446,6 +1449,47 @@ class SpectrogramView(QWidget):
             super().keyPressEvent(event)
 
 
+class _Source:
+    """Where the readers of a panel get the recording from.
+
+    The picture, the measurements, the player and the saver each read in a
+    thread of their own. Of a file each opens a Sound for itself, and closes
+    it. A Sound that was handed over is read by all of them, and is left open:
+    it is not the panel's to close.
+    """
+
+    def __init__(self, path: Path | None = None, sound: Sound | None = None) -> None:
+        self.path, self.sound = path, sound
+
+    def open(self) -> Sound:
+        if self.sound is not None:
+            return self.sound
+        assert self.path is not None
+        return open_sound(self.path)
+
+    def close(self, sound: Sound) -> None:
+        if sound is not self.sound:
+            sound.close()
+
+    @property
+    def name(self) -> str:
+        """What to call the recording, in a title."""
+        if self.path is not None:
+            return self.path.name
+        path = getattr(self.sound, "path", None)
+        return Path(path).name if path else type(self.sound).__name__
+
+    @property
+    def save_stem(self) -> Path:
+        """Folder and beginning of the name of a file to save a part in."""
+        path = self.path or getattr(self.sound, "path", None)
+        if not path:
+            return Path.cwd() / "sound"
+        path = Path(path)
+        stem = path.name.removesuffix(".sound.yaml")
+        return path.with_name(Path(stem).stem if stem == path.name else stem)
+
+
 class _TickMenu(QMenu):
     """A menu that stays open while things in it are ticked."""
 
@@ -1476,7 +1520,7 @@ class SelectionInfo(QLabel):
         )
         self.hide()
         self._key: tuple | None = None
-        self._path: Path | None = None
+        self._source: _Source | None = None
         self._sound: Sound | None = None
         self._worker: _Worker | None = None
         self._scan: Scan | None = None
@@ -1489,12 +1533,12 @@ class SelectionInfo(QLabel):
         self._poll.setInterval(40)
         self._poll.timeout.connect(self._look)
 
-    def show_for(self, path: Path | None, view: SpectrogramView) -> None:
-        """Describe what is selected in ``view``, which shows the file at ``path``."""
+    def show_for(self, source: _Source | None, view: SpectrogramView) -> None:
+        """Describe what is selected in ``view``, which shows ``source``."""
         sound, selection, settings = view.sound, view.selection, view.settings
         key = None
-        if path and sound and selection and settings.selection_info:
-            key = (path, selection, view.channels, settings.nfft, settings.padding)
+        if source and sound and selection and settings.selection_info:
+            key = (source, selection, view.channels, settings.nfft, settings.padding)
         if key == self._key:
             return
         self._key = key
@@ -1527,11 +1571,11 @@ class SelectionInfo(QLabel):
     def _start(self) -> None:
         if self._key is None:
             return
-        path, selection, channels, nfft, padding = self._key
+        source, selection, channels, nfft, padding = self._key
         try:
-            if self._sound is None or self._path != path:
+            if self._sound is None or self._source is not source:
                 self.close_sound(keep=True)
-                self._sound, self._path = open_sound(path), path
+                self._sound, self._source = source.open(), source
             self._scan = measuring_scan(
                 self._sound,
                 selection.start,
@@ -1592,9 +1636,9 @@ class SelectionInfo(QLabel):
         if self._worker is not None:
             self._worker.stop()  # ends the reading first
             self._worker = None
-        if self._sound is not None:
-            self._sound.close()
-            self._sound = self._path = None
+        if self._sound is not None and self._source is not None:
+            self._source.close(self._sound)
+        self._sound = self._source = None
         if not keep:
             self._key = self._scan = None
             self._delay.stop()
@@ -1609,14 +1653,14 @@ class _Stopped(Exception):
 class _Saver(threading.Thread):
     """Writes a stretch of a recording to a new file, away from the window.
 
-    It reads from a Sound of its own. ``done`` and ``total`` say how far it
+    It reads from what ``source`` gives it. ``done`` and ``total`` say how far it
     is; when it has ended, ``error`` says what went wrong, if anything, and
     ``stopped`` whether that was :meth:`stop`.
     """
 
     def __init__(
         self,
-        source: Path,
+        source: _Source,
         target: Path,
         start: int,
         stop: int,
@@ -1643,7 +1687,8 @@ class _Saver(threading.Thread):
 
     def run(self) -> None:
         try:
-            with open_sound(self.source) as sound:
+            sound = self.source.open()
+            try:
                 sound.write(
                     self.target,
                     *self.frames,
@@ -1651,6 +1696,8 @@ class _Saver(threading.Thread):
                     overwrite=self.overwrite,
                     progress=self._progress,
                 )
+            finally:
+                self.source.close(sound)
         except _Stopped:
             self.stopped = True
         except Exception as e:  # anything a file or a disk can throw
@@ -1672,7 +1719,8 @@ class BrowserPanel(QStackedWidget):
 
     def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.path: Path | None = None
+        self.path: Path | None = None  # of a file; not of a Sound that was given
+        self.source: _Source | None = None
         self.sound: Sound | None = None
         self.title = ""
         self._store: QSettings | None = None
@@ -1799,7 +1847,7 @@ class BrowserPanel(QStackedWidget):
         if self.player.error:
             text = f"⚠ {self.player.error} · {text}"
         self.status.setText(text)
-        self.info.show_for(self.path, self.view)
+        self.info.show_for(self.source, self.view)
         self.save_action.setEnabled(
             self.sound is not None
             and self.view.selection is not None
@@ -1854,19 +1902,18 @@ class BrowserPanel(QStackedWidget):
     def choose_save(self) -> None:
         """Ask where to save what is selected, and save it there."""
         view, sound = self.view, self.sound
-        if sound is None or self.path is None or view.selection is None:
+        if sound is None or self.source is None or view.selection is None:
             return
         # Named after the recording and when the selection starts.
         seconds = view.selection.start / sound.samplerate
         if sound.start_datetime is not None:
             seconds = (view._origin() + seconds) % 86400
         when = _clock(seconds, 1).replace(":", "")
-        stem = self.path.name.removesuffix(".sound.yaml")
-        stem = Path(stem).stem if stem == self.path.name else stem
+        stem = self.source.save_stem
         name, _ = QFileDialog.getSaveFileName(
             self,
             "Save selection as",
-            str(self.path.with_name(f"{stem}_{when.zfill(6)}.wav")),
+            str(stem.with_name(f"{stem.name}_{when.zfill(6)}.wav")),
             "WAVE files (*.wav)",
         )
         if not name:
@@ -1907,7 +1954,7 @@ class BrowserPanel(QStackedWidget):
         :meth:`sound.Sound.write` does it. The writing goes on while a window
         shows how far it is; :attr:`saved` is emitted when the file is there.
         """
-        if self.sound is None or self.path is None or self.view.selection is None:
+        if self.sound is None or self.source is None or self.view.selection is None:
             return False
         if self._saver is not None:
             return False
@@ -1915,7 +1962,7 @@ class BrowserPanel(QStackedWidget):
         self._saved = ""
         self._saved_selection = self.view.selection
         self._saver = _Saver(
-            self.path, Path(target), start, stop, fill=fill, overwrite=overwrite
+            self.source, Path(target), start, stop, fill=fill, overwrite=overwrite
         )
         self._saving = QProgressDialog(
             f"Saving to {Path(target).name}…", "Stop", 0, 1000, self
@@ -1977,7 +2024,7 @@ class BrowserPanel(QStackedWidget):
         the sound, and the view goes along: see :meth:`_follow_player`.
         """
         player, view = self.player, self.view
-        if self.sound is None or self.path is None:
+        if self.sound is None or self.source is None:
             return
         if player.active:
             player.resume() if player.paused else player.pause()
@@ -1995,7 +2042,7 @@ class BrowserPanel(QStackedWidget):
             self._play_band = (selection.low, selection.high)
         try:
             if self._play_sound is None:
-                self._play_sound = open_sound(self.path)
+                self._play_sound = self.source.open()
             feed = Feed(
                 self._play_sound,
                 math.floor(start),
@@ -2333,26 +2380,43 @@ class BrowserPanel(QStackedWidget):
         """Show the audio file or sidecar at ``path``; returns whether it could."""
         self._close_sound()
         self.path = Path(path)
-        self.title = self.path.name
+        self.source = _Source(path=self.path)
+        self.title = self.source.name
         try:
-            sound = open_sound(self.path)
+            sound = self.source.open()
         except Exception as e:  # anything a broken file can throw
             self.message.setText(f"Could not open {self.path}\n\n{e}")
             self.setCurrentIndex(0)
             self.changed.emit()
             return False
+        self._show_sound(sound)
+        return True
+
+    def show_sound(self, sound: Sound, title: str | None = None) -> None:
+        """Show ``sound``, which stays open when the panel lets go of it.
+
+        Everything the panel does reads from ``sound`` itself, in threads of
+        its own. ``title`` is what to call it; without one it is the name of
+        its file, or else of the kind of Sound it is.
+        """
+        self._close_sound()
+        self.path = None
+        self.source = _Source(sound=sound)
+        self.title = title or self.source.name
+        self._show_sound(sound)
+
+    def _show_sound(self, sound: Sound) -> None:
         self.sound = sound
         self.view.set_sound(sound)
         self._fill_channels(sound.channel_names)
         self.setCurrentIndex(1)
         self._sync_player()
         self.changed.emit()
-        return True
 
     def show_message(self, text: str) -> None:
         """Show ``text`` instead of a recording, and let go of the recording."""
         self._close_sound()
-        self.path = None
+        self.path = self.source = None
         self.title = ""
         self.message.setText(text)
         self.setCurrentIndex(0)
@@ -2368,19 +2432,26 @@ class BrowserPanel(QStackedWidget):
         self.player.stop()
         self.player.error = ""
         self.info.close_sound()
-        if self._play_sound is not None:
-            self._play_sound.close()
-            self._play_sound = None
-        if self.sound is not None:
-            self.sound.close()
-            self.sound = None
+        if self.source is not None:
+            for sound in (self._play_sound, self.sound):
+                if sound is not None:
+                    self.source.close(sound)
+        self._play_sound = self.sound = None
         self._sync_player()
 
 
 class BrowserWindow(QMainWindow):
-    """Main window showing one recording in a :class:`BrowserPanel`."""
+    """Main window showing one recording in a :class:`BrowserPanel`.
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    ``source`` is the path of an audio file or sidecar, or a Sound; a Sound
+    is left open when the window closes. :attr:`closed` is emitted then.
+    """
+
+    closed = Signal()
+
+    def __init__(
+        self, source: str | Path | Sound | None = None, title: str | None = None
+    ) -> None:
         super().__init__()
         self.resize(1200, 700)
         self.setAcceptDrops(True)
@@ -2389,8 +2460,10 @@ class BrowserWindow(QMainWindow):
         self._build_menus()
         self.panel.changed.connect(self._sync)
         self._sync()
-        if path is not None:
-            self.panel.open(path)
+        if isinstance(source, Sound):
+            self.panel.show_sound(source, title)
+        elif source is not None:
+            self.panel.open(source)
 
     def _build_menus(self) -> None:
         def action(text: str, slot, shortcut=None) -> QAction:
@@ -2450,7 +2523,8 @@ class BrowserWindow(QMainWindow):
             act.setEnabled(panel.sound is not None)
 
     def choose_file(self) -> None:
-        start = str(self.panel.path.parent) if self.panel.path else ""
+        source = self.panel.source
+        start = str(source.save_stem.parent) if source else ""
         name, _ = QFileDialog.getOpenFileName(
             self, "Open audio file or sidecar", start, _FILE_FILTER
         )
@@ -2460,6 +2534,7 @@ class BrowserWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.panel.show_message(_HINT)
         event.accept()
+        self.closed.emit()
 
     # --- drag and drop --------------------------------------------------
 
@@ -2472,10 +2547,77 @@ class BrowserWindow(QMainWindow):
         self.panel.open(event.mimeData().urls()[0].toLocalFile())
 
 
+_open_windows: set[BrowserWindow] = set()  # those of browse(), while they are open
+
+
+def _keeps_running() -> bool:
+    """Whether Qt goes on by itself after this: in IPython or Jupyter it can.
+
+    There the window can stay open while the session goes on, if the session
+    runs Qt between its commands. That is what ``%gui qt`` asks for, and what
+    is asked for here if it was not.
+    """
+    ipython = sys.modules.get("IPython")
+    shell = ipython.get_ipython() if ipython is not None else None
+    if shell is None:
+        return False
+
+    def running() -> bool:
+        kernel = getattr(shell, "kernel", None)
+        if kernel is not None:  # Jupyter
+            return getattr(kernel, "eventloop", None) is not None
+        return str(getattr(shell, "active_eventloop", None)).startswith("qt")
+
+    if not running():
+        try:
+            shell.enable_gui("qt")
+        except Exception:  # then the window is waited for instead
+            return False
+    return running()
+
+
+def browse(
+    source: str | Path | Sound,
+    *,
+    title: str | None = None,
+    block: bool | None = None,
+) -> BrowserWindow | None:
+    """Open a browser window on ``source``; see :func:`soundgui.browse`."""
+    if QApplication.instance() is None:
+        if (
+            sys.platform.startswith("linux")
+            and not os.environ.get("QT_QPA_PLATFORM")
+            and not os.environ.get("DISPLAY")
+            and not os.environ.get("WAYLAND_DISPLAY")
+        ):
+            # Qt would end the whole session here, not raise.
+            raise RuntimeError(
+                "browse() opens a window on the computer that runs Python, "
+                "and that computer has no display"
+            )
+        application(sys.argv[:1])
+    if not isinstance(source, Sound) and not Path(source).exists():
+        raise FileNotFoundError(str(source))
+    window = BrowserWindow(source, title)
+    window.panel.restore(QSettings("sound", "browser"))
+    _open_windows.add(window)
+    window.closed.connect(lambda: _open_windows.discard(window))
+    window.show()
+    window.raise_()
+    if block is None:
+        block = not _keeps_running()
+    if not block:
+        return window
+    loop = QEventLoop()
+    window.closed.connect(loop.quit)
+    loop.exec()
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the browser; an optional first argument is the file to show."""
     argv = list(sys.argv if argv is None else argv)
-    app = QApplication.instance() or QApplication(argv)
+    app = application(argv)
     window = BrowserWindow(argv[1] if len(argv) > 1 else None)
     window.panel.restore(QSettings("sound", "browser"))
     window.show()

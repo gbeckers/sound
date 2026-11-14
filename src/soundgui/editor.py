@@ -25,7 +25,6 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -60,6 +59,7 @@ from sound._sidecar import (
     sound_from_sidecar,
 )
 
+from ._qt import application
 from .inspector import InspectorWindow, is_sidecar
 
 _AUDIO_FILTER = (
@@ -938,7 +938,7 @@ class EditorWindow(QMainWindow):
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the editor; an optional first argument is a sidecar or audio file."""
     argv = list(sys.argv if argv is None else argv)
-    app = QApplication.instance() or QApplication(argv)
+    app = application(argv)
     window = EditorWindow(argv[1] if len(argv) > 1 else None)
     window.show()
     return app.exec()

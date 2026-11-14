@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 import pytest
-from conftest import bext_chunk
+from conftest import bext_chunk, ramp
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
@@ -806,3 +806,127 @@ def test_explorer_browses_what_is_selected_when_looked_at(app, wav):
     assert window.browser.sound is None
     assert "Select an audio file" in window.browser.message.text()
     window.close()
+
+
+# --- a Sound that is given, and browse() ----------------------------------
+
+
+class _CountsClosing:
+    """Wraps the ``close`` of a Sound to tell whether it was called."""
+
+    def __init__(self, sound):
+        self.closed = 0
+        self._close = sound.close
+        sound.close = self._closed
+
+    def _closed(self):
+        self.closed += 1
+        self._close()
+
+
+def test_a_sound_that_is_given_is_shown_and_left_open(app, wav):
+    with open_sound(wav) as sound:
+        closing = _CountsClosing(sound)
+        window = BrowserWindow(sound)
+        panel = window.panel
+        assert panel.sound is sound and panel.path is None
+        assert window.windowTitle().startswith("rec.wav")
+        assert panel.view.finish()
+        assert panel.view._picture is not None
+        # What measures and what saves read from it too.
+        panel.view.select(1000, 2000)
+        assert panel.info.finish()
+        assert "Peak frequency" in panel.info.text()
+        target = wav.with_name("part.wav")
+        assert panel.save_selection(target)
+        assert panel.finish_saving()
+        with open_sound(target) as part:
+            assert part.nframes == 1000
+            assert (part.read_frames(0, 1000) == sound.read_frames(1000, 1000)).all()
+        window.close()
+        assert closing.closed == 0
+        assert sound.read_frames(0, 10).shape[0] == 10  # still open
+
+
+def test_a_sound_of_several_files_is_browsed(app, make_wav):
+    from sound import AudioFile, SegmentedSound
+
+    a = make_wav("a.wav", ramp(48000, 1))
+    b = make_wav("b.wav", ramp(48000, 1))
+    sound = SegmentedSound([AudioFile(a), AudioFile(b)])
+    window = BrowserWindow(sound, title="two files")
+    assert window.windowTitle().startswith("two files")
+    assert window.panel.view.finish()
+    assert window.panel.view.stop == sound.nframes
+    assert window.panel.source.save_stem.name == "sound"  # it has no file
+    window.close()
+    sound.close()
+
+
+def test_browse_returns_the_window_or_waits_for_it(app, wav):
+    from PySide6.QtCore import QTimer
+
+    import soundgui
+    from soundgui import browser
+
+    with open_sound(wav) as sound:
+        window = soundgui.browse(sound, block=False)
+        assert window in browser._open_windows and window.isVisible()
+        assert sound.browse(block=False).panel.sound is sound  # the method too
+        for other in list(browser._open_windows):
+            other.close()
+        assert not browser._open_windows
+
+        # Waiting ends when the window is closed.
+        QTimer.singleShot(50, lambda: next(iter(browser._open_windows)).close())
+        assert soundgui.browse(wav, block=True) is None
+        assert not browser._open_windows
+
+    with pytest.raises(FileNotFoundError):
+        soundgui.browse(wav.with_name("absent.wav"), block=False)
+
+
+def test_browse_says_so_without_a_display(wav, monkeypatch):
+    from soundgui import browser
+
+    monkeypatch.setattr(browser.QApplication, "instance", lambda: None)
+    monkeypatch.setattr(browser.sys, "platform", "linux")
+    for name in ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(RuntimeError, match="no display"):
+        browser.browse(wav)
+
+
+def test_a_sound_that_is_given_is_played_and_left_open(app, wav):
+    if QMediaDevices.defaultAudioOutput().isNull():
+        pytest.skip("no audio output")
+    with open_sound(wav) as sound:
+        closing = _CountsClosing(sound)
+        window = BrowserWindow(sound)
+        panel, view, player = window.panel, window.panel.view, window.panel.player
+        player.volume = 0.0  # nobody needs to hear the tests
+        assert panel.play_action.isEnabled()
+        view.select(24000, 36000)  # a quarter of a second
+        panel.toggle_play()
+        assert player.active, player.error
+        # It is read from the sound itself, not from one opened for playing.
+        assert player.feed.sound is sound and panel._play_sound is sound
+        assert player.feed.pieces == [(24000, 36000)]
+
+        seen = []
+        deadline = time.monotonic() + 10
+        while player.active and time.monotonic() < deadline:
+            app.processEvents()
+            seen.append(view.playhead)
+            time.sleep(0.005)
+        assert not player.active and not player.error
+        places = [frame for frame in seen if frame is not None]
+        assert places and 24000 <= places[0] and places[-1] > 30000
+
+        # Stopped halfway by closing the window: the sound is still not closed.
+        panel.toggle_play()
+        assert player.active, player.error
+        window.close()
+        assert not player.active and panel._play_sound is None
+        assert closing.closed == 0
+        assert sound.read_frames(0, 10).shape[0] == 10

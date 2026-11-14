@@ -11,6 +11,7 @@ The ``soundfile`` package is an optional dependency. Install it with
 from __future__ import annotations
 
 import contextlib
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,7 @@ class SoundFileReader:
             raise ImportError(_INSTALL_MSG) from e
         self._path = Path(path)
         self._sf: Any = _sf.SoundFile(str(self._path), mode="r")
+        self._lock = threading.Lock()
         self._nframes = len(self._sf)
         self._nchannels = self._sf.channels
         self._samplerate = self._sf.samplerate
@@ -113,8 +115,11 @@ class SoundFileReader:
         """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
         if self._sf is None:
             raise ValueError(f"{self._path} is closed")
-        self._sf.seek(start)
-        arr = self._sf.read(frames=stop - start, dtype=self._dtype_str, always_2d=True)
+        with self._lock:  # one place in the file for all who read from it
+            self._sf.seek(start)
+            arr = self._sf.read(
+                frames=stop - start, dtype=self._dtype_str, always_2d=True
+            )
         if arr.shape[0] != stop - start:
             raise EOFError(f"could not read frames [{start}, {stop}) from {self._path}")
         return arr if channels is None else arr[:, channels]

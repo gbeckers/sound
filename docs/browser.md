@@ -25,6 +25,26 @@ python -m soundgui browse [FILE]
 several files. Without one, open a file with **File ▸ Open…** (Ctrl+O) or drop
 it on the window.
 
+From Python, for example in a Jupyter notebook, any recording that you have
+opened can be looked at with its `browse` method:
+
+```python
+from sound import open_sound
+
+s = open_sound("recording.wav")
+s.browse()
+```
+
+This also works for a recording that you have put together in Python from
+several files. `from soundgui import browse` gives the same as a function,
+which also takes the path of a file: `browse("recording.wav")`.
+
+In Jupyter and IPython the window stays open while you go on working in the
+notebook. In a script, `browse` waits until you close the window. The window
+reads from the recording for as long as it is open, so close the window
+before you close the recording. It opens on the computer that runs Python,
+which is not your own if the notebook runs on a server.
+
 The browser is also the **Browser** tab of the explorer (`sound-explorer`),
 where it shows the recording that is selected in the list. It is the first
 tab there, so a recording is shown as soon as you select it.
