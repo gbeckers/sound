@@ -71,6 +71,13 @@ _OWN: Final = {
 }
 
 # Above this many bytes a file is RF64: sizes no longer fit in 32 bits.
+#
+# RF64 and not BW64, although the EBU has withdrawn RF64 (Tech 3306) in favour
+# of BW64 (ITU-R BS.2088). For what is written here the two differ only in the
+# first four bytes of the file, and those decide who can read it: libsndfile
+# (1.2.2, tried in November 2026) reads RF64 and says "Format not recognised"
+# to the same file marked BW64. Much other software reads through libsndfile.
+# Both are read by this library.
 _RIFF_LIMIT: Final = 0xFFFFFFFF
 # The last 14 bytes of the GUIDs that say PCM or float in an extensible fmt.
 _GUID_TAIL: Final = bytes.fromhex("000000001000800000aa00389b71")
