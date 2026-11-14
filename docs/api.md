@@ -58,6 +58,8 @@ Everything here is imported from `sound`, for example
 
 .. autofunction:: sound.write_sidecar
 
+.. autofunction:: sound.arrange_files
+
 .. autofunction:: sound.sound_from_sidecar
 ```
 

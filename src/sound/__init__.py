@@ -7,6 +7,7 @@ from ._segmented import SegmentedSound
 from ._sidecar import (
     Segment,
     Sidecar,
+    arrange_files,
     dump_sidecar,
     load_sidecar,
     open_sound,
@@ -32,6 +33,7 @@ __all__ = [
     "SegmentedSound",
     "Sidecar",
     "Sound",
+    "arrange_files",
     "dump_sidecar",
     "load_sidecar",
     "open_sound",

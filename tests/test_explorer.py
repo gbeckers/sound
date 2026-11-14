@@ -222,3 +222,127 @@ def test_reload_keeps_open_folders_and_picks_up_new_files(app, folder):
     assert list(rows(window, day1)) == ["rec1.wav", "rec3.wav", "rec10.wav"]
     assert window.selected_paths() == ()
     assert window.info.info is None
+
+
+# --- a recording made of folders -------------------------------------------
+
+
+@pytest.fixture
+def card(tmp_path):
+    """Two takes, each a folder with a file per channel, and a file beside them."""
+    root = tmp_path / "card"
+    for take, clock in ((1, "04:00:00"), (2, "04:00:01")):
+        folder = root / f"rec_{take:03d}.TAKE"
+        folder.mkdir(parents=True)
+        for track in (1, 2):
+            (folder / f"rec_{take:03d}_Tr{track}.WAV").write_bytes(
+                wav_bytes(
+                    ramp(1000, 1, 1000 * take),
+                    1000,
+                    extra=bext_chunk("2025-05-03", clock),
+                )
+            )
+    (root / "loose.wav").write_bytes(wav_bytes(ramp(500), 1000))
+    return root
+
+
+def select(window, *paths):
+    window.tree.clearSelection()
+    for path in paths:
+        window._find(path, reveal=True).setSelected(True)
+
+
+def drafted(window):
+    return [[f.name for f in files] for files in window.editor.segments]
+
+
+def test_folders_are_made_one_recording(app, card, monkeypatch):
+    window = ExplorerWindow(card)
+    takes = sorted(card.glob("*.TAKE"))
+    assert not window._new_recording_action.isEnabled()
+    select(window, *takes)
+    assert window.selected_paths() == ()  # folders are not what the tabs show
+    assert window._new_recording_action.isEnabled()
+    window._new_recording_action.trigger()
+    assert window.tabs.currentIndex() == _EDITOR_TAB
+    assert drafted(window) == [
+        ["rec_001_Tr1.WAV", "rec_001_Tr2.WAV"],
+        ["rec_002_Tr1.WAV", "rec_002_Tr2.WAV"],
+    ]
+    assert window.editor.check()  # as it does by itself a moment later
+    assert not window.editor.dirty and window._save_action.isEnabled()
+
+    # It is saved beside the folders, and is what is selected then.
+    target = card / "rec_001-rec_002.sound.yaml"
+    monkeypatch.setattr(
+        "soundgui.editor.QFileDialog.getSaveFileName",
+        lambda parent, title, suggestion, *rest: (suggestion, ""),
+    )
+    assert window.editor.save()
+    assert load_sidecar(target).segments[1].files == (
+        "rec_002.TAKE/rec_002_Tr1.WAV",
+        "rec_002.TAKE/rec_002_Tr2.WAV",
+    )
+    assert window.selected_paths() == (target,)
+    with open_sound(target) as sound:
+        assert (sound.nframes, sound.nchannels) == (2000, 2)
+    window.close()
+
+
+def test_a_folder_stands_for_all_that_is_in_it(app, card):
+    window = ExplorerWindow(card)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
+    select(window, card / "rec_001.TAKE", card / "loose.wav")
+    # The one file that is selected is what the tabs are about, until asked.
+    assert drafted(window) == [["loose.wav"]]
+    assert window.new_recording()
+    assert drafted(window) == [["loose.wav"], ["rec_001_Tr1.WAV", "rec_001_Tr2.WAV"]]
+    # Other folders: what was made goes, and nothing is made unasked.
+    select(window, card / "rec_002.TAKE")
+    assert window._editor_stack.currentIndex() == 0 and drafted(window) == []
+    assert window.new_recording()
+    assert drafted(window) == [["rec_002_Tr1.WAV", "rec_002_Tr2.WAV"]]
+    window.close()
+
+
+def test_several_files_are_arranged_when_selected(app, card):
+    window = ExplorerWindow(card)
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
+    select(window, *sorted((card / "rec_001.TAKE").glob("*.WAV")))
+    assert drafted(window) == [["rec_001_Tr1.WAV", "rec_001_Tr2.WAV"]]
+    window.close()
+
+
+def test_no_recording_is_made_of_a_sidecar_or_of_nothing(app, card, tmp_path):
+    empty = card / "empty"
+    empty.mkdir()
+    write_sidecar(card / "loose.wav")
+    window = ExplorerWindow(card)
+    select(window, empty)
+    assert window._new_recording_action.isEnabled() and not window.new_recording()
+    assert "no audio files" in window.statusBar().currentMessage()
+    select(window, card / "loose.sound.yaml", card / "rec_001.TAKE")
+    assert not window._new_recording_action.isEnabled()
+    assert not window.new_recording()
+    window.close()
+
+
+def test_many_files_are_asked_about(app, card, monkeypatch):
+    from soundgui import explorer
+
+    monkeypatch.setattr(explorer, "_MANY_FILES", 3)
+    asked = []
+    answer = QMessageBox.StandardButton.No
+
+    def question(parent, title, text, *rest):
+        asked.append(text)
+        return answer
+
+    monkeypatch.setattr(explorer.QMessageBox, "question", question)
+    window = ExplorerWindow(card)
+    select(window, *sorted(card.glob("*.TAKE")))
+    assert not window.new_recording() and "4 audio files" in asked[0]
+    assert drafted(window) == []
+    answer = QMessageBox.StandardButton.Yes
+    assert window.new_recording() and len(drafted(window)) == 2
+    window.close()

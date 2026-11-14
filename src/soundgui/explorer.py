@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMainWindow,
+    QMenu,
+    QMessageBox,
     QSplitter,
     QStackedWidget,
     QStyle,
@@ -50,17 +52,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from sound import load_sidecar, open_sound
+from sound import arrange_files, load_sidecar, open_sound
 from sound._info import _format_rate, format_duration
+from sound._sidecar import AUDIO_SUFFIXES, expand_files
 
 from ._qt import application
 from .browser import BrowserPanel
 from .editor import EditorPanel, _natural_key
 from .inspector import InfoPanel, is_sidecar, sidecar_for
 
-AUDIO_SUFFIXES = frozenset(
-    {".wav", ".bwf", ".rf64", ".flac", ".ogg", ".mp3", ".aiff", ".aif"}
-)
+# More files than this are asked about before they are made one recording.
+_MANY_FILES = 200
 _COLUMNS = ("Name", "Duration", "Channels", "Sample rate", "Start", "Sidecar")
 _PATH = Qt.ItemDataRole.UserRole
 _KIND = Qt.ItemDataRole.UserRole + 1
@@ -75,7 +77,10 @@ _INFO_SEVERAL = (
 )
 _EDITOR_HINT = (
     "Select a sidecar to edit it, an audio file to edit or start the sidecar "
-    "paired with it, or several audio files to describe them as one recording."
+    "paired with it, or several audio files to describe them as one recording.\n\n"
+    "Folders can be made one recording too: select them, or files and folders "
+    "together, and choose New recording from selection in the menu of the "
+    "right mouse button."
 )
 _EDITOR_MIXED = (
     "Select one sidecar to edit it, or audio files only to describe them as "
@@ -101,6 +106,8 @@ class ExplorerWindow(QMainWindow):
         self._selection: tuple[Path, ...] = ()
         self._info_for: tuple[Path, ...] | None = None
         self._editor_for: tuple[Path, ...] | None = None
+        # Whether the editor holds what New recording from selection made.
+        self._arranged = False
         self._browser_for: tuple[Path, ...] | None = None
         self._unscanned: deque[QTreeWidgetItem] = deque()
         self.resize(1500, 900)
@@ -154,6 +161,8 @@ class ExplorerWindow(QMainWindow):
         self.tree.setColumnWidth(0, 260)
         self.tree.itemExpanded.connect(self._load_folder)
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_tree_menu)
 
         style = self.style()
         self._icons = {
@@ -226,6 +235,19 @@ class ExplorerWindow(QMainWindow):
         # The editor's own actions are not used: these are only available
         # while the editor is what the user is looking at.
         sidecar_menu = self.menuBar().addMenu("&Sidecar")
+        self._new_recording_action = action(
+            "&New recording from selection",
+            self.new_recording,
+            QKeySequence("Ctrl+Shift+N"),
+        )
+        self._new_recording_action.setToolTip(
+            "Describe the selected audio files, and those in the selected "
+            "folders, as one recording.\nFiles that were recorded at the same "
+            "time become its channels; the others follow each other."
+        )
+        sidecar_menu.setToolTipsVisible(True)
+        sidecar_menu.addAction(self._new_recording_action)
+        sidecar_menu.addSeparator()
         self._save_action = action(
             "&Save", self.editor.save, QKeySequence.StandardKey.Save
         )
@@ -254,6 +276,7 @@ class ExplorerWindow(QMainWindow):
             _EDITOR_TAB, "Sidecar *" if self.editor.dirty else "Sidecar"
         )
         self._reload_action.setEnabled(self.root is not None)
+        self._new_recording_action.setEnabled(bool(self.selected_sources()))
 
     # --- the folder -----------------------------------------------------
 
@@ -479,6 +502,73 @@ class ExplorerWindow(QMainWindow):
         ]
         return tuple(sorted(paths, key=lambda p: (p.parent, _natural_key(p))))
 
+    def selected_sources(self) -> tuple[Path, ...]:
+        """What a new recording can be made of: selected audio files and folders.
+
+        Nothing if a sidecar is selected too: that is a recording already.
+        """
+        items = self.tree.selectedItems()
+        if any(item.data(0, _KIND) == _SIDECAR for item in items):
+            return ()
+        return tuple(
+            Path(item.data(0, _PATH))
+            for item in items
+            if item.data(0, _KIND) in (_AUDIO, _FOLDER)
+        )
+
+    def _show_tree_menu(self, position) -> None:
+        if self.tree.itemAt(position) is None:
+            return
+        menu = QMenu(self.tree)
+        menu.setToolTipsVisible(True)
+        menu.addAction(self._new_recording_action)
+        menu.exec(self.tree.viewport().mapToGlobal(position))
+
+    def new_recording(self) -> bool:
+        """Start a sidecar for what is selected, folders included.
+
+        The audio files that are selected, and those in the selected folders
+        and the folders in them, are arranged as :func:`sound.arrange_files`
+        does it and shown in the Sidecar tab, to look at, change and save.
+        Returns whether there is such a draft now.
+        """
+        sources = self.selected_sources()
+        if not sources:
+            return False
+        try:
+            files = expand_files(sources)
+        except OSError as e:
+            self.statusBar().showMessage(f"⚠ {e}", 8000)
+            return False
+        if not files:
+            self.statusBar().showMessage(
+                "There are no audio files in what is selected.", 8000
+            )
+            return False
+        if len(files) > _MANY_FILES:
+            answer = QMessageBox.question(
+                self,
+                "New recording from selection",
+                f"What is selected holds {len(files)} audio files.\n\n"
+                "Describe them all as one recording?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        if not self.editor.confirm_discard():
+            return False
+        self.editor.start_draft(segments=arrange_files(files))
+        self._arranged = True
+        self._editor_for = self._selection  # not to be filled again
+        self._editor_stack.setCurrentIndex(1)
+        self.tabs.setCurrentIndex(_EDITOR_TAB)
+        segments = len(self.editor.segments)
+        self.statusBar().showMessage(
+            f"{len(files)} files in {segments} segment{'' if segments == 1 else 's'}"
+            "; not saved yet"
+        )
+        self._sync()
+        return True
+
     def select_path(self, path: str | Path) -> bool:
         """Select the file at ``path``; returns whether the folder holds it."""
         item = self._find(Path(path).resolve(), reveal=True)
@@ -499,7 +589,9 @@ class ExplorerWindow(QMainWindow):
 
     def _on_selection_changed(self) -> None:
         selection = self.selected_paths()
-        if selection == self._selection:
+        # What was made of folders goes when other folders are selected.
+        if selection == self._selection and not self._arranged:
+            self._sync()
             return
         if not self.editor.confirm_discard():
             self._select(self._selection)
@@ -509,6 +601,7 @@ class ExplorerWindow(QMainWindow):
 
     def _selection_changed_to(self, selection: tuple[Path, ...]) -> None:
         self._selection = selection
+        self._arranged = False
         self._info_for = None
         self._editor_for = None
         if self._browser_for is not None:
@@ -566,7 +659,7 @@ class ExplorerWindow(QMainWindow):
         elif any(is_sidecar(path) for path in selection):
             message = _EDITOR_MIXED
         else:
-            self.editor.start_draft(selection)
+            self.editor.start_draft(segments=arrange_files(selection))
         if message:
             self.editor.start_draft()
             self.editor_message.setText(message)
@@ -582,6 +675,7 @@ class ExplorerWindow(QMainWindow):
             # name: that is what is being edited now.
             selection = (path,)
         self._selection = selection
+        self._arranged = False
         self.reload()
 
     # --- closing, drag and drop -----------------------------------------

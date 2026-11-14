@@ -381,12 +381,27 @@ class EditorPanel(QWidget):
         if names:
             self.add_files(names)
 
-    def start_draft(self, paths: Sequence[str | Path] = ()) -> None:
-        """Drop what is being edited for a new sidecar holding ``paths``."""
+    def start_draft(
+        self,
+        paths: Sequence[str | Path] = (),
+        *,
+        segments: Sequence[Sequence[str | Path]] = (),
+    ) -> None:
+        """Drop what is being edited for a new sidecar holding ``paths``.
+
+        ``segments`` are files that are arranged already: each a list of
+        files that were recorded at the same time.
+        """
         self._path = None
         self._load(None)
         if paths:
             self.add_files(paths)
+        if segments:
+            self._draft.segments.extend(
+                _SegmentDraft([Path(f).resolve() for f in files]) for files in segments
+            )
+            self._segments_changed()
+        if paths or segments:
             self._set_dirty(False)
 
     def add_files(self, paths: Sequence[str | Path]) -> None:

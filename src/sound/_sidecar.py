@@ -72,6 +72,10 @@ from .audiofile._audioreader import AudioFile, as_tzinfo
 
 SCHEMA_VERSION: Final = 1
 SIDECAR_SUFFIX: Final = ".sound.yaml"
+#: Extensions, in lower case, by which audio files are found in a folder.
+AUDIO_SUFFIXES: Final = frozenset(
+    {".wav", ".bwf", ".rf64", ".flac", ".ogg", ".mp3", ".aiff", ".aif"}
+)
 
 TIMING_CONTIGUOUS: Final = "contiguous"
 TIMING_EMBEDDED: Final = "embedded"
@@ -504,13 +508,117 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
 def default_sidecar_path(segments: Sequence[Sequence[str | Path]]) -> Path:
     """Where :func:`write_sidecar` puts the sidecar for these files by default.
 
-    Next to the first file: ``<stem>.sound.yaml`` for a single file, and
-    ``<first stem>-<last stem>.sound.yaml`` for several.
+    Files of one folder get it next to them: ``<stem>.sound.yaml`` for a
+    single file, and ``<first stem>-<last stem>.sound.yaml`` for several.
+
+    Files of several folders get it in the folder that holds them all, named
+    after the first and the last of what is in that folder: for the files in
+    ``take1/`` to ``take9/`` that is ``take1-take9.sound.yaml`` beside those
+    folders.
     """
-    first, last = Path(segments[0][0]), Path(segments[-1][-1])
-    single = len(segments) == 1 and len(segments[0]) == 1
-    stem = first.stem if single else f"{first.stem}-{last.stem}"
-    return first.with_name(stem + SIDECAR_SUFFIX)
+    files = [Path(f) for segment in segments for f in segment]
+    first, last = files[0], files[-1]
+    if len(files) == 1:
+        return first.with_name(first.stem + SIDECAR_SUFFIX)
+    if len({os.path.abspath(f.parent) for f in files}) == 1:
+        return first.with_name(f"{first.stem}-{last.stem}{SIDECAR_SUFFIX}")
+    folder = Path(os.path.commonpath([os.path.abspath(f.parent) for f in files]))
+    # What each end is called where the sidecar is: a folder there, or a file.
+    ends = [
+        Path(Path(os.path.abspath(f)).relative_to(folder).parts[0]).stem
+        for f in (first, last)
+    ]
+    stem = ends[0] if ends[0] == ends[1] else f"{ends[0]}-{ends[1]}"
+    return folder / (stem + SIDECAR_SUFFIX)
+
+
+def _natural_key(path: Path) -> list[list[Any]]:
+    """Sort key that puts ``rec2`` before ``rec10``, folder by folder."""
+    return [
+        [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", part)]
+        for part in path.parts
+    ]
+
+
+def expand_files(paths: Sequence[str | Path]) -> list[Path]:
+    """The audio files that ``paths`` stand for, each once, in natural order.
+
+    A file stands for itself. A folder stands for the audio files in it and
+    in the folders in it, as far down as they go; those are told by their
+    extension (:data:`AUDIO_SUFFIXES`). Sidecars, and files and folders whose
+    name starts with a dot, are left out.
+    """
+    found: dict[Path, None] = {}
+    for given in paths:
+        given = Path(given)
+        if not given.is_dir():
+            found[given] = None
+            continue
+        for directory, folders, names in os.walk(given):
+            folders[:] = [f for f in folders if not f.startswith(".")]
+            for name in names:
+                path = Path(directory, name)
+                if not name.startswith(".") and path.suffix.lower() in AUDIO_SUFFIXES:
+                    found[path] = None
+    unique: dict[str, Path] = {}
+    for path in found:
+        unique.setdefault(os.path.abspath(path), path)
+    return sorted(unique.values(), key=lambda p: _natural_key(Path(os.path.abspath(p))))
+
+
+def arrange_files(paths: Sequence[str | Path]) -> list[list[Path]]:
+    """Arrange audio files into the segments of one recording.
+
+    This is for the files of a recorder that starts a new file every so often,
+    writes each channel to a file of its own, or does both. What it returns
+    can be given to :func:`write_sidecar` as it is.
+
+    Parameters
+    ----------
+    paths :
+        Audio files and folders. A folder stands for all audio files in it
+        and in the folders in it; see :func:`expand_files`.
+
+    Returns
+    -------
+    list of list of Path
+        One list of files per segment. The segments are in natural order of
+        their names (``rec2`` before ``rec10``), folder by folder.
+
+    Notes
+    -----
+    Files are put together in one segment, as channels recorded at the same
+    time, when they are in the same folder and say that they start at the same
+    moment, with the same number of frames and the same sample rate. Files
+    that do not say when they start are never put together: nothing tells
+    that they belong together. Every other file is a segment by itself.
+
+    This is a first arrangement, by what the files say. Look at it before you
+    rely on it: a recorder that stamps its files to the second gives two short
+    files of the same second and the same length the same start.
+    """
+    segments: list[list[Path]] = []
+    simultaneous: dict[tuple[Any, ...], list[Path]] = {}
+    for path in expand_files(paths):
+        key = None
+        try:
+            with AudioFile(path) as af:
+                if af.start_datetime is not None:
+                    key = (
+                        os.path.abspath(path.parent),
+                        af.start_datetime,
+                        af.nframes,
+                        af.samplerate,
+                    )
+        except Exception:  # an unreadable file is said to be so when it is opened
+            key = None
+        if key is not None and key in simultaneous:
+            simultaneous[key].append(path)
+            continue
+        segments.append([path])
+        if key is not None:
+            simultaneous[key] = segments[-1]
+    return segments
 
 
 def relative_file_name(file: str | Path, sidecar_path: str | Path) -> str:

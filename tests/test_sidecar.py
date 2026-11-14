@@ -550,3 +550,100 @@ def test_save_sidecar_replaces_a_file_that_is_not_a_sidecar(tmp_path):
     sc = Sidecar(segments=(Segment(("a.wav",)),))
     save_sidecar(sc, path)
     assert load_sidecar(path) == sc
+
+
+# --- arranging files and folders into one recording ------------------------
+
+
+@pytest.fixture
+def takes(tmp_path):
+    """Three takes of a recorder that writes each channel to a file of its own."""
+    from conftest import wav_bytes
+
+    root = tmp_path / "card"
+    for take, clock in ((9, "04:00:00"), (10, "04:00:01"), (11, "04:00:02")):
+        folder = root / f"rec_{take:03d}.TAKE"
+        folder.mkdir(parents=True)
+        for track in (1, 2, 10):
+            (folder / f"rec_{take:03d}_Tr{track}.WAV").write_bytes(
+                wav_bytes(
+                    ramp(1000, 1, 1000 * take + track),
+                    1000,
+                    extra=bext_chunk("2025-05-03", clock),
+                )
+            )
+    (root / "rec_009.TAKE" / ".hidden.wav").write_bytes(b"")
+    (root / "rec_009.TAKE" / "notes.txt").write_text("not audio")
+    (root / "old.sound.yaml").write_text("sound: 1\nsegments: [x.wav]\n")
+    return root
+
+
+def names(segments):
+    return [[f.name for f in files] for files in segments]
+
+
+def test_arrange_files_stacks_what_is_simultaneous_folder_by_folder(takes):
+    from sound import arrange_files
+
+    segments = arrange_files([takes])
+    assert names(segments) == [
+        [f"rec_{take:03d}_Tr{track}.WAV" for track in (1, 2, 10)]
+        for take in (9, 10, 11)
+    ]
+    # The same from the folders, or from the files in any order, each once.
+    folders = sorted(takes.glob("*.TAKE"), reverse=True)
+    assert arrange_files(folders) == segments
+    files = [f for folder in folders for f in folder.glob("*.WAV")]
+    assert arrange_files([*files, takes]) == segments
+
+    path = write_sidecar(segments)
+    assert path == takes / "rec_009-rec_011.sound.yaml"
+    assert load_sidecar(path).segments[0].files[0] == "rec_009.TAKE/rec_009_Tr1.WAV"
+    with open_sound(path) as sound:
+        assert (sound.nframes, sound.nchannels) == (3000, 3)
+        assert sound.read_frames(1000, 1)[0, 2] == pytest.approx(
+            ((10000 + 10) * 10 % 65536 - 65536) / 32768
+        )
+
+
+def test_arrange_files_keeps_apart_what_is_not_simultaneous(make_wav, tmp_path):
+    from sound import arrange_files
+
+    same = bext_chunk("2025-05-03", "04:00:00")
+    a = make_wav("a.wav", ramp(1000), 1000, extra=same)
+    make_wav("b.wav", ramp(1000), 1000, extra=same)
+    make_wav("c.wav", ramp(900), 1000, extra=same)  # another length
+    make_wav("d.wav", ramp(1000), 1000, extra=bext_chunk("2025-05-03", "04:00:01"))
+    make_wav("e.wav", ramp(1000), 1000)  # do not say when they start
+    make_wav("f.wav", ramp(1000), 1000)
+    (tmp_path / "g.wav").write_bytes(b"not audio at all")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "a.wav").write_bytes(a.read_bytes())  # the same, in another folder
+    assert names(arrange_files([tmp_path])) == [
+        ["a.wav", "b.wav"],
+        ["c.wav"],
+        ["d.wav"],
+        ["e.wav"],
+        ["f.wav"],
+        ["g.wav"],
+        ["a.wav"],
+    ]
+    assert arrange_files([]) == []
+
+
+def test_default_sidecar_path_is_where_all_files_are(tmp_path):
+    from sound._sidecar import default_sidecar_path
+
+    a, b = tmp_path / "a" / "x.wav", tmp_path / "b" / "y.wav"
+    assert default_sidecar_path([[a]]) == tmp_path / "a" / "x.sound.yaml"
+    assert default_sidecar_path([[a, a.with_name("z.wav")]]) == (
+        tmp_path / "a" / "x-z.sound.yaml"
+    )
+    assert default_sidecar_path([[a], [b]]) == tmp_path / "a-b.sound.yaml"
+    # A file beside a folder, and files that are all below one folder.
+    assert default_sidecar_path([[tmp_path / "w.wav"], [b]]) == (
+        tmp_path / "w-b.sound.yaml"
+    )
+    deep = tmp_path / "a" / "t1" / "x.wav"
+    assert default_sidecar_path([[deep], [a]]) == tmp_path / "a" / "t1-x.sound.yaml"

@@ -46,6 +46,9 @@ See [Using the sound browser](docs/browser.md) for all of it.
 - Click a file to see its spectrogram, everything that is known about it
   (including the metadata that recorders write into WAVE files), or its
   description.
+- Select the files or folders of a recording that the recorder split up,
+  right-click, and choose **New recording from selection** to describe them
+  as one recording.
 
 **Descriptions that live next to the audio: sidecars** (`sound-editor`)
 
