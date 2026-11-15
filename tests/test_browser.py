@@ -1013,9 +1013,11 @@ def test_guides_give_a_calibrated_level_for_a_channel_with_scale_and_unit(app, w
 
     # A sine of 16000/32768 of 2 Pa: 0.977 Pa, 0.691 Pa RMS, 90.8 dB SPL.
     spl = 20 * np.log10(16000 / 32768 * 2 / np.sqrt(2) / 20e-6)
-    offset, reference = view.calibration(0)
-    assert reference == "20 µPa"
-    assert view.level_at(48000, 3000, 0) + offset == pytest.approx(spl, abs=0.05)
+    calibration = view.calibration(0)
+    assert calibration.reference == "20 µPa"
+    assert view.level_at(48000, 3000, 0) + calibration.offset == pytest.approx(
+        spl, abs=0.05
+    )
     x = view._plot_rect(0).center().x()
     move_pointer(view, x, view._y_of(3000, 0))
     assert view._guides()[4] == f"3.00 kHz · {spl:.1f} dB re 20 µPa"
@@ -1035,9 +1037,114 @@ def test_calibration_is_relative_to_one_of_any_other_unit(app, wav):
     )
     window = BrowserWindow(sidecar)
     view = window.panel.view
-    offset, reference = view.calibration(0)
-    assert reference == "1 µPa"
-    assert offset == pytest.approx(20 * np.log10(2e6 / np.sqrt(2)))
+    calibration = view.calibration(0)
+    assert calibration.reference == "1 µPa"
+    assert calibration.offset == pytest.approx(20 * np.log10(2e6 / np.sqrt(2)))
     assert view.calibration(1) is None  # a scale of nothing that is named
     assert view.calibration(7) is None
+    window.close()
+
+
+def top_colour(view, channel):
+    """Which of the 256 colours is the highest in the picture of ``channel``."""
+    from soundgui.browser import _COLORMAPS
+
+    colors = _COLORMAPS[view.settings.colormap].colors
+    index = {int(c): i for i, c in enumerate(colors)}
+    return max(index[int(c)] for c in np.unique(view._pictures[channel].pixels))
+
+
+@pytest.fixture
+def calibrated(app, wav):
+    """Both channels hold a sine as large; the second mic is 20 dB less sensitive."""
+    from sound import Channel, write_sidecar
+
+    sidecar = write_sidecar(
+        wav, channels=[Channel("near", 0.2, "Pa"), Channel("far", 2.0, "Pa")]
+    )
+    window = BrowserWindow(sidecar)
+    window.show()
+    window.panel.show_channels([0, 1])
+    assert window.panel.view.finish()
+    yield window
+    window.close()
+
+
+def test_colours_and_oscillograms_are_to_the_scale_of_what_was_measured(calibrated):
+    panel, view = calibrated.panel, calibrated.panel.view
+    # Following the view: the highest colour is the highest level measured,
+    # which is in the second channel; the first is 20 dB of 70 below it.
+    assert top_colour(view, 1) == 255
+    assert top_colour(view, 0) == pytest.approx(255 * 50 / 70, abs=2)
+    # The oscillograms too: the first is drawn a tenth as high.
+    assert view._pictures[1].amplitude == pytest.approx(16000 / 32768, rel=1e-3)
+    assert view._pictures[0].amplitude == pytest.approx(160000 / 32768, rel=1e-3)
+    assert view._wave_label(0) == view._wave_label(1) == "0.98 Pa"
+
+    # Fixed: from 0 to 100 dB re 20 µPa; the sines are 70.8 and 90.8 dB.
+    panel.auto_levels.setCurrentIndex(panel.auto_levels.findData(False))
+    assert view.settings.db_high_calibrated == 100
+    assert top_colour(view, 0) == pytest.approx(255 * 0.708, abs=2)
+    assert top_colour(view, 1) == pytest.approx(255 * 0.908, abs=2)
+    form = panel._levels_form
+    assert form.isRowVisible(panel.db_high_calibrated)
+    assert not form.isRowVisible(panel.db_high)  # no channel is without
+    panel.db_high_calibrated.setValue(70)
+    assert top_colour(view, 0) == top_colour(view, 1) == 255
+    assert panel.db_low_calibrated.maximum() == 65
+
+
+def test_a_channel_without_calibration_keeps_its_own_scale(app, wav):
+    from sound import Channel, write_sidecar
+
+    sidecar = write_sidecar(wav, channels=[Channel("mic", 2.0, "Pa"), "other"])
+    window = BrowserWindow(sidecar)
+    window.show()
+    panel, view = window.panel, window.panel.view
+    panel.show_channels([0, 1])
+    assert view.finish()
+    assert top_colour(view, 0) == top_colour(view, 1) == 255  # each its own
+    assert (view._wave_label(0), view._wave_label(1)) == ("0.98 Pa", "-6 dB")
+    panel.auto_levels.setCurrentIndex(panel.auto_levels.findData(False))
+    form = panel._levels_form
+    assert form.isRowVisible(panel.db_high) and form.isRowVisible(
+        panel.db_high_calibrated
+    )
+    window.close()
+    # A recording that says nothing is shown as it always was.
+    sidecar.unlink()  # or the file would be opened with what it says
+    window = BrowserWindow(wav)
+    panel, form = window.panel, window.panel._levels_form
+    panel.auto_levels.setCurrentIndex(panel.auto_levels.findData(False))
+    assert form.isRowVisible(panel.db_high)
+    assert not form.isRowVisible(panel.db_high_calibrated)
+    window.close()
+
+
+def test_selection_measurements_are_of_what_was_measured(calibrated):
+    panel, view = calibrated.panel, calibrated.panel.view
+    view.select(0, 96000)
+    assert panel.info.finish()
+    near, far = panel.info.text().splitlines()[1:]
+    assert near.startswith("near: Peak frequency 3.00 kHz · level 70.8 dB re 20 µPa")
+    assert near.endswith("largest sample 0.0977 Pa")
+    assert "level 90.8 dB re 20 µPa" in far and far.endswith("largest sample 0.977 Pa")
+
+
+def test_a_long_calibrated_amount_is_not_cut_off_beside_the_oscillogram(app, wav):
+    from sound import Channel, write_sidecar
+
+    sidecar = write_sidecar(wav, channels=[Channel("hydrophone", 2e6, "µPa"), "x"])
+    window = BrowserWindow(sidecar)
+    window.show()
+    view = window.panel.view
+    assert view.finish()
+    label, picture = view._wave_label(0), view._pictures[0]
+    assert label == "9.8e+05 µPa"
+    room = 52 - 8
+    assert view.fontMetrics().horizontalAdvance(label) > room
+    # On two lines where the strip is high enough, or else in decibels.
+    assert view._fitted_wave_label(label, picture, 60) == "9.8e+05\nµPa"
+    assert view._fitted_wave_label(label, picture, 16) == "-6 dB"
+    assert view._fitted_wave_label("0.98 Pa", picture, 16) == "0.98 Pa"
     window.close()

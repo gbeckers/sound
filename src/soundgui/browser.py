@@ -303,6 +303,10 @@ class ViewSettings:
     db_range: int = 70
     db_high: int = 0
     db_low: int = -90
+    #: The same for channels that say what they measured, with a scale and a
+    #: unit: there the levels are relative to what :class:`_Calibration` says.
+    db_high_calibrated: int = 100
+    db_low_calibrated: int = 0
     #: Whether a bar of a round duration lies over the spectrogram.
     scale_bar: bool = True
     #: Whether what is selected is described and measured under the picture.
@@ -323,7 +327,52 @@ class ViewSettings:
 
 
 # The settings that change the colours of a picture, but not what is read.
-_COLOURING = ("statistic", "colormap", "auto_levels", "db_range", "db_high", "db_low")
+_COLOURING = (
+    "statistic",
+    "colormap",
+    "auto_levels",
+    "db_range",
+    "db_high",
+    "db_low",
+    "db_high_calibrated",
+    "db_low_calibrated",
+)
+
+
+@dataclass(frozen=True)
+class _Calibration:
+    """What the samples of a channel stand for, for levels of what it measured.
+
+    A channel can say so with a scale and a unit: a full-scale sample is
+    ``scale`` of ``unit``. Levels are then relative to ``reference``: 20 µPa,
+    the reference for sound in air, if the unit is Pa, and 1 of the unit
+    otherwise, as an effective (RMS) value.
+    """
+
+    scale: float
+    unit: str
+    #: What a level is relative to, as it is written: ``"20 µPa"``.
+    reference: str
+    #: Decibels to add to a level relative to a full-scale sine.
+    offset: float
+
+    def amount(self, sample: float) -> str:
+        """A full-scale-normalized sample as what it measured: ``"0.98 Pa"``."""
+        return f"{sample * self.scale:.3g} {self.unit}"
+
+
+def _calibration(sound: Sound | None, channel: int) -> _Calibration | None:
+    """The calibration of a channel of ``sound``, if it states one."""
+    if sound is None or not 0 <= channel < sound.nchannels:
+        return None
+    described = sound.channels[channel]
+    scale, unit = described.scale, (described.unit or "").strip()
+    if not scale or not unit or not math.isfinite(scale):
+        return None
+    value, reference = (20e-6, "20 µPa") if unit == "Pa" else (1.0, f"1 {unit}")
+    # A full-scale sine is as large as the scale, and 1/√2 of that RMS.
+    offset = 20 * math.log10(abs(scale) / math.sqrt(2) / value)
+    return _Calibration(abs(scale), unit, reference, offset)
 
 
 @dataclass(frozen=True)
@@ -710,24 +759,45 @@ class SpectrogramView(QWidget):
         for snap in snaps:
             power = (snap.peak if settings.statistic == "max" else snap.mean)[source]
             levels.append(10.0 * np.log10(np.maximum(power, 1e-20)))
-        if settings.auto_levels:
-            # Of the frequencies that are shown.
-            nbins = levels[0].shape[1]
-            nyquist = scan.sound.samplerate / 2
-            first = min(int(self.low / nyquist * nbins), nbins - 1)
-            last = max(math.ceil(self.high / nyquist * nbins), first + 1)
-            ceiling = max(float(level[~gap, first:last].max()) for level in levels)
-            floor = ceiling - settings.db_range
-        else:
-            ceiling = float(settings.db_high)
-            floor = min(float(settings.db_low), ceiling - 1.0)
-        amplitude = max(
+        # Channels are to one scale with those that measure the same: those
+        # with the same reference by what they measured, the others by what
+        # the recording can hold.
+        calibrations = [_calibration(scan.sound, c) for c in scan.channels]
+        offsets = [c.offset if c else 0.0 for c in calibrations]
+        scales = [c.scale if c else 1.0 for c in calibrations]
+        groups = [c.reference if c else None for c in calibrations]
+        # Of the frequencies that are shown.
+        nbins = levels[0].shape[1]
+        nyquist = scan.sound.samplerate / 2
+        first = min(int(self.low / nyquist * nbins), nbins - 1)
+        last = max(math.ceil(self.high / nyquist * nbins), first + 1)
+        highest = [float(level[~gap, first:last].max()) for level in levels]
+        largest = [
             float(max(np.abs(snap.low).max(), np.abs(snap.high).max(), 1e-9))
             for snap in snaps
-        )
+        ]
+        bounds, amplitudes = {}, {}
+        for group in set(groups):
+            members = [i for i, g in enumerate(groups) if g == group]
+            if settings.auto_levels:
+                ceiling = max(highest[i] + offsets[i] for i in members)
+                floor = ceiling - settings.db_range
+            elif group is None:
+                ceiling = float(settings.db_high)
+                floor = min(float(settings.db_low), ceiling - 1.0)
+            else:
+                ceiling = float(settings.db_high_calibrated)
+                floor = min(float(settings.db_low_calibrated), ceiling - 1.0)
+            bounds[group] = (floor, ceiling)
+            amplitudes[group] = max(largest[i] * scales[i] for i in members)
         colormap = _COLORMAPS[settings.colormap]
         pictures = {}
-        for channel, snap, level in zip(scan.channels, snaps, levels, strict=True):
+        for i, (channel, snap, level) in enumerate(
+            zip(scan.channels, snaps, levels, strict=True)
+        ):
+            floor, ceiling = bounds[groups[i]]
+            floor, ceiling = floor - offsets[i], ceiling - offsets[i]
+            amplitude = amplitudes[groups[i]] / scales[i]
             index = (level - floor) * (255.0 / (ceiling - floor))
             index = np.clip(index, 0, 255).astype(np.uint8)
             pixels = colormap.colors[index]
@@ -938,8 +1008,19 @@ class SpectrogramView(QWidget):
                     ),
                 )
                 painter.restore()
-                # The oscillograms are to one scale: it is said once.
-                self._paint_wave(painter, wave, picture, x0, x1, label=lane == 0)
+                # Oscillograms that are to one scale: it is said once.
+                said = self._wave_label(channel, picture)
+                above = self.channels[lane - 1] if lane else None
+                self._paint_wave(
+                    painter,
+                    wave,
+                    picture,
+                    x0,
+                    x1,
+                    label=""
+                    if above is not None and said == self._wave_label(above)
+                    else said,
+                )
             if self.selection is not None:
                 self._paint_selection(painter, wave, plot, lane, colormap)
                 # Said once, where it was last worked on.
@@ -995,25 +1076,9 @@ class SpectrogramView(QWidget):
         row = round(frequency / (sound.samplerate / 2) * (nbins - 1))
         return float(picture.level[column, row])
 
-    def calibration(self, channel: int) -> tuple[float, str] | None:
-        """What turns a level of ``channel`` into one of what it measured.
-
-        For a channel that says what its samples stand for, with a scale and
-        a unit: the decibels to add to a level relative to a full-scale sine,
-        and what the level is relative to then. That is 20 µPa, the reference
-        for sound in air, if the unit is Pa, and 1 of the unit otherwise; in
-        both cases as an effective (RMS) value. ``None`` for other channels.
-        """
-        if self.sound is None or not 0 <= channel < self.sound.nchannels:
-            return None
-        described = self.sound.channels[channel]
-        scale, unit = described.scale, (described.unit or "").strip()
-        if not scale or not unit or not math.isfinite(scale):
-            return None
-        reference, name = (20e-6, "20 µPa") if unit == "Pa" else (1.0, f"1 {unit}")
-        # A full-scale sine is as large as the scale, and 1/√2 of that RMS.
-        offset = 20 * math.log10(abs(scale) / math.sqrt(2) / reference)
-        return offset, name
+    def calibration(self, channel: int) -> _Calibration | None:
+        """What a channel says its samples stand for; see :class:`_Calibration`."""
+        return _calibration(self.sound, channel)
 
     def _guides(self) -> tuple[float, float, int, QRectF, str] | None:
         """Where the guides cross: x, y, lane, and the box and text beside it.
@@ -1033,7 +1098,7 @@ class SpectrogramView(QWidget):
         level = self.level_at(self._frame_at(x), frequency, channel)
         calibration = self.calibration(channel)
         if level is not None and calibration is not None:
-            text += f" · {level + calibration[0]:.1f} dB re {calibration[1]}"
+            text += f" · {level + calibration.offset:.1f} dB re {calibration.reference}"
         elif level is not None:
             text += f" · {level:.1f} dB"
         metrics = self.fontMetrics()
@@ -1108,7 +1173,7 @@ class SpectrogramView(QWidget):
         picture: _Picture,
         x0: float,
         x1: float,
-        label: bool = True,
+        label: str = "",
     ) -> None:
         n = len(picture.low)
         xs = x0 + (np.arange(n) + 0.5) * (x1 - x0) / n
@@ -1127,13 +1192,47 @@ class SpectrogramView(QWidget):
         painter.restore()
         if not label:
             return
-        peak = 20 * math.log10(picture.amplitude)
+        label = self._fitted_wave_label(label, picture, wave.height())
         painter.setPen(self.palette().windowText().color())
         painter.drawText(
             QRectF(0, wave.top(), _LEFT - 6, wave.height()),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
-            f"{peak:.0f} dB",
+            label,
         )
+
+    def _fitted_wave_label(self, label: str, picture: _Picture, height: float) -> str:
+        """``label`` as there is room for it beside an oscillogram.
+
+        A calibrated amount that is too long, such as ``1.2e+05 µPa``, goes
+        on two lines, and where there is no room for those it gives way to
+        decibels relative to full scale: better that than half a number.
+        """
+        metrics, room = self.fontMetrics(), _LEFT - 8
+        if metrics.horizontalAdvance(label) <= room:
+            return label
+        value, _, unit = label.partition(" ")
+        if (
+            unit
+            and height >= 2 * metrics.lineSpacing()
+            and max(metrics.horizontalAdvance(t) for t in (value, unit)) <= room
+        ):
+            return f"{value}\n{unit}"
+        return f"{20 * math.log10(picture.amplitude):.0f} dB"
+
+    def _wave_label(self, channel: int, picture: _Picture | None = None) -> str:
+        """What the height of the oscillogram of ``channel`` stands for.
+
+        The largest sample in view: in decibels relative to full scale, or,
+        for a channel that says what it measured, as that.
+        """
+        picture = picture or self._pictures.get(channel)
+        if picture is None:
+            return ""
+        calibration = self.calibration(channel)
+        if calibration is None:
+            return f"{20 * math.log10(picture.amplitude):.0f} dB"
+        # Short, for the room there is beside it.
+        return f"{picture.amplitude * calibration.scale:.2g} {calibration.unit}"
 
     def _paint_time_axis(self, painter: QPainter, plot: QRectF) -> None:
         assert self.sound is not None
@@ -1637,7 +1736,10 @@ class SelectionInfo(QLabel):
         self.setToolTip(
             "Levels are in decibels relative to a sine as large as the "
             "recording can hold.\nThe level is that of the selected "
-            "frequencies; the largest sample is of all frequencies."
+            "frequencies; the largest sample is of all frequencies.\n"
+            "For a channel whose sidecar gives it a scale and a unit, they "
+            "are of what was measured:\nthe level relative to what is "
+            "written after it, the largest sample in the unit."
         )
         self.hide()
         self._key: tuple | None = None
@@ -1729,10 +1831,19 @@ class SelectionInfo(QLabel):
                 if found is None:
                     lines = ["Nothing was recorded here."]
                     break
+                calibration = _calibration(scan.sound, channel)
+                if calibration is None:
+                    level = f"{found.band_level:.1f} dB"
+                    largest = f"{found.peak_level:.1f} dB"
+                else:
+                    level = (
+                        f"{found.band_level + calibration.offset:.1f} dB "
+                        f"re {calibration.reference}"
+                    )
+                    largest = calibration.amount(10 ** (found.peak_level / 20))
                 text = (
                     f"Peak frequency {found.peak_frequency / 1000:.2f} kHz · "
-                    f"level {found.band_level:.1f} dB · "
-                    f"largest sample {found.peak_level:.1f} dB"
+                    f"level {level} · largest sample {largest}"
                 )
                 if found.share < 1:
                     text += f" · estimated from {100 * found.share:.2g} % of it"
@@ -2283,7 +2394,26 @@ class BrowserPanel(QStackedWidget):
             "The level of the lowest colour, in decibels relative to a "
             "sine that is as large as the recording can hold."
         )
-        for spin in (self.db_range, self.db_high, self.db_low):
+        self.db_high_calibrated = QSpinBox()
+        self.db_high_calibrated.setRange(-150, 300)
+        self.db_low_calibrated = QSpinBox()
+        self.db_low_calibrated.setMinimum(-200)
+        for spin, which in (
+            (self.db_high_calibrated, "highest"),
+            (self.db_low_calibrated, "lowest"),
+        ):
+            spin.setToolTip(
+                f"The level of the {which} colour for channels whose sidecar "
+                "gives them a scale and a unit:\nin decibels relative to "
+                "20 µPa if the unit is Pa, and to 1 of the unit otherwise."
+            )
+        for spin in (
+            self.db_range,
+            self.db_high,
+            self.db_low,
+            self.db_high_calibrated,
+            self.db_low_calibrated,
+        ):
             spin.setSingleStep(5)
             spin.setSuffix(" dB")
         self.play_speed = QComboBox()
@@ -2376,6 +2506,8 @@ class BrowserPanel(QStackedWidget):
                     ("Range", self.db_range),
                     ("Highest", self.db_high),
                     ("Lowest", self.db_low),
+                    ("Highest, calibrated", self.db_high_calibrated),
+                    ("Lowest, calibrated", self.db_low_calibrated),
                 ),
             ),
             (
@@ -2446,6 +2578,8 @@ class BrowserPanel(QStackedWidget):
         # The lowest colour stays below the highest.
         with QSignalBlocker(self.db_low):
             self.db_low.setMaximum(self.db_high.value() - 5)
+        with QSignalBlocker(self.db_low_calibrated):
+            self.db_low_calibrated.setMaximum(self.db_high_calibrated.value() - 5)
         found = {}
         for name, widget in self._widgets.items():
             if isinstance(widget, QComboBox):
@@ -2455,10 +2589,7 @@ class BrowserPanel(QStackedWidget):
             else:
                 found[name] = widget.isChecked()
         settings = ViewSettings(**found)
-        form = self._levels_form
-        form.setRowVisible(self.db_range, settings.auto_levels)
-        form.setRowVisible(self.db_high, not settings.auto_levels)
-        form.setRowVisible(self.db_low, not settings.auto_levels)
+        self._show_level_rows(settings)
         self.view.apply(settings)
         self._view_changed()  # the status line may say other things
         feed = self.player.feed
@@ -2470,6 +2601,26 @@ class BrowserPanel(QStackedWidget):
         if self._store is not None:
             for name, value in found.items():
                 self._store.setValue(name, value)
+
+    def _show_level_rows(self, settings: ViewSettings | None = None) -> None:
+        """Show the levels that can be set for the recording that is shown.
+
+        Fixed levels are set apart for channels that say what they measured
+        and for those that do not; each only if the recording has such.
+        """
+        settings = settings or self.view.settings
+        sound = self.sound
+        calibrated = [
+            _calibration(sound, c) is not None
+            for c in range(sound.nchannels if sound else 0)
+        ]
+        fixed = not settings.auto_levels
+        form = self._levels_form
+        form.setRowVisible(self.db_range, settings.auto_levels)
+        for spin in (self.db_high, self.db_low):
+            form.setRowVisible(spin, fixed and not all(calibrated or [False]))
+        for spin in (self.db_high_calibrated, self.db_low_calibrated):
+            form.setRowVisible(spin, fixed and any(calibrated))
 
     def _show_settings(self, shown: bool) -> None:
         self.settings_panel.setVisible(shown)
@@ -2540,6 +2691,7 @@ class BrowserPanel(QStackedWidget):
 
     def _show_sound(self, sound: Sound) -> None:
         self.sound = sound
+        self._show_level_rows()
         self.view.set_sound(sound)
         self._fill_channels(sound.channel_names)
         self.setCurrentIndex(1)

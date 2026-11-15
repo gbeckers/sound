@@ -62,7 +62,8 @@ From top to bottom:
   **Settings** button.
 - **The oscillogram**: a narrow strip with the waveform. The number to its
   left is the level of the largest sample in view, in decibels relative to
-  full scale.
+  full scale. For a [calibrated channel](#calibrated-channels) it is the
+  largest sample in its unit, such as `0.98 Pa`.
 - **The spectrogram**: time runs from left to right, frequency from bottom
   (0) to top (half the sample rate), in kHz. The bar in the top-left corner
   shows how long a round stretch of time is at the current zoom.
@@ -219,6 +220,9 @@ if there is one. The next line gives measurements:
   frequency.
 
 Levels are in decibels relative to a sine as large as the recording can hold.
+For a [calibrated channel](#calibrated-channels) the level is of what was
+measured and says what it is relative to, such as `67.3 dB re 20 µPa`, and
+the largest sample is given in the unit of the channel.
 For a long selection the measurements are made from a sample of it; the line
 then ends with `estimated from … % of it`.
 
@@ -365,7 +369,9 @@ are kept between sessions. Each has a tooltip.
   level in view, and **Range** sets how many decibels below it the lowest
   colour is. The same sound can then get another colour when you zoom or move.
   With **Fixed**, colours run from **Lowest** to **Highest** and mean the same
-  level wherever you look, so that views can be compared.
+  level wherever you look, so that views can be compared. For
+  [calibrated channels](#calibrated-channels) the fixed levels are set apart,
+  as **Highest, calibrated** and **Lowest, calibrated**.
 
 **Playing**
 
@@ -395,13 +401,42 @@ are kept between sessions. Each has a tooltip.
   a sample of the sound, zoom in until all of it is read before you rely on
   the number.
 
-  If the sidecar of the recording gives a channel a `scale` and a `unit`, the
-  level is that of what was measured, and the label says what it is relative
-  to: `3.42 kHz · 67.3 dB re 20 µPa`. A channel in `Pa` is given relative to
-  20 µPa, the reference for sound in air. Any other unit is given relative to
-  1 of that unit, so a hydrophone channel whose scale is stated in `µPa`
-  reads in dB re 1 µPa, the reference for sound in water. Both are effective
-  (RMS) values.
+  For a [calibrated channel](#calibrated-channels) the level is that of what
+  was measured, and the label says what it is relative to:
+  `3.42 kHz · 67.3 dB re 20 µPa`.
+
+### Calibrated channels
+
+The sidecar of a recording can say what the samples of a channel stand for,
+with a `scale` and a `unit`: a sample as large as the recording can hold is
+`scale` of `unit`.
+
+```yaml
+channels:
+  - name: mic
+    scale: 2.0
+    unit: Pa
+```
+
+For such a channel the browser shows what was measured instead of how much of
+the recorder's range was used:
+
+- **Levels**, at the guides and of a selection, are in decibels relative to
+  20 µPa if the unit is `Pa`, which is the reference for sound in air, and
+  relative to 1 of the unit otherwise. A hydrophone channel whose scale is
+  stated in `µPa` so reads in dB re 1 µPa, the reference for sound in water.
+  What a level is relative to is written after it. The references are
+  effective (RMS) values: a sine with an amplitude of 1 Pa reads 91 dB re
+  20 µPa.
+- **The largest sample**, beside the oscillogram and of a selection, is given
+  in the unit. Beside the oscillogram there is little room: a number too long
+  for it, with several channels shown, gives way to decibels relative to full
+  scale.
+- **Colours and oscillograms** of channels that are shown together are to one
+  scale of what was measured: the same colour is the same sound level, also
+  when one microphone was recorded with more gain than the other. Channels
+  that are not calibrated, or are relative to something else, keep a scale of
+  their own.
 
 ## All gestures and keys
 
