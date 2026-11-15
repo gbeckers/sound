@@ -6,8 +6,10 @@ from ._annotations import (
     Annotation,
     annotation_table,
     annotations_path,
+    raven_selections_path,
     read_annotations,
     write_annotations,
+    write_raven_selections,
 )
 from ._channel_stack import ChannelStackSound
 from ._segmented import SegmentedSound
@@ -47,9 +49,11 @@ __all__ = [
     "dump_sidecar",
     "load_sidecar",
     "open_sound",
+    "raven_selections_path",
     "read_annotations",
     "save_sidecar",
     "sound_from_sidecar",
     "write_annotations",
+    "write_raven_selections",
     "write_sidecar",
 ]

@@ -34,7 +34,8 @@ as one of a second, and nothing is converted, copied or cached on the way.
 - Save a selection as a new file, with its time and description. The original
   recording is never touched.
 - Annotate what you find: mark a selection with a label and a note. The
-  annotations are kept in a plain table (CSV) beside the recording.
+  annotations are kept in a plain table (CSV) beside the recording, and can
+  be exported as a selection table for Raven.
 - Several channels one below the other, to the same scale, for microphone
   arrays and stereo pairs.
 - Time of day on the axis when the recording knows when it started.

@@ -1249,9 +1249,6 @@ def test_the_dialog_offers_the_labels_used_before(window, app, monkeypatch):
         label = dialog.findChild(browser.QComboBox)
         seen["offered"] = [label.itemText(i) for i in range(label.count())]
         label.setCurrentText("alarm")
-        dialog.findChild(
-            browser.QLineEdit, options=Qt.FindChildOption.FindDirectChildrenOnly
-        )
         return browser.QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(browser.QDialog, "exec", accept)
@@ -1259,3 +1256,82 @@ def test_the_dialog_offers_the_labels_used_before(window, app, monkeypatch):
     panel.annotate_action.trigger()
     assert set(seen["offered"]) == {"song", "call"}
     assert [a.label for a in panel.annotations] == ["song", "call", "alarm"]
+
+
+def test_label_and_note_of_an_annotation_are_edited(app, wav, monkeypatch):
+    from sound import Annotation, read_annotations, write_annotations
+    from soundgui import browser
+
+    file = wav.with_name("rec.annot.csv")
+    file.write_text(
+        "start_frame,stop_frame,low,high,channel,label,note,species\n"
+        "100,200,0.1,0.2,1,song,first,Parus major\n"
+        "300,400,,,,call,,\n",
+        encoding="utf-8",
+    )
+    window = BrowserWindow(wav)
+    panel = window.panel
+    assert panel.edit_annotation(0, " alarm ", "second") and not panel.edit_annotation(
+        9, "x", ""
+    )
+    edited, other = read_annotations(file)
+    assert edited == Annotation(100, 200, 0.1, 0.2, 1, "alarm", "second")
+    assert edited.extra == {"species": "Parus major"} and other.label == "call"
+
+    # The dialog starts from what it is, and offers the other labels.
+    seen = {}
+
+    def accept(dialog):
+        label = dialog.findChild(browser.QComboBox)
+        seen.update(title=dialog.windowTitle(), label=label.currentText())
+        seen["offered"] = {label.itemText(i) for i in range(label.count())}
+        label.setCurrentText("song")
+        return seen.get("answer", browser.QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(browser.QDialog, "exec", accept)
+    panel.choose_edit(0)
+    assert seen["title"] == "Edit annotation" and seen["label"] == "alarm"
+    assert seen["offered"] == {"alarm", "call"}
+    assert [a.label for a in read_annotations(file)] == ["song", "call"]
+    assert read_annotations(file)[0].note == "second"
+    # Cancelled: nothing is written.
+    seen["answer"] = browser.QDialog.DialogCode.Rejected
+    write_annotations(file, panel.annotations)
+    stamp = file.stat().st_mtime_ns
+    panel.choose_edit(1)
+    assert file.stat().st_mtime_ns == stamp and panel.annotations[1].label == "call"
+    window.close()
+
+
+def test_annotations_are_exported_for_raven(window, wav, monkeypatch):
+    from soundgui import browser
+
+    panel, view = window.panel, window.panel.view
+    assert not panel.raven_action.isEnabled()  # there are none yet
+    view.select(24000, 36000, 3000, 6000)
+    panel.annotate("song", "a note")
+    assert panel.raven_action.isEnabled()
+    asked = {}
+
+    def where(parent, title, suggestion, *rest):
+        asked["suggestion"] = suggestion
+        return suggestion, ""
+
+    monkeypatch.setattr(browser.QFileDialog, "getSaveFileName", where)
+    panel.raven_action.trigger()
+    target = wav.with_name("rec.Table.1.selections.txt")
+    assert asked["suggestion"] == str(target)
+    header, row = (line.split("\t") for line in target.read_text("utf-8").splitlines())
+    assert header[:3] == ["Selection", "View", "Channel"]
+    assert row[:9] == [
+        "1",
+        "Spectrogram 1",
+        "1",
+        "0.500000000",
+        "0.750000000",
+        "3000.000",
+        "6000.000",
+        "song",
+        "a note",
+    ]
+    assert "Exported 1 annotation to rec.Table.1.selections.txt" in panel.status.text()

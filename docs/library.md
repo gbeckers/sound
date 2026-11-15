@@ -118,6 +118,16 @@ time that the recording has now, so a rate corrected in the sidecar is taken
 into account. `pandas.DataFrame(annotation_table(path, snd))` makes a table
 of it.
 
+{func}`~sound.write_raven_selections` writes the annotations as a selection
+table for Raven, in seconds and hertz:
+
+```python
+from sound import raven_selections_path, write_raven_selections
+
+with open_sound("night.wav") as snd:
+    write_raven_selections(raven_selections_path("night.wav"), path, snd)
+```
+
 ## Writing
 
 {meth}`~sound.Sound.write` writes a stretch of a recording, or all of it, to a

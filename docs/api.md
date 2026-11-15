@@ -76,6 +76,10 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.write_annotations
 
 .. autofunction:: sound.annotation_table
+
+.. autofunction:: sound.write_raven_selections
+
+.. autofunction:: sound.raven_selections_path
 ```
 
 ## Looking at a recording

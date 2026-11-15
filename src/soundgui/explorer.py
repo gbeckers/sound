@@ -219,6 +219,7 @@ class ExplorerWindow(QMainWindow):
         file_menu.addAction(self._reload_action)
         file_menu.addAction(self.browser.save_action)
         file_menu.addAction(self.browser.annotate_action)
+        file_menu.addAction(self.browser.raven_action)
         file_menu.addSeparator()
         file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
 

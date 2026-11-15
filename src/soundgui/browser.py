@@ -29,6 +29,7 @@ the Settings button is pressed.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import sys
@@ -101,9 +102,12 @@ from sound import (
     Sound,
     annotations_path,
     open_sound,
+    raven_selections_path,
     read_annotations,
     write_annotations,
+    write_raven_selections,
 )
+from sound._annotations import file_samplerate
 from sound._info import format_duration
 
 from ._measure import measure, measuring_scan
@@ -2126,6 +2130,13 @@ class BrowserPanel(QStackedWidget):
         )
         self.annotate_action.triggered.connect(self.choose_annotation)
         self.annotate_action.setEnabled(False)
+        self.raven_action = QAction("Export annotations for &Raven…", self)
+        self.raven_action.setToolTip(
+            "Write the annotations as a selection table, in seconds and "
+            "hertz, that Raven opens on the recording"
+        )
+        self.raven_action.triggered.connect(self.choose_raven_export)
+        self.raven_action.setEnabled(False)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._show_view_menu)
 
@@ -2207,6 +2218,7 @@ class BrowserPanel(QStackedWidget):
             and self.annotations_file is not None
             and not self._annotations_error
         )
+        self.raven_action.setEnabled(self.sound is not None and bool(self.annotations))
         self.save_action.setEnabled(
             self.sound is not None
             and self.view.selection is not None
@@ -2326,22 +2338,34 @@ class BrowserPanel(QStackedWidget):
         else:
             self.view.select(a.start, a.stop, a.low * rate, a.high * rate)
 
-    def choose_annotation(self) -> None:
-        """Ask for a label and a note for what is selected, and keep it."""
-        if not self.annotate_action.isEnabled():
-            return
+    def edit_annotation(self, index: int, label: str, note: str) -> bool:
+        """Give an annotation another label and note; returns whether it was.
+
+        What it marks stays as it is, and so do columns of the file that are
+        not the browser's.
+        """
+        if not 0 <= index < len(self.annotations):
+            return False
+        kept = list(self.annotations)
+        kept[index] = dataclasses.replace(kept[index], label=label.strip(), note=note)
+        return self._store_annotations(kept)
+
+    def _ask_annotation(
+        self, title: str, label: str = "", note: str = ""
+    ) -> tuple[str, str] | None:
+        """Ask for a label and a note; ``None`` if the user would rather not."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Annotate selection")
-        label = QComboBox()
-        label.setEditable(True)
+        dialog.setWindowTitle(title)
+        label_box = QComboBox()
+        label_box.setEditable(True)
         # Those used before in this recording, the last one first.
         used = dict.fromkeys(a.label for a in reversed(self.annotations) if a.label)
-        label.addItems(list(used))
-        label.setCurrentText("")
-        note = QLineEdit()
+        label_box.addItems(list(used))
+        label_box.setCurrentText(label)
+        note_line = QLineEdit(note)
         form = QFormLayout()
-        form.addRow("Label", label)
-        form.addRow("Note", note)
+        form.addRow("Label", label_box)
+        form.addRow("Note", note_line)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -2350,9 +2374,72 @@ class BrowserPanel(QStackedWidget):
         layout = QVBoxLayout(dialog)
         layout.addLayout(form)
         layout.addWidget(buttons)
-        label.setFocus()
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.annotate(label.currentText(), note.text())
+        label_box.setFocus()
+        label_box.lineEdit().selectAll()
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return label_box.currentText(), note_line.text()
+
+    def choose_annotation(self) -> None:
+        """Ask for a label and a note for what is selected, and keep it."""
+        if not self.annotate_action.isEnabled():
+            return
+        answer = self._ask_annotation("Annotate selection")
+        if answer is not None:
+            self.annotate(*answer)
+
+    def choose_edit(self, index: int) -> None:
+        """Ask for another label and note for an annotation, and keep them."""
+        if not 0 <= index < len(self.annotations) or self._annotations_error:
+            return
+        annotation = self.annotations[index]
+        answer = self._ask_annotation(
+            "Edit annotation", annotation.label, annotation.note
+        )
+        if answer is not None and answer != (annotation.label, annotation.note):
+            self.edit_annotation(index, *answer)
+
+    def export_raven(self, target: str | Path) -> bool:
+        """Write the annotations as a selection table of Raven; returns whether.
+
+        As :func:`sound.write_raven_selections` does it: in seconds and hertz
+        by the sample rate that the files state, which is what Raven reads.
+        """
+        if self.sound is None or not self.annotations:
+            return False
+        target = Path(target)
+        try:
+            write_raven_selections(target, self.annotations, self.sound)
+        except OSError as e:
+            QMessageBox.warning(
+                self, "Export annotations for Raven", f"Nothing was written.\n\n{e}"
+            )
+            return False
+        count = len(self.annotations)
+        said = (
+            f"Exported {count} annotation{'' if count == 1 else 's'} to {target.name}"
+        )
+        rate = file_samplerate(self.sound)
+        if rate != self.sound.samplerate:
+            # Not the seconds and hertz that are shown here.
+            said += f", by the {rate:,.6g} Hz of the files as Raven reads them"
+        self._saved, self._saved_selection = said, self.view.selection
+        self._view_changed()
+        return True
+
+    def choose_raven_export(self) -> None:
+        """Ask where to write the selection table for Raven, and write it."""
+        if self.annotations_file is None or not self.annotations:
+            return
+        suggestion = raven_selections_path(self.annotations_file)
+        name, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export annotations for Raven",
+            str(suggestion),
+            "Raven selection tables (*.txt)",
+        )
+        if name:
+            self.export_raven(name)
 
     def _show_view_menu(self, position) -> None:
         """The menu of the right mouse button in the picture."""
@@ -2364,6 +2451,7 @@ class BrowserPanel(QStackedWidget):
             annotation = self.annotations[index]
             name = f"“{annotation.label}”" if annotation.label else "annotation"
             menu.addAction(f"Select {name}", lambda: self.select_annotation(index))
+            menu.addAction("Edit label and note…", lambda: self.choose_edit(index))
             menu.addAction(f"Remove {name}", lambda: self.remove_annotation(index))
             if annotation.note:
                 menu.addSeparator()
@@ -3047,6 +3135,7 @@ class BrowserWindow(QMainWindow):
         )
         file_menu.addAction(self.panel.save_action)
         file_menu.addAction(self.panel.annotate_action)
+        file_menu.addAction(self.panel.raven_action)
         file_menu.addSeparator()
         file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
 

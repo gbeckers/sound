@@ -303,9 +303,10 @@ gets the same name.
 
 Annotations are drawn in the spectrogram as dashed outlines with their label.
 Point at one and press the right mouse button to **select** what it marks,
-for instance to listen to it or measure it, or to **remove** it. To change
-one, remove it and annotate again. They can be hidden in the settings
-(**Annotations**).
+for instance to listen to it or measure it, to **edit** its label and note,
+or to **remove** it. To change the time or the frequencies of one, select it,
+change the selection, annotate that, and remove the old one. They can be
+hidden in the settings (**Annotations**).
 
 They are saved at once, in a file beside the recording: `night.annot.csv` for
 `night.wav` or `night.sound.yaml`. It is a table that a spreadsheet, R or
@@ -323,6 +324,19 @@ rate of a recording, and what you marked should stay where it is in the sound
 when that happens. [Reading recordings in Python](library.md) shows how to
 get them in seconds, hertz and time of day. Columns that you add to the file
 yourself are kept.
+
+To use the annotations in Raven (Raven Pro or Raven Lite), choose **File ▸
+Export annotations for Raven…**. It writes a selection table,
+`night.Table.1.selections.txt`, in seconds and hertz, that Raven opens on the
+recording; the label is in its **Annotation** column and the note in **Note**.
+The table is a copy for Raven: the annotations file stays what the browser
+reads and writes, so export again after you change annotations.
+
+Raven reads the audio files themselves and knows nothing of a sidecar. The
+table is therefore written by the sample rate that the files state, also when
+the sidecar corrects it, so that the selections are in the right place in
+Raven. For the same reason, time between the files of a recording in which
+nothing was recorded is not counted.
 
 Annotations made here are of all channels. They belong to the recording as
 it is put together: if you later add a file before the others in its sidecar,
@@ -490,7 +504,7 @@ the recorder's range was used:
 | Ctrl + scroll, or scroll on the frequency axis | Zoom in or out in frequency at the pointer |
 | Drag the frequency axis | Move to higher or lower frequencies |
 | Double-click the frequency axis | All frequencies |
-| Right button | Annotate the selection; on an annotation, select what it marks or remove it |
+| Right button | Annotate the selection; on an annotation, select what it marks, edit its label and note, or remove it |
 | Drag a side or corner of the selection | Change the selection |
 | Shift + drag in a spectrogram | Select time and frequencies |
 | Shift + drag in an oscillogram | Select time |
