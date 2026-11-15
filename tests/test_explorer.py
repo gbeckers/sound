@@ -346,3 +346,36 @@ def test_many_files_are_asked_about(app, card, monkeypatch):
     answer = QMessageBox.StandardButton.Yes
     assert window.new_recording() and len(drafted(window)) == 2
     window.close()
+
+
+def test_the_browser_follows_a_sidecar_that_is_saved(app, folder):
+    from soundgui.explorer import _BROWSER_TAB
+
+    window = ExplorerWindow(folder)
+    dawn = folder / "day2" / "dawn.wav"
+    window.select_path(dawn)
+    browser, view = window.browser, window.browser.view
+    assert window.tabs.currentIndex() == _BROWSER_TAB and view.finish()
+    assert browser.sound.channel_names == ("ch0", "ch1")
+    assert view.calibration(0) is None
+    # What is looked at: both channels, a part of the time, a selection.
+    browser.show_channels([0, 1])
+    view.set_view(500, 1500)
+    view.select(700, 900, 100, 200)
+    looked_at = (view.start, view.stop, view.channels, view.selection)
+
+    window.tabs.setCurrentIndex(_EDITOR_TAB)
+    table = window.editor.channels
+    for column, text in enumerate(("mic", "2.0", "Pa")):
+        table.item(0, column).setText(text)
+    assert window.editor.check() and window.editor.save()
+
+    # Without selecting anything else, the browser shows what was saved.
+    window.tabs.setCurrentIndex(_BROWSER_TAB)
+    assert browser.sound.channel_names == ("mic", "ch1")
+    assert browser.channel.text() == "All channels"
+    assert browser._channel_actions[0].text() == "mic"
+    assert view.calibration(0).reference == "20 µPa"
+    assert (view.start, view.stop, view.channels, view.selection) == looked_at
+    assert view.finish() and view._wave_label(0).endswith(" Pa")
+    window.close()

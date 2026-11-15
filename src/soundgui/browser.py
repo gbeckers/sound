@@ -2676,6 +2676,34 @@ class BrowserPanel(QStackedWidget):
         self._show_sound(sound)
         return True
 
+    def reload(self) -> bool:
+        """Open the file again, for what has changed in it or in its sidecar.
+
+        What is looked at stays as it is, if the recording is still as long
+        and has the same channels: the stretch of time, the frequencies, the
+        channels shown and what is selected. Returns whether it was opened.
+        """
+        if self.path is None:
+            return False
+        view, before = self.view, self.sound
+        shape = before and (before.nframes, before.samplerate, before.nchannels)
+        state = (view.start, view.stop, view.channels, view.channel, view.selection)
+        if not self.open(self.path):
+            return False
+        after = self.sound
+        if not shape or after is None:
+            return True
+        if shape == (after.nframes, after.samplerate, after.nchannels):
+            start, stop, channels, channel, selection = state
+            self.show_channels(channels)
+            view.listen(channel)
+            view.set_view(start, stop)
+            if selection is not None:
+                view.select(
+                    selection.start, selection.stop, selection.low, selection.high
+                )
+        return True
+
     def show_sound(self, sound: Sound, title: str | None = None) -> None:
         """Show ``sound``, which stays open when the panel lets go of it.
 

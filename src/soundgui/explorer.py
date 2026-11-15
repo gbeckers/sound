@@ -674,6 +674,10 @@ class ExplorerWindow(QMainWindow):
             # A new sidecar for several files, or one saved under another
             # name: that is what is being edited now.
             selection = (path,)
+        if self._browser_for == selection:
+            # The recording that the browser shows is described otherwise
+            # now: other names or calibration of channels, or other files.
+            self.browser.reload()
         self._selection = selection
         self._arranged = False
         self.reload()
