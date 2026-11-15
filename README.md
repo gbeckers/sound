@@ -53,6 +53,10 @@ See [Using the sound browser](docs/browser.md) for all of it.
   right-click, and choose **New recording from selection** to describe them
   as one recording.
 
+![The explorer with a recording of a night selected](docs/images/explorer-overview.png)
+
+See [Using the explorer](docs/explorer.md).
+
 **Descriptions that live next to the audio: sidecars** (`sound-editor`)
 
 A sidecar is a small, readable text file (YAML) next to your audio files. It
@@ -155,7 +159,10 @@ sound-browser recording.wav
 ```
 
 In the browser: scroll to zoom, drag to move, Shift + drag to select, Space to
-play. The [browser guide](docs/browser.md) has the rest.
+play. The [browser guide](docs/browser.md) has the rest, and there are guides
+for the [explorer](docs/explorer.md), for
+[describing a recording](docs/editor.md) with a sidecar, and for the
+[inspector](docs/inspector.md).
 
 From a terminal, everything that is known about a file:
 

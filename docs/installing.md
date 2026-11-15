@@ -38,10 +38,10 @@ After installing with the `all` or `gui` extra these commands are available:
 
 | Command | What it opens |
 |---|---|
-| `sound-explorer [FOLDER]` | A folder of recordings: a list of the audio files in it, and for the one selected its spectrogram, what is known about it, and its description |
+| `sound-explorer [FOLDER]` | A folder of recordings: a list of the audio files in it, and for the one selected its spectrogram, what is known about it, and its description; see [Using the explorer](explorer.md) |
 | `sound-browser [FILE]` | One recording as oscillogram and spectrogram; see [Using the sound browser](browser.md) |
-| `sound-inspector [FILE]` | Everything that is known about one file |
-| `sound-editor [FILE]` | The description (sidecar) of a recording |
+| `sound-inspector [FILE]` | Everything that is known about one file; see [Using the inspector](inspector.md) |
+| `sound-editor [FILE]` | The description (sidecar) of a recording; see [Describing a recording](editor.md) |
 
 And in a terminal, without a window:
 
@@ -58,3 +58,6 @@ pip install -e ".[dev,docs]"
 pytest
 sphinx-build -b html docs docs/_build/html
 ```
+
+The pictures in the documentation are made by `docs/screenshots.py`; run it
+again after a change to how the programs look.

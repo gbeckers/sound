@@ -301,6 +301,10 @@ choose it there. Give it a label, such as `song`, and if you like a note. The
 labels you used before in the recording are offered, so that the same thing
 gets the same name.
 
+![Two annotations in the spectrogram](images/browser-annotations.png)
+
+*Two annotations in the minute shown before.*
+
 Annotations are drawn in the spectrogram as dashed outlines with their label.
 Point at one and press the right mouse button to **select** what it marks,
 for instance to listen to it or measure it, to **edit** its label and note,
@@ -445,6 +449,10 @@ are kept between sessions. Each has a tooltip.
   there written beside it, for example `3.42 kHz · -41.7 dB`. With several
   channels shown, the line of the time goes through all of them and the level
   is that of the channel you point in.
+
+![Guides at the pointer](images/browser-guides.png)
+
+*The guides on the loud band at 6 kHz.*
 
   The level is in decibels relative to a sine as large as the recording can
   hold, as the colours are. It is the level of the pixel under the pointer:

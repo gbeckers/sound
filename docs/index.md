@@ -21,7 +21,11 @@ next to them.
 ## Where to go
 
 - New here: [Installing](installing.md), then
-  [Using the sound browser](browser.md).
+  [Using the explorer](explorer.md) for a folder of recordings, or
+  [Using the sound browser](browser.md) for one recording.
+- Recordings of several files, wrong clocks, names of channels:
+  [Describing a recording](editor.md).
+- What is in a file: [Using the inspector](inspector.md).
 - Analysing recordings in Python: [Reading recordings in Python](library.md)
   and the [reference](api.md).
 
@@ -30,7 +34,10 @@ next to them.
 :maxdepth: 2
 
 installing
+explorer
 browser
+editor
+inspector
 library
 ```
 

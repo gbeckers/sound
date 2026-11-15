@@ -1356,10 +1356,14 @@ class SpectrogramView(QWidget):
         while tick <= first + seconds:
             x = self._x_of((tick - origin) * rate)
             painter.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() + 4))
+            text = _clock(tick % 86400 if clock else tick, step)
+            # Under its tick, but whole and clear of the unit at the sides.
+            width = painter.fontMetrics().horizontalAdvance(text)
+            left = min(max(x - width / 2, plot.left()), self.width() - width - 2)
             painter.drawText(
-                QRectF(x - 60, plot.bottom() + 5, 120, _BOTTOM - 5),
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                _clock(tick % 86400 if clock else tick, step),
+                QRectF(left, plot.bottom() + 5, width + 1, _BOTTOM - 5),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+                text,
             )
             tick += step
 
