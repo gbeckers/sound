@@ -62,6 +62,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPen,
     QPolygonF,
     QResizeEvent,
     QWheelEvent,
@@ -70,12 +71,15 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -92,7 +96,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from sound import Sound, open_sound
+from sound import (
+    Annotation,
+    Sound,
+    annotations_path,
+    open_sound,
+    read_annotations,
+    write_annotations,
+)
 from sound._info import format_duration
 
 from ._measure import measure, measuring_scan
@@ -316,6 +327,8 @@ class ViewSettings:
     #: Whether lines cross where the pointer is, with the frequency and the
     #: level there written beside it.
     guides: bool = False
+    #: Whether the annotations of the recording are drawn in the spectrogram.
+    annotations: bool = True
     #: How many times as fast as it was recorded a sound is played.
     play_speed: float = 1.0
     #: Decibels by which it is made louder.
@@ -432,6 +445,8 @@ class SpectrogramView(QWidget):
         self.playhead: float | None = None
         #: What the user has selected; change it with :meth:`select`.
         self.selection: Selection | None = None
+        #: The annotations that are drawn; see :meth:`set_annotations`.
+        self.annotations: tuple[Annotation, ...] = ()
         # While selecting: where it began (x, y, frame, frequency or None for
         # all frequencies), and whether the pointer has left that place.
         self._selecting: tuple[float, float, float, float | None] | None = None
@@ -1021,6 +1036,8 @@ class SpectrogramView(QWidget):
                     if above is not None and said == self._wave_label(above)
                     else said,
                 )
+            if self.settings.annotations and self.annotations:
+                self._paint_annotations(painter, plot, lane, colormap)
             if self.selection is not None:
                 self._paint_selection(painter, wave, plot, lane, colormap)
                 # Said once, where it was last worked on.
@@ -1052,6 +1069,92 @@ class SpectrogramView(QWidget):
         self._paint_time_axis(painter, lanes[-1][1])
         if self.settings.guides:
             self._paint_guides(painter, lanes, colormap)
+
+    # --- annotations -----------------------------------------------------
+
+    def set_annotations(self, annotations: Sequence[Annotation]) -> None:
+        """Draw these annotations in the spectrogram, if the settings say so."""
+        self.annotations = tuple(annotations)
+        self.update()
+
+    def _annotation_rect(self, annotation: Annotation, lane: int) -> QRectF | None:
+        """Where ``annotation`` is in the spectrogram of a lane, if it is in view.
+
+        Cut off at the sides of the spectrogram. ``None`` if it is of another
+        channel than the lane shows, or wholly out of view.
+        """
+        sound = self.sound
+        if sound is None or self.stop <= self.start:
+            return None
+        if annotation.channel not in (None, self.channels[lane]):
+            return None
+        plot = self._plot_rect(lane)
+        left = max(self._x_of(annotation.start), plot.left())
+        right = min(self._x_of(annotation.stop), plot.right())
+        top, bottom = plot.top(), plot.bottom()
+        if annotation.low is not None and annotation.high is not None:
+            top = max(self._y_of(annotation.high * sound.samplerate, lane), top)
+            bottom = min(self._y_of(annotation.low * sound.samplerate, lane), bottom)
+        if right < left or bottom < top:
+            return None
+        # Always something to see and to point at.
+        return QRectF(left, top, max(right - left, 1.0), max(bottom - top, 1.0))
+
+    def annotation_at(self, x: float, y: float) -> int | None:
+        """The annotation that is drawn at a place in the widget, by its index.
+
+        Of several, the one that takes the least room: the others can be
+        pointed at beside it.
+        """
+        if not self.settings.annotations or self.sound is None:
+            return None
+        lane = self._lane_at(y)
+        found, least = None, math.inf
+        for index, annotation in enumerate(self.annotations):
+            box = self._annotation_rect(annotation, lane)
+            if box is not None and box.adjusted(-2, -2, 2, 2).contains(x, y):
+                area = box.width() * box.height()
+                if area < least:
+                    found, least = index, area
+        return found
+
+    def _paint_annotations(
+        self, painter: QPainter, plot: QRectF, lane: int, colormap: _Colormap
+    ) -> None:
+        line = QColor(colormap.ink)
+        line.setAlpha(200)
+        backdrop = QColor.fromRgb(int(colormap.colors[0]))
+        backdrop.setAlpha(170)
+        metrics = painter.fontMetrics()
+        painter.save()
+        painter.setClipRect(plot)
+        for annotation in self.annotations:
+            box = self._annotation_rect(annotation, lane)
+            if box is None:
+                continue
+            painter.setPen(QPen(line, 1, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
+            if not annotation.label:
+                continue
+            # Its name, inside it at the top, as far as there is room.
+            text = metrics.elidedText(
+                annotation.label, Qt.TextElideMode.ElideRight, int(box.width()) - 6
+            )
+            if not text or text == "…" or box.height() < metrics.height() + 2:
+                continue
+            tag = QRectF(
+                box.left() + 1,
+                box.top() + 1,
+                metrics.horizontalAdvance(text) + 6,
+                metrics.height() + 1,
+            )
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(backdrop)
+            painter.drawRect(tag)
+            painter.setPen(colormap.ink)
+            painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
 
     # --- the guides ------------------------------------------------------
 
@@ -2010,6 +2113,22 @@ class BrowserPanel(QStackedWidget):
         self._save_poll.setInterval(50)
         self._save_poll.timeout.connect(self._look_at_saving)
 
+        #: The file that the annotations of the recording are kept in, if it
+        #: is a recording that has a file; and what they are.
+        self.annotations_file: Path | None = None
+        self.annotations: list[Annotation] = []
+        self._annotations_error = ""
+        self.annotate_action = QAction("&Annotate selection…", self)
+        self.annotate_action.setShortcut(QKeySequence("Ctrl+L"))
+        self.annotate_action.setToolTip(
+            "Keep what is selected, with a label and a note, in the "
+            "annotations file beside the recording"
+        )
+        self.annotate_action.triggered.connect(self.choose_annotation)
+        self.annotate_action.setEnabled(False)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._show_view_menu)
+
         self.settings_action = QAction("Settings", self)
         self.settings_action.setCheckable(True)
         self.settings_action.setShortcut(QKeySequence("Ctrl+,"))
@@ -2078,8 +2197,16 @@ class BrowserPanel(QStackedWidget):
             text = f"{self._saved} · {text}"
         if self.player.error:
             text = f"⚠ {self.player.error} · {text}"
+        if self._annotations_error:
+            text = f"⚠ {self._annotations_error} · {text}"
         self.status.setText(text)
         self.info.show_for(self.source, self.view)
+        self.annotate_action.setEnabled(
+            self.sound is not None
+            and self.view.selection is not None
+            and self.annotations_file is not None
+            and not self._annotations_error
+        )
         self.save_action.setEnabled(
             self.sound is not None
             and self.view.selection is not None
@@ -2128,6 +2255,122 @@ class BrowserPanel(QStackedWidget):
     def _listen(self) -> None:
         if self.player.feed is not None:
             self.player.feed.channels = self.view.played  # heard from here on
+
+    # --- annotations -----------------------------------------------------
+
+    def _load_annotations(self) -> None:
+        """Take the annotations of the recording that is shown from their file."""
+        self.annotations, self._annotations_error = [], ""
+        path = self.source.path if self.source else None
+        path = path or getattr(self.sound, "path", None)  # of a Sound that was given
+        self.annotations_file = annotations_path(path) if path else None
+        if self.annotations_file is not None and self.annotations_file.exists():
+            try:
+                self.annotations = read_annotations(self.annotations_file)
+            except (OSError, ValueError) as e:
+                # Not written over then: it is someone's work.
+                self._annotations_error = f"Annotations cannot be read: {e}"
+        self.view.set_annotations(self.annotations)
+
+    def _store_annotations(self, annotations: list[Annotation]) -> bool:
+        """Write ``annotations`` to the file and show them; returns whether."""
+        if self.annotations_file is None or self._annotations_error:
+            return False
+        try:
+            write_annotations(self.annotations_file, annotations)
+        except OSError as e:
+            QMessageBox.warning(
+                self, "Annotations", f"The annotations were not saved.\n\n{e}"
+            )
+            return False
+        self.annotations = annotations
+        self.view.set_annotations(annotations)
+        self._view_changed()
+        return True
+
+    def annotate(self, label: str = "", note: str = "") -> bool:
+        """Keep what is selected as an annotation; returns whether it was.
+
+        It is written at once to the annotations file beside the recording,
+        which is made if there was none. The annotation is of all channels.
+        """
+        selection, sound = self.view.selection, self.sound
+        if sound is None or selection is None:
+            return False
+        annotation = Annotation.of(
+            sound,
+            selection.start,
+            selection.stop,
+            selection.low,
+            selection.high,
+            label=label,
+            note=note,
+        )
+        kept = sorted([*self.annotations, annotation], key=lambda a: (a.start, a.stop))
+        return self._store_annotations(kept)
+
+    def remove_annotation(self, index: int) -> bool:
+        """Take an annotation out of the file; returns whether it was."""
+        if not 0 <= index < len(self.annotations):
+            return False
+        kept = self.annotations[:index] + self.annotations[index + 1 :]
+        return self._store_annotations(kept)
+
+    def select_annotation(self, index: int) -> None:
+        """Select what an annotation marks."""
+        if self.sound is None or not 0 <= index < len(self.annotations):
+            return
+        a, rate = self.annotations[index], self.sound.samplerate
+        if a.low is None or a.high is None:
+            self.view.select(a.start, a.stop)
+        else:
+            self.view.select(a.start, a.stop, a.low * rate, a.high * rate)
+
+    def choose_annotation(self) -> None:
+        """Ask for a label and a note for what is selected, and keep it."""
+        if not self.annotate_action.isEnabled():
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Annotate selection")
+        label = QComboBox()
+        label.setEditable(True)
+        # Those used before in this recording, the last one first.
+        used = dict.fromkeys(a.label for a in reversed(self.annotations) if a.label)
+        label.addItems(list(used))
+        label.setCurrentText("")
+        note = QLineEdit()
+        form = QFormLayout()
+        form.addRow("Label", label)
+        form.addRow("Note", note)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+        label.setFocus()
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.annotate(label.currentText(), note.text())
+
+    def _show_view_menu(self, position) -> None:
+        """The menu of the right mouse button in the picture."""
+        if self.sound is None:
+            return
+        menu = QMenu(self.view)
+        index = self.view.annotation_at(position.x(), position.y())
+        if index is not None:
+            annotation = self.annotations[index]
+            name = f"“{annotation.label}”" if annotation.label else "annotation"
+            menu.addAction(f"Select {name}", lambda: self.select_annotation(index))
+            menu.addAction(f"Remove {name}", lambda: self.remove_annotation(index))
+            if annotation.note:
+                menu.addSeparator()
+                menu.addAction(annotation.note).setEnabled(False)
+            menu.addSeparator()
+        menu.addAction(self.annotate_action)
+        menu.exec(self.view.mapToGlobal(position))
 
     # --- saving ----------------------------------------------------------
 
@@ -2466,6 +2709,12 @@ class BrowserPanel(QStackedWidget):
             "frequency.\nWith several channels shown, in the one last "
             "clicked in."
         )
+        self.annotations_shown = QCheckBox("Annotations")
+        self.annotations_shown.setToolTip(
+            "The annotations of the recording, each drawn around what it "
+            "marks, with its label.\nPoint at one and press the right mouse "
+            "button to select what it marks or to remove it."
+        )
         self.guides = QCheckBox("Guides with frequency and level at the pointer")
         self.guides.setToolTip(
             "Two lines that cross where the pointer is in the spectrogram, "
@@ -2485,7 +2734,9 @@ class BrowserPanel(QStackedWidget):
 
         # By the names of the fields of ViewSettings.
         self._widgets: dict[str, QComboBox | QSpinBox | QCheckBox] = {
-            name: getattr(self, name) for name in vars(ViewSettings())
+            # ``annotations`` is what the panel holds of the recording.
+            name: getattr(self, "annotations_shown" if name == "annotations" else name)
+            for name in vars(ViewSettings())
         }
         inside = QWidget()
         boxes = QVBoxLayout(inside)
@@ -2525,6 +2776,7 @@ class BrowserPanel(QStackedWidget):
                     (None, self.scale_bar),
                     (None, self.selection_labels),
                     (None, self.selection_info),
+                    (None, self.annotations_shown),
                     (None, self.guides),
                 ),
             ),
@@ -2721,6 +2973,7 @@ class BrowserPanel(QStackedWidget):
         self.sound = sound
         self._show_level_rows()
         self.view.set_sound(sound)
+        self._load_annotations()
         self._fill_channels(sound.channel_names)
         self.setCurrentIndex(1)
         self._sync_player()
@@ -2730,6 +2983,7 @@ class BrowserPanel(QStackedWidget):
         """Show ``text`` instead of a recording, and let go of the recording."""
         self._close_sound()
         self.path = self.source = None
+        self._load_annotations()  # none
         self.title = ""
         self.message.setText(text)
         self.setCurrentIndex(0)
@@ -2792,6 +3046,7 @@ class BrowserWindow(QMainWindow):
             action("&Open…", self.choose_file, QKeySequence.StandardKey.Open)
         )
         file_menu.addAction(self.panel.save_action)
+        file_menu.addAction(self.panel.annotate_action)
         file_menu.addSeparator()
         file_menu.addAction(action("&Quit", self.close, QKeySequence.StandardKey.Quit))
 

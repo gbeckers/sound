@@ -1148,3 +1148,114 @@ def test_a_long_calibrated_amount_is_not_cut_off_beside_the_oscillogram(app, wav
     assert view._fitted_wave_label(label, picture, 16) == "-6 dB"
     assert view._fitted_wave_label("0.98 Pa", picture, 16) == "0.98 Pa"
     window.close()
+
+
+# --- annotations -------------------------------------------------------------
+
+
+def test_a_selection_is_kept_as_an_annotation_beside_the_recording(window, wav, app):
+    from sound import Annotation, read_annotations
+
+    panel, view = window.panel, window.panel.view
+    file = wav.with_name("rec.annot.csv")
+    assert panel.annotations_file == file and not file.exists()
+    assert not panel.annotate_action.isEnabled()  # nothing is selected
+    before = window.grab().toImage()
+
+    view.select(24000.4, 35999.2, 2000, 4000)
+    assert panel.annotate_action.isEnabled()
+    assert panel.annotate(" song ", "a note")
+    view.select(1000, 2000)  # of all frequencies, and earlier
+    assert panel.annotate("tick")
+    assert (
+        read_annotations(file)
+        == panel.annotations
+        == [
+            Annotation(1000, 2000, label="tick"),
+            Annotation(
+                24000, 36000, 2000 / 48000, 4000 / 48000, None, "song", "a note"
+            ),
+        ]
+    )
+    assert view.annotations == tuple(panel.annotations)
+
+    # They are drawn, unless the settings say not to.
+    view.clear_selection()
+    app.processEvents()
+    drawn = window.grab().toImage()
+    assert drawn != before
+    panel.annotations_shown.setChecked(False)
+    app.processEvents()
+    assert not view.settings.annotations and window.grab().toImage() == before
+    assert view.annotation_at(view._x_of(30000), view._y_of(3000)) is None
+    panel.annotations_shown.setChecked(True)
+
+    # Pointed at: the song between its frequencies, the tick at any.
+    assert view.annotation_at(view._x_of(30000), view._y_of(3000)) == 1
+    assert view.annotation_at(view._x_of(30000), view._y_of(10000)) is None
+    assert view.annotation_at(view._x_of(1500), view._y_of(10000)) == 0
+    panel.select_annotation(1)
+    assert view.selection == Selection(24000, 36000, 2000, 4000)
+    panel.select_annotation(0)
+    assert view.selection == Selection(1000, 2000, 0, 24000)
+    assert panel.remove_annotation(0) and not panel.remove_annotation(5)
+    assert [a.label for a in read_annotations(file)] == ["song"]
+
+
+def test_annotations_are_shown_when_a_recording_is_opened(app, wav):
+    from sound import Annotation, write_annotations
+
+    file = wav.with_name("rec.annot.csv")
+    write_annotations(file, [Annotation(100, 200, label="a", channel=1)])
+    window = BrowserWindow(wav)
+    window.show()
+    panel, view = window.panel, window.panel.view
+    assert [a.label for a in panel.annotations] == ["a"]
+    # Of the second channel only: not drawn in the first.
+    assert view.annotation_at(view._x_of(150), view._y_of(5000)) is None
+    panel.show_channels([0, 1])
+    assert view.annotation_at(view._x_of(150), view._y_of(5000, 1)) == 0
+    assert view.annotation_at(view._x_of(150), view._y_of(5000, 0)) is None
+    panel.show_message("gone")
+    assert panel.annotations == [] and panel.annotations_file is None
+    window.close()
+
+
+def test_annotations_that_cannot_be_read_are_not_written_over(app, wav):
+    file = wav.with_name("rec.annot.csv")
+    file.write_text("start_frame,stop_frame\n5,2\n", encoding="utf-8")
+    window = BrowserWindow(wav)
+    window.show()
+    panel = window.panel
+    assert panel.view.finish()
+    assert "Annotations cannot be read" in panel.status.text()
+    assert "line 2" in panel.status.text()
+    panel.view.select(1000, 2000)
+    assert not panel.annotate_action.isEnabled() and not panel.annotate("x")
+    assert file.read_text(encoding="utf-8") == "start_frame,stop_frame\n5,2\n"
+    window.close()
+
+
+def test_the_dialog_offers_the_labels_used_before(window, app, monkeypatch):
+    from soundgui import browser
+
+    panel, view = window.panel, window.panel.view
+    view.select(1000, 2000)
+    panel.annotate("song")
+    panel.annotate("call")
+    seen = {}
+
+    def accept(dialog):
+        label = dialog.findChild(browser.QComboBox)
+        seen["offered"] = [label.itemText(i) for i in range(label.count())]
+        label.setCurrentText("alarm")
+        dialog.findChild(
+            browser.QLineEdit, options=Qt.FindChildOption.FindDirectChildrenOnly
+        )
+        return browser.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(browser.QDialog, "exec", accept)
+    view.select(3000, 4000)
+    panel.annotate_action.trigger()
+    assert set(seen["offered"]) == {"song", "call"}
+    assert [a.label for a in panel.annotations] == ["song", "call", "alarm"]

@@ -90,6 +90,34 @@ recording from selection** in the menu of the right mouse button does the
 same for the files and folders that are selected, and shows the result in the
 Sidecar tab before anything is saved.
 
+## Annotations
+
+Stretches of a recording that were marked in the browser, or that you mark
+from Python, are kept in a file beside it; see
+[Annotations](browser.md#annotations) for what is in it.
+
+```python
+from sound import (
+    Annotation, annotation_table, annotations_path,
+    open_sound, read_annotations, write_annotations,
+)
+
+path = annotations_path("night.wav")          # night.annot.csv
+with open_sound("night.wav") as snd:
+    for row in annotation_table(path, snd):   # in seconds, hertz, time of day
+        print(row["label"], row["start_s"], row["low_hz"], row["start_datetime"])
+
+    found = read_annotations(path)
+    found.append(Annotation.of(snd, 12.5, 13.1, 3000, 6000, seconds=True, label="call"))
+    write_annotations(path, found)
+```
+
+The file holds frames and fractions of the sample rate;
+{func}`~sound.annotation_table` converts them with the sample rate and start
+time that the recording has now, so a rate corrected in the sidecar is taken
+into account. `pandas.DataFrame(annotation_table(path, snd))` makes a table
+of it.
+
 ## Writing
 
 {meth}`~sound.Sound.write` writes a stretch of a recording, or all of it, to a

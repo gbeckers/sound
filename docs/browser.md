@@ -10,6 +10,7 @@ because it only reads what is needed for the pixels on screen.
 - [Selecting](#selecting)
 - [Playing](#playing)
 - [Saving a selection](#saving-a-selection)
+- [Annotations](#annotations)
 - [Channels](#channels)
 - [Settings](#settings)
 - [All gestures and keys](#all-gestures-and-keys)
@@ -289,6 +290,44 @@ To make one file of a recording that consists of several, select all of it,
 or use `Sound.write` in Python (see
 [Reading recordings in Python](library.md)).
 
+## Annotations
+
+An annotation marks a stretch of a recording that you want to find again or
+count: a time, optionally between two frequencies, with a label and a note.
+
+To make one, select what you want to mark and choose **File ▸ Annotate
+selection…** (Ctrl+L), or press the right mouse button in the picture and
+choose it there. Give it a label, such as `song`, and if you like a note. The
+labels you used before in the recording are offered, so that the same thing
+gets the same name.
+
+Annotations are drawn in the spectrogram as dashed outlines with their label.
+Point at one and press the right mouse button to **select** what it marks,
+for instance to listen to it or measure it, or to **remove** it. To change
+one, remove it and annotate again. They can be hidden in the settings
+(**Annotations**).
+
+They are saved at once, in a file beside the recording: `night.annot.csv` for
+`night.wav` or `night.sound.yaml`. It is a table that a spreadsheet, R or
+Python opens:
+
+```
+start_frame,stop_frame,low,high,channel,label,note
+481200,502800,0.0417,0.125,,song,"male, perched"
+```
+
+Times are in samples (frames) from the start of the recording, and
+frequencies are fractions of the sample rate, so `0.125` at 48 kHz is 6 kHz.
+They are not in seconds and hertz because a sidecar can correct the sample
+rate of a recording, and what you marked should stay where it is in the sound
+when that happens. [Reading recordings in Python](library.md) shows how to
+get them in seconds, hertz and time of day. Columns that you add to the file
+yourself are kept.
+
+Annotations made here are of all channels. They belong to the recording as
+it is put together: if you later add a file before the others in its sidecar,
+they are no longer in the right place.
+
 ## Channels
 
 The **Channel** button shows which channels you are looking at. Click it for a
@@ -386,6 +425,7 @@ are kept between sessions. Each has a tooltip.
 
 - **Time scale bar**, **Times and frequencies at the selection** and
   **Details of the selection**.
+- **Annotations**: see [Annotations](#annotations).
 - **Guides with frequency and level at the pointer**: two lines that cross
   where the pointer is in the spectrogram, with the frequency and the level
   there written beside it, for example `3.42 kHz · -41.7 dB`. With several
@@ -450,6 +490,7 @@ the recorder's range was used:
 | Ctrl + scroll, or scroll on the frequency axis | Zoom in or out in frequency at the pointer |
 | Drag the frequency axis | Move to higher or lower frequencies |
 | Double-click the frequency axis | All frequencies |
+| Right button | Annotate the selection; on an annotation, select what it marks or remove it |
 | Drag a side or corner of the selection | Change the selection |
 | Shift + drag in a spectrogram | Select time and frequencies |
 | Shift + drag in an oscillogram | Select time |
@@ -475,3 +516,4 @@ the recorder's range was used:
 | Ctrl+, | Show or hide the settings |
 | Ctrl+O | Open a file |
 | Ctrl+Shift+S | Save the selection as a new file |
+| Ctrl+L | Annotate the selection |

@@ -63,6 +63,21 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.sound_from_sidecar
 ```
 
+## Annotations
+
+```{eval-rst}
+.. autoclass:: sound.Annotation
+   :members:
+
+.. autofunction:: sound.annotations_path
+
+.. autofunction:: sound.read_annotations
+
+.. autofunction:: sound.write_annotations
+
+.. autofunction:: sound.annotation_table
+```
+
 ## Looking at a recording
 
 This is imported from `soundgui`, the graphical part, which needs the `gui`

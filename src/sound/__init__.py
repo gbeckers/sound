@@ -2,6 +2,13 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from ._annotations import (
+    Annotation,
+    annotation_table,
+    annotations_path,
+    read_annotations,
+    write_annotations,
+)
 from ._channel_stack import ChannelStackSound
 from ._segmented import SegmentedSound
 from ._sidecar import (
@@ -24,6 +31,7 @@ except PackageNotFoundError:  # running from a source tree that is not installed
     __version__ = "0+unknown"
 
 __all__ = [
+    "Annotation",
     "AudioFile",
     "AudioMetadata",
     "Channel",
@@ -33,11 +41,15 @@ __all__ = [
     "SegmentedSound",
     "Sidecar",
     "Sound",
+    "annotation_table",
+    "annotations_path",
     "arrange_files",
     "dump_sidecar",
     "load_sidecar",
     "open_sound",
+    "read_annotations",
     "save_sidecar",
     "sound_from_sidecar",
+    "write_annotations",
     "write_sidecar",
 ]
