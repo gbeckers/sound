@@ -3,12 +3,13 @@ name = "sound"
 version = "0.2.0"
 description = "python module for scientists and field recordists working with audio files"
 authors = [{name="Gabriël Beckers"}]
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Topic :: Multimedia :: Sound/Audio :: Analysis",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -57,7 +58,7 @@ sound-editor = "soundgui._launch:editor"
 sound-browser = "soundgui._launch:browser"
 
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
