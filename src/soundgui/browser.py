@@ -309,6 +309,9 @@ class ViewSettings:
     selection_info: bool = True
     #: Whether its times and frequencies are written at the selection.
     selection_labels: bool = True
+    #: Whether lines cross where the pointer is, with the frequency and the
+    #: level there written beside it.
+    guides: bool = False
     #: How many times as fast as it was recorded a sound is played.
     play_speed: float = 1.0
     #: Decibels by which it is made louder.
@@ -344,6 +347,10 @@ class _Picture:
     low: np.ndarray
     high: np.ndarray
     amplitude: float
+    #: Decibels re a full-scale sine of each column and frequency bin, the
+    #: lowest bin first, and the columns in which nothing was recorded.
+    level: np.ndarray
+    gap: np.ndarray
 
 
 class SpectrogramView(QWidget):
@@ -384,6 +391,7 @@ class SpectrogramView(QWidget):
         self._lane = 0
         # Where the pointer is, for a line through all channels.
         self._pointer_x: float | None = None
+        self._pointer_y: float | None = None
         # While a side or corner of the selection is dragged: what was
         # selected, the sides in time and frequency that follow the pointer,
         # and how far in pixels they were from it when taken.
@@ -737,6 +745,8 @@ class SpectrogramView(QWidget):
                 snap.low[source],
                 snap.high[source],
                 amplitude,
+                level.astype(np.float32),
+                gap,
             )
         return pictures
 
@@ -940,7 +950,11 @@ class SpectrogramView(QWidget):
             if stacked:
                 self._paint_name(painter, plot, channel, colormap)
                 x = self._pointer_x
-                if x is not None and plot.left() <= x <= plot.right():
+                if (
+                    not self.settings.guides
+                    and x is not None
+                    and plot.left() <= x <= plot.right()
+                ):
                     line = QColor(colormap.ink)
                     line.setAlpha(110)
                     painter.fillRect(
@@ -955,6 +969,104 @@ class SpectrogramView(QWidget):
             painter.setPen(palette.windowText().color())
             self._paint_frequency_axis(painter, plot, unit=plot is lanes[-1][1])
         self._paint_time_axis(painter, lanes[-1][1])
+        if self.settings.guides:
+            self._paint_guides(painter, lanes, colormap)
+
+    # --- the guides ------------------------------------------------------
+
+    def level_at(self, frame: float, frequency: float, channel: int) -> float | None:
+        """The level that the picture shows at a time and frequency, in dB.
+
+        Decibels relative to a sine as large as the recording can hold. It is
+        the level of one pixel: of the frequency bin that ``frequency`` is
+        in, as the mean or the highest, by the settings, of the windows read
+        for that pixel's time. ``None`` where the picture shows nothing.
+        """
+        picture, sound = self._pictures.get(channel), self.sound
+        if picture is None or sound is None or picture.stop <= picture.start:
+            return None
+        columns, nbins = picture.level.shape
+        share = (frame - picture.start) / (picture.stop - picture.start)
+        if not 0 <= share <= 1 or not 0 <= frequency <= sound.samplerate / 2:
+            return None
+        column = min(int(share * columns), columns - 1)
+        if picture.gap[column]:
+            return None
+        row = round(frequency / (sound.samplerate / 2) * (nbins - 1))
+        return float(picture.level[column, row])
+
+    def calibration(self, channel: int) -> tuple[float, str] | None:
+        """What turns a level of ``channel`` into one of what it measured.
+
+        For a channel that says what its samples stand for, with a scale and
+        a unit: the decibels to add to a level relative to a full-scale sine,
+        and what the level is relative to then. That is 20 µPa, the reference
+        for sound in air, if the unit is Pa, and 1 of the unit otherwise; in
+        both cases as an effective (RMS) value. ``None`` for other channels.
+        """
+        if self.sound is None or not 0 <= channel < self.sound.nchannels:
+            return None
+        described = self.sound.channels[channel]
+        scale, unit = described.scale, (described.unit or "").strip()
+        if not scale or not unit or not math.isfinite(scale):
+            return None
+        reference, name = (20e-6, "20 µPa") if unit == "Pa" else (1.0, f"1 {unit}")
+        # A full-scale sine is as large as the scale, and 1/√2 of that RMS.
+        offset = 20 * math.log10(abs(scale) / math.sqrt(2) / reference)
+        return offset, name
+
+    def _guides(self) -> tuple[float, float, int, QRectF, str] | None:
+        """Where the guides cross: x, y, lane, and the box and text beside it.
+
+        ``None`` if the pointer is not in a spectrogram.
+        """
+        x, y = self._pointer_x, self._pointer_y
+        if not self.settings.guides or x is None or y is None or self.sound is None:
+            return None
+        lane = self._lane_at(y)
+        plot = self._plot_rect(lane)
+        if not plot.contains(x, y) or self.stop <= self.start:
+            return None
+        frequency = self._frequency_at(y, lane)
+        text = f"{frequency / 1000:.2f} kHz"
+        channel = self.channels[lane]
+        level = self.level_at(self._frame_at(x), frequency, channel)
+        calibration = self.calibration(channel)
+        if level is not None and calibration is not None:
+            text += f" · {level + calibration[0]:.1f} dB re {calibration[1]}"
+        elif level is not None:
+            text += f" · {level:.1f} dB"
+        metrics = self.fontMetrics()
+        width = metrics.horizontalAdvance(text) + 10
+        height = metrics.height() + 4
+        # Right above the crossing, or where there is room for it.
+        left = x + 8 if x + 8 + width <= plot.right() else x - 8 - width
+        top = y - 8 - height if y - 8 - height >= plot.top() else y + 8
+        return x, y, lane, QRectF(left, top, width, height), text
+
+    def _paint_guides(
+        self,
+        painter: QPainter,
+        lanes: list[tuple[QRectF, QRectF]],
+        colormap: _Colormap,
+    ) -> None:
+        found = self._guides()
+        if found is None:
+            return
+        x, y, lane, box, text = found
+        line = QColor(colormap.ink)
+        line.setAlpha(140)
+        for _, plot in lanes:  # the time, through all channels
+            painter.fillRect(QRectF(round(x), plot.top(), 1, plot.height()), line)
+        plot = lanes[lane][1]
+        painter.fillRect(QRectF(plot.left(), round(y), plot.width(), 1), line)
+        backdrop = QColor.fromRgb(int(colormap.colors[0]))
+        backdrop.setAlpha(190)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(backdrop)
+        painter.drawRoundedRect(box, 3, 3)
+        painter.setPen(colormap.ink)
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_name(
         self, painter: QPainter, plot: QRectF, channel: int, colormap: _Colormap
@@ -1389,7 +1501,7 @@ class SpectrogramView(QWidget):
             x, start, stop = self._drag
             shift = (x - position.x()) / self._columns() * (stop - start)
             self.set_view(start + shift, stop + shift)
-        self._point_line(position.x())
+        self._point_line(position.x(), position.y())
         lane = self._lane_at(position.y())
         plot = self._plot_rect(lane)
         frame = min(max(self._frame_at(position.x()), self.start), self.stop)
@@ -1408,10 +1520,19 @@ class SpectrogramView(QWidget):
             self.pointer += f", {frequency / 1000:.2f} kHz"
         self.changed.emit()
 
-    def _point_line(self, x: float | None) -> None:
-        """Move the line that follows the pointer through all channels."""
-        old, self._pointer_x = self._pointer_x, x
-        if len(self.channels) > 1:
+    def _point_line(self, x: float | None, y: float | None = None) -> None:
+        """Move the lines that follow the pointer: through all channels, or
+        the guides."""
+        before = self._guides()
+        old, self._pointer_x, self._pointer_y = self._pointer_x, x, y
+        if self.settings.guides:
+            for found in (before, self._guides()):  # only where they were and are
+                if found is not None:
+                    at_x, at_y, _, box, _ = found
+                    self.update(int(at_x) - 2, 0, 5, self.height())
+                    self.update(0, int(at_y) - 2, self.width(), 5)
+                    self.update(box.toAlignedRect().adjusted(-2, -2, 2, 2))
+        elif len(self.channels) > 1:
             for at in (old, x):  # only where the line was and is
                 if at is not None:
                     self.update(int(at) - 2, 0, 5, self.height())
@@ -2215,6 +2336,17 @@ class BrowserPanel(QStackedWidget):
             "frequency.\nWith several channels shown, in the one last "
             "clicked in."
         )
+        self.guides = QCheckBox("Guides with frequency and level at the pointer")
+        self.guides.setToolTip(
+            "Two lines that cross where the pointer is in the spectrogram, "
+            "with the frequency and the level there beside it.\nThe level is "
+            "that of the pixel under the pointer, in decibels relative to a "
+            "sine as large as the recording can hold:\nthe mean or the "
+            "highest, as set above, of what was read for that pixel.\n"
+            "For a channel whose sidecar gives it a scale and a unit it is the "
+            "level of what was measured:\nrelative to 20 µPa if the unit is "
+            "Pa, and to 1 of the unit otherwise."
+        )
         self.scale_bar = QCheckBox("Time scale bar")
         self.scale_bar.setToolTip(
             "A bar of a round duration over the spectrogram, to see at a "
@@ -2261,6 +2393,7 @@ class BrowserPanel(QStackedWidget):
                     (None, self.scale_bar),
                     (None, self.selection_labels),
                     (None, self.selection_info),
+                    (None, self.guides),
                 ),
             ),
         ):

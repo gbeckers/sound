@@ -380,6 +380,28 @@ are kept between sessions. Each has a tooltip.
 
 - **Time scale bar**, **Times and frequencies at the selection** and
   **Details of the selection**.
+- **Guides with frequency and level at the pointer**: two lines that cross
+  where the pointer is in the spectrogram, with the frequency and the level
+  there written beside it, for example `3.42 kHz · -41.7 dB`. With several
+  channels shown, the line of the time goes through all of them and the level
+  is that of the channel you point in.
+
+  The level is in decibels relative to a sine as large as the recording can
+  hold, as the colours are. It is the level of the pixel under the pointer:
+  of one frequency band of the spectrogram, over the time that the pixel
+  stands for. So it depends on the **Window** setting, and on **Show**:
+  the mean or the highest of what was read for that pixel. A pure
+  tone reads as its own level. When the status line says that the picture is
+  a sample of the sound, zoom in until all of it is read before you rely on
+  the number.
+
+  If the sidecar of the recording gives a channel a `scale` and a `unit`, the
+  level is that of what was measured, and the label says what it is relative
+  to: `3.42 kHz · 67.3 dB re 20 µPa`. A channel in `Pa` is given relative to
+  20 µPa, the reference for sound in air. Any other unit is given relative to
+  1 of that unit, so a hydrophone channel whose scale is stated in `µPa`
+  reads in dB re 1 µPa, the reference for sound in water. Both are effective
+  (RMS) values.
 
 ## All gestures and keys
 

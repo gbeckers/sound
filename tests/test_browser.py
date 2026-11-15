@@ -930,3 +930,114 @@ def test_a_sound_that_is_given_is_played_and_left_open(app, wav):
         assert not player.active and panel._play_sound is None
         assert closing.closed == 0
         assert sound.read_frames(0, 10).shape[0] == 10
+
+
+# --- guides at the pointer --------------------------------------------------
+
+
+def move_pointer(view, x, y):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    view.mouseMoveEvent(
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(x, y),
+            view.mapToGlobal(QPointF(x, y)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+
+
+def test_guides_say_frequency_and_level_at_the_pointer(window, app):
+    panel, view = window.panel, window.panel.view
+    plot = view._plot_rect()
+    x, y = plot.center().x(), view._y_of(3000)
+    assert not view.settings.guides
+    move_pointer(view, x, y)
+    assert view._guides() is None
+    without = window.grab().toImage()
+
+    panel.guides.setChecked(True)
+    assert view.settings.guides
+    # The left channel is a sine of 3 kHz at 16000 of 32768.
+    tone = 20 * np.log10(16000 / 32768)
+    at_x, at_y, lane, box, text = view._guides()
+    assert (at_x, at_y, lane) == (x, y, 0)
+    assert text == f"3.00 kHz · {tone:.1f} dB" == "3.00 kHz · -6.2 dB"
+    assert plot.contains(box)
+    assert view.level_at(48000, 3000, 0) == pytest.approx(tone, abs=0.05)
+    assert view.level_at(48000, 12000, 0) < -60  # where there is no sound
+    assert view.level_at(48000, 12000, 1) is None  # a channel that is not shown
+    assert view.level_at(96001, 3000, 0) is None  # after the end
+    app.processEvents()
+    assert window.grab().toImage() != without
+
+    # Near the right and the top there is still room for what is written.
+    move_pointer(view, plot.right() - 2, plot.top() + 2)
+    assert plot.contains(view._guides()[3])
+    # Not in the oscillogram, and not when the pointer is gone.
+    move_pointer(view, x, view._wave_rect().center().y())
+    assert view._guides() is None
+    move_pointer(view, x, y)
+    view.leaveEvent(None)
+    assert view._guides() is None
+
+
+def test_guides_go_through_all_channels_and_measure_the_one_pointed_in(window, app):
+    panel, view = window.panel, window.panel.view
+    panel.show_channels([0, 1])
+    assert view.finish()
+    panel.guides.setChecked(True)
+    x = view._plot_rect(1).center().x()
+    move_pointer(view, x, view._y_of(12000, 1))  # the right channel: 12 kHz
+    _, _, lane, _, text = view._guides()
+    assert lane == 1 and text == "12.00 kHz · -6.2 dB"
+    move_pointer(view, x, view._y_of(12000, 0))
+    assert float(view._guides()[4].split(" · ")[1].removesuffix(" dB")) < -60
+
+
+def test_guides_give_a_calibrated_level_for_a_channel_with_scale_and_unit(app, wav):
+    from sound import Channel, write_sidecar
+
+    # A full-scale sample is 2 Pa on the left; the right says nothing.
+    sidecar = write_sidecar(wav, channels=[Channel("mic", 2.0, "Pa"), "other"])
+    window = BrowserWindow(sidecar)
+    panel, view = window.panel, window.panel.view
+    window.show()
+    panel.show_channels([0, 1])
+    assert view.finish()
+    panel.guides.setChecked(True)
+
+    # A sine of 16000/32768 of 2 Pa: 0.977 Pa, 0.691 Pa RMS, 90.8 dB SPL.
+    spl = 20 * np.log10(16000 / 32768 * 2 / np.sqrt(2) / 20e-6)
+    offset, reference = view.calibration(0)
+    assert reference == "20 µPa"
+    assert view.level_at(48000, 3000, 0) + offset == pytest.approx(spl, abs=0.05)
+    x = view._plot_rect(0).center().x()
+    move_pointer(view, x, view._y_of(3000, 0))
+    assert view._guides()[4] == f"3.00 kHz · {spl:.1f} dB re 20 µPa"
+    assert view._guides()[4] == "3.00 kHz · 90.8 dB re 20 µPa"
+    # The channel that says nothing is relative to full scale, as before.
+    assert view.calibration(1) is None
+    move_pointer(view, x, view._y_of(12000, 1))
+    assert view._guides()[4] == "12.00 kHz · -6.2 dB"
+    window.close()
+
+
+def test_calibration_is_relative_to_one_of_any_other_unit(app, wav):
+    from sound import Channel, write_sidecar
+
+    sidecar = write_sidecar(
+        wav, channels=[Channel("hydrophone", 2e6, "µPa"), Channel("x", 3.0, None)]
+    )
+    window = BrowserWindow(sidecar)
+    view = window.panel.view
+    offset, reference = view.calibration(0)
+    assert reference == "1 µPa"
+    assert offset == pytest.approx(20 * np.log10(2e6 / np.sqrt(2)))
+    assert view.calibration(1) is None  # a scale of nothing that is named
+    assert view.calibration(7) is None
+    window.close()
