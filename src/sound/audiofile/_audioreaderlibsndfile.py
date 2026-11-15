@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from ._audioreaderpcm import validate_dtype
+from ._mp3 import SplicedFile, scan
 
 _INSTALL_MSG = (
     "Reading this file requires the optional 'soundfile' library. "
@@ -66,7 +67,10 @@ class SoundFileReader:
         except ImportError as e:
             raise ImportError(_INSTALL_MSG) from e
         self._path = Path(path)
+        self._spliced: SplicedFile | None = None
         self._sf: Any = _sf.SoundFile(str(self._path), mode="r")
+        if self._sf.subtype == "MPEG_LAYER_III":
+            self._give_frame_count(_sf)
         self._lock = threading.Lock()
         self._nframes = self._decodable_length()
         self._nchannels = self._sf.channels
@@ -111,25 +115,88 @@ class SoundFileReader:
                 tags[name] = value
         return tags
 
+    def _give_frame_count(self, _sf: Any) -> None:
+        """Reopen an MP3 that stores no frame count with one added.
+
+        libsndfile guesses the length of such a file and reads no further than
+        its guess, so that the end of the recording may be out of reach; see
+        :mod:`._mp3`. If anything about the file is unexpected it stays open
+        as it was.
+
+        With a frame count, the decoder also leaves out the 529 frames of
+        silence that MP3 decoding puts in front.
+        """
+        try:
+            layout = scan(self._path)
+        except OSError:
+            return
+        if layout is None or layout.has_info_frame or layout.nframes == 0:
+            return
+        spliced = SplicedFile.with_info_frame(self._path, layout)
+        try:
+            sndfile = _sf.SoundFile(spliced, mode="r")
+        except Exception:
+            spliced.close()
+            return
+        plain = self._sf
+        same = (sndfile.subtype, sndfile.samplerate, sndfile.channels) == (
+            plain.subtype,
+            plain.samplerate,
+            plain.channels,
+        )
+        # One MPEG frame is 1152 or 576 audio frames; the decoder may trim
+        # some from the total, but never as much as two MPEG frames.
+        counted = layout.nframes * (1152 if plain.samplerate >= 32000 else 576)
+        if not same or not counted - 2304 < len(sndfile) <= counted:
+            sndfile.close()
+            spliced.close()
+            return
+        plain.close()
+        self._sf, self._spliced = sndfile, spliced
+
     def _decodable_length(self) -> int:
         """Number of frames that can really be read.
 
         An MP3 without a Xing/Info header stores no frame count, and
-        libsndfile then estimates one from file size and bitrate. The estimate
-        counts tags as audio, so it can lie past the last frame that decodes.
-        For MPEG files the last second is therefore decoded to see where the
-        data ends. The estimate is only ever lowered: frames beyond it cannot
-        be read through libsndfile anyway.
+        libsndfile then estimates one from the file size and the bitrate of
+        the first frame. Tags count as audio in that estimate and a variable
+        bitrate makes it arbitrary, so it can lie anywhere past the last frame
+        that decodes. :meth:`_give_frame_count` normally prevents that, but
+        it leaves files alone that it does not understand. For MPEG files the
+        end is therefore looked for: in the last second of the claimed length,
+        and failing that by bisection.
+
+        The estimate is only ever lowered. When it is too low, the frames
+        beyond it cannot be read through libsndfile at all.
         """
         claimed = len(self._sf)
         if not self._sf.subtype.startswith("MPEG") or claimed == 0:
             return claimed
+        if self._spliced is not None:
+            # Every frame was counted. Looking for the end would make the
+            # decoder walk through the whole file, which takes a while when
+            # it reads through Python.
+            return claimed
+        second = self._sf.samplerate
+
+        def frames_from(start: int, count: int) -> int:
+            self._sf.seek(start)
+            return len(self._sf.read(count, dtype="float32", always_2d=True))
+
         try:
-            start = self._sf.seek(max(0, claimed - self._sf.samplerate))
-            end = start + len(self._sf.read(dtype="float32", always_2d=True))
+            lo, hi = 0, max(0, claimed - second)  # data ends in [lo, claimed]
+            if frames_from(hi, 1):
+                lo = hi
+            else:
+                while hi - lo > second:
+                    mid = (lo + hi) // 2
+                    if frames_from(mid, 1):
+                        lo = mid
+                    else:
+                        hi = mid
+            return min(claimed, lo + frames_from(lo, claimed - lo))
         except Exception:  # cannot check; keep what libsndfile reported
             return claimed
-        return min(claimed, end)
 
     def read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
         """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
@@ -148,6 +215,9 @@ class SoundFileReader:
         if self._sf is not None:
             self._sf.close()
             self._sf = None
+        if self._spliced is not None:
+            self._spliced.close()
+            self._spliced = None
 
     def __enter__(self) -> SoundFileReader:
         return self

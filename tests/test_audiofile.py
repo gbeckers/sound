@@ -9,6 +9,7 @@ import pytest
 from conftest import bext_chunk, chunk, ramp, wav_bytes
 
 from sound import AudioFile, Sound
+from sound.audiofile import _mp3 as mp3
 
 sf = pytest.importorskip("soundfile")
 
@@ -181,38 +182,127 @@ def test_flac_goes_through_libsndfile(tmp_path):
         assert af.read_strided_frames(0, 16, 8).shape == (24, 16, 2)
 
 
-def test_mp3_without_frame_count_reads_to_its_real_end(tmp_path):
-    # Constant bitrate, no Xing/Info frame, an ID3v2 tag in front: libsndfile
-    # estimates the length from the file size and counts the tag as audio.
-    path = tmp_path / "a.mp3"
-    tone = 0.1 * np.sin(2 * np.pi * 440 * np.arange(96000) / 48000)
+def headerless_mp3(path, signal, *, tagsize=0, **encoding):
+    """Write ``signal`` as MP3 at 48 kHz, then take away the frame count.
+
+    The Xing/Info frame that the encoder puts in front is removed, and an
+    ID3v2 tag of ``tagsize`` bytes is put there instead. Returns how many
+    frames libsndfile says the result has, and how many it gives.
+    """
     try:
-        sf.write(
-            path,
-            tone,
-            48000,
-            format="MP3",
-            bitrate_mode="CONSTANT",
-            compression_level=0.0,
-        )
+        sf.write(path, signal, 48000, format="MP3", **encoding)
     except (sf.LibsndfileError, TypeError, ValueError):
-        pytest.skip("this libsndfile / soundfile cannot write constant-bitrate MP3")
+        pytest.skip("this libsndfile / soundfile cannot write such MP3")
     raw = path.read_bytes()
-    info_frame = raw[: 144 * 320000 // 48000]  # first frame: 320 kbps, 48 kHz
-    assert raw[1] & 0xE0 == 0xE0 and raw[2] == 0xE4 and b"Info" in info_frame
-    tag = b"ID3\x04\x00\x00" + bytes([0, 0, 0x1F, 0x76]) + bytes(4086)
-    path.write_bytes(tag + raw[len(info_frame) :])
+    assert mp3.scan(path).has_info_frame
+    info_frame = mp3._frame(raw[:4]).size
+    tag = b""
+    if tagsize:
+        body = tagsize - 10
+        syncsafe = bytes((body >> shift) & 0x7F for shift in (21, 14, 7, 0))
+        tag = b"ID3\x04\x00\x00" + syncsafe + bytes(body)
+    path.write_bytes(tag + raw[info_frame:])
     with sf.SoundFile(path) as f:
-        claimed, decodable = len(f), len(f.read())
+        return len(f), len(f.read())
+
+
+TONE = 0.1 * np.sin(2 * np.pi * 440 * np.arange(96000) / 48000)
+CONSTANT = {"bitrate_mode": "CONSTANT", "compression_level": 0.0}
+
+
+@pytest.mark.parametrize("tagsize", [0, 4096, 200_000])
+def test_mp3_frames_are_counted(tmp_path, tagsize):
+    path = tmp_path / "a.mp3"
+    _, decodable = headerless_mp3(path, TONE, tagsize=tagsize, **CONSTANT)
+    layout = mp3.scan(path)
+    assert not layout.has_info_frame
+    assert (layout.tags_end, layout.first_frame) == (tagsize, tagsize)
+    assert layout.nframes * 1152 == decodable
+
+
+def test_what_is_not_mp3_is_not_counted(tmp_path, make_wav):
+    assert mp3.scan(make_wav("a.wav", ramp(5000, 1))) is None
+    empty = tmp_path / "empty.mp3"
+    empty.write_bytes(b"")
+    assert mp3.scan(empty) is None
+
+
+def test_spliced_file_reads_like_one_file(tmp_path):
+    path = tmp_path / "a.bin"
+    path.write_bytes(bytes(range(100)))
+    spliced = mp3.SplicedFile(path, [(0, 10), b"xyz", (10, 10), (50, 60)])
+    expected = bytes(range(10)) + b"xyz" + bytes(range(50, 60))
+    assert spliced.read() == expected and spliced.read(5) == b""
+    assert spliced.seek(0, 2) == spliced.tell() == len(expected)
+    for start in range(len(expected)):
+        spliced.seek(start)
+        assert spliced.read(7) == expected[start : start + 7]
+        assert spliced.tell() == min(start + 7, len(expected))
+    buffer = bytearray(8)
+    spliced.seek(8)
+    assert spliced.readinto(buffer) == 8 and buffer == expected[8:16]
+    spliced.close()
+    with pytest.raises(ValueError):
+        spliced.read()
+
+
+@pytest.mark.parametrize("tagsize", [4096, 200_000])  # 0.1 s and 5 s too long
+def test_mp3_without_frame_count_has_its_real_length(tmp_path, tagsize):
+    # libsndfile estimates the length from the file size, tag included.
+    path = tmp_path / "a.mp3"
+    claimed, decodable = headerless_mp3(path, TONE, tagsize=tagsize, **CONSTANT)
+    if claimed == decodable:
+        pytest.skip("this libsndfile reports the length of such a file correctly")
+
+    with AudioFile(path) as audio:
+        # at most the decoder's own delay is left out at the start
+        assert decodable - 1152 < audio.nframes <= decodable
+        n = audio.nframes
+        assert audio.read_frames().shape == (n, 1)
+        assert audio.read_frames(n - 100, 100).shape == (100, 1)
+        with pytest.raises(ValueError):
+            audio.read_frames(n - 100, 101)
+
+
+def test_mp3_without_frame_count_is_read_to_its_end(tmp_path):
+    # Variable bitrate with a loud start: libsndfile assumes that the whole
+    # file has the bitrate of its first frame and stops reading far too early.
+    rng = np.random.default_rng(0)
+    signal = np.concatenate([0.3 * rng.standard_normal(96000), np.zeros(96000), TONE])
+    path = tmp_path / "a.mp3"
+    claimed, decodable = headerless_mp3(path, signal, bitrate_mode="VARIABLE")
+    if claimed != decodable or decodable >= len(signal):
+        pytest.skip("this libsndfile reads such a file to its end")
+
+    with AudioFile(path) as audio:
+        assert len(signal) <= audio.nframes < len(signal) + 3 * 1152
+        end = audio.read_frames(len(signal) - 48000, 40000, 0)
+        assert np.std(end) == pytest.approx(np.std(TONE), rel=0.1)
+
+
+@pytest.mark.parametrize("tagsize", [4096, 200_000])
+def test_mp3_that_cannot_be_counted_ends_where_its_data_ends(
+    tmp_path, tagsize, monkeypatch
+):
+    from sound.audiofile import _audioreaderlibsndfile
+
+    monkeypatch.setattr(_audioreaderlibsndfile, "scan", lambda path: None)
+    path = tmp_path / "a.mp3"
+    claimed, decodable = headerless_mp3(path, TONE, tagsize=tagsize, **CONSTANT)
     if claimed == decodable:
         pytest.skip("this libsndfile reports the length of such a file correctly")
 
     with AudioFile(path) as audio:
         assert audio.nframes == decodable
         assert audio.read_frames().shape == (decodable, 1)
-        assert audio.read_frames(decodable - 100, 100).shape == (100, 1)
-        with pytest.raises(ValueError):
-            audio.read_frames(decodable - 100, 101)
+
+
+def test_mp3_with_frame_count_is_opened_as_it_is(tmp_path):
+    path = tmp_path / "a.mp3"
+    sf.write(path, TONE, 48000, format="MP3")
+    with AudioFile(path) as audio:
+        assert audio.nframes == len(TONE)
+        assert audio.read_frames().shape == (len(TONE), 1)
 
 
 def test_compressed_wave_goes_through_libsndfile(tmp_path):
