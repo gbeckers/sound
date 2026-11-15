@@ -181,6 +181,40 @@ def test_flac_goes_through_libsndfile(tmp_path):
         assert af.read_strided_frames(0, 16, 8).shape == (24, 16, 2)
 
 
+def test_mp3_without_frame_count_reads_to_its_real_end(tmp_path):
+    # Constant bitrate, no Xing/Info frame, an ID3v2 tag in front: libsndfile
+    # estimates the length from the file size and counts the tag as audio.
+    path = tmp_path / "a.mp3"
+    tone = 0.1 * np.sin(2 * np.pi * 440 * np.arange(96000) / 48000)
+    try:
+        sf.write(
+            path,
+            tone,
+            48000,
+            format="MP3",
+            bitrate_mode="CONSTANT",
+            compression_level=0.0,
+        )
+    except (sf.LibsndfileError, TypeError, ValueError):
+        pytest.skip("this libsndfile / soundfile cannot write constant-bitrate MP3")
+    raw = path.read_bytes()
+    info_frame = raw[: 144 * 320000 // 48000]  # first frame: 320 kbps, 48 kHz
+    assert raw[1] & 0xE0 == 0xE0 and raw[2] == 0xE4 and b"Info" in info_frame
+    tag = b"ID3\x04\x00\x00" + bytes([0, 0, 0x1F, 0x76]) + bytes(4086)
+    path.write_bytes(tag + raw[len(info_frame) :])
+    with sf.SoundFile(path) as f:
+        claimed, decodable = len(f), len(f.read())
+    if claimed == decodable:
+        pytest.skip("this libsndfile reports the length of such a file correctly")
+
+    with AudioFile(path) as audio:
+        assert audio.nframes == decodable
+        assert audio.read_frames().shape == (decodable, 1)
+        assert audio.read_frames(decodable - 100, 100).shape == (100, 1)
+        with pytest.raises(ValueError):
+            audio.read_frames(decodable - 100, 101)
+
+
 def test_compressed_wave_goes_through_libsndfile(tmp_path):
     path = tmp_path / "ulaw.wav"
     sf.write(str(path), ramp(200), 8000, subtype="ULAW")

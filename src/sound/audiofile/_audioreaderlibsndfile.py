@@ -68,7 +68,7 @@ class SoundFileReader:
         self._path = Path(path)
         self._sf: Any = _sf.SoundFile(str(self._path), mode="r")
         self._lock = threading.Lock()
-        self._nframes = len(self._sf)
+        self._nframes = self._decodable_length()
         self._nchannels = self._sf.channels
         self._samplerate = self._sf.samplerate
         self._encoding = f"{self._sf.format}/{self._sf.subtype}"
@@ -110,6 +110,26 @@ class SoundFileReader:
             if value:
                 tags[name] = value
         return tags
+
+    def _decodable_length(self) -> int:
+        """Number of frames that can really be read.
+
+        An MP3 without a Xing/Info header stores no frame count, and
+        libsndfile then estimates one from file size and bitrate. The estimate
+        counts tags as audio, so it can lie past the last frame that decodes.
+        For MPEG files the last second is therefore decoded to see where the
+        data ends. The estimate is only ever lowered: frames beyond it cannot
+        be read through libsndfile anyway.
+        """
+        claimed = len(self._sf)
+        if not self._sf.subtype.startswith("MPEG") or claimed == 0:
+            return claimed
+        try:
+            start = self._sf.seek(max(0, claimed - self._sf.samplerate))
+            end = start + len(self._sf.read(dtype="float32", always_2d=True))
+        except Exception:  # cannot check; keep what libsndfile reported
+            return claimed
+        return min(claimed, end)
 
     def read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
         """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
