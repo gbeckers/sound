@@ -228,7 +228,8 @@ def _ixml_chunk(channels: Sequence[Channel], note: str, location: Any) -> bytes:
         return f"{'  ' * indent}<{tag}>{escape(str(value))}</{tag}>"
 
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<BWFXML>"]
-    lines.append(element("IXML_VERSION", "2.10"))
+    # Tags as in revision 3.01 of the specification (gallery.co.uk/ixml).
+    lines.append(element("IXML_VERSION", "3.01"))
     if note:
         lines.append(element("NOTE", note))
     lines += ["  <TRACK_LIST>", element("TRACK_COUNT", len(channels), 2)]
