@@ -29,8 +29,9 @@ You can also pick the optional parts one by one, for example
 
 Uncompressed WAVE files are read directly, including the large variants
 (RF64, BW64) and the metadata that field recorders embed (`bext`, `iXML`, and
-others). Other formats, such as FLAC, are read through libsndfile if the
-`sndfile` extra is installed.
+others). Other formats, such as FLAC and MP3, are read through libsndfile if
+the `sndfile` extra is installed. [How audio files are read](reading-files.md)
+has the details.
 
 ## The programs
 

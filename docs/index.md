@@ -28,6 +28,8 @@ next to them.
 - What is in a file: [Using the inspector](inspector.md).
 - Analysing recordings in Python: [Reading recordings in Python](library.md)
   and the [reference](api.md).
+- Which files can be read and how, and what to know about MP3 files:
+  [How audio files are read](reading-files.md).
 
 ```{toctree}
 :caption: Using it
@@ -46,5 +48,6 @@ library
 :maxdepth: 2
 
 api
+reading-files
 design-proposal
 ```
