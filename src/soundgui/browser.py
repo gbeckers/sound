@@ -2777,7 +2777,7 @@ class BrowserPanel(QStackedWidget):
             "louder than the full scale is cut off, which is heard as "
             "distortion."
         )
-        self.play_filtered = QCheckBox("Only selected frequencies")
+        self.play_filtered = QCheckBox("Selected band only")
         self.play_filtered.setToolTip(
             "With frequencies selected in the spectrogram, play only those, "
             "so that soft sounds are not drowned by what is above and below."
@@ -2789,12 +2789,12 @@ class BrowserPanel(QStackedWidget):
             "and the lower one on the right.\nOtherwise one channel is played, "
             "on both sides."
         )
-        self.selection_info = QCheckBox("Details of the selection")
+        self.selection_info = QCheckBox("Selection details")
         self.selection_info.setToolTip(
             "Under the picture: where what is selected begins and ends, and "
             "measurements of it. They can be copied."
         )
-        self.selection_labels = QCheckBox("Times and frequencies at the selection")
+        self.selection_labels = QCheckBox("Selection labels")
         self.selection_labels.setToolTip(
             "In the spectrogram, at the sides of what is selected: when it "
             "begins and ends, how long it is, and its highest and lowest "
@@ -2807,7 +2807,7 @@ class BrowserPanel(QStackedWidget):
             "marks, with its label.\nPoint at one and press the right mouse "
             "button to select what it marks or to remove it."
         )
-        self.guides = QCheckBox("Guides with frequency and level at the pointer")
+        self.guides = QCheckBox("Pointer guides")
         self.guides.setToolTip(
             "Two lines that cross where the pointer is in the spectrogram, "
             "with the frequency and the level there beside it.\nThe level is "
@@ -2818,7 +2818,7 @@ class BrowserPanel(QStackedWidget):
             "level of what was measured:\nrelative to 20 µPa if the unit is "
             "Pa, and to 1 of the unit otherwise."
         )
-        self.scale_bar = QCheckBox("Time scale bar")
+        self.scale_bar = QCheckBox("Scale bar")
         self.scale_bar.setToolTip(
             "A bar of a round duration over the spectrogram, to see at a "
             "glance how much time the view holds."

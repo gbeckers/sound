@@ -205,9 +205,8 @@ of the picture. A label for which there is no free place is left out, and so
 is the time of a side that is out of view. They follow while you drag. With
 several channels shown they are in the channel you last clicked in.
 
-They can be turned off in the settings (**Times and frequencies at the
-selection**), for instance if you find them in the way; the same is said in
-the lines under the picture.
+They can be turned off in the settings (**Selection labels**), for instance if
+you find them in the way; the same is said in the lines under the picture.
 
 ### Details of the selection
 
@@ -228,7 +227,7 @@ For a long selection the measurements are made from a sample of it; the line
 then ends with `estimated from … % of it`.
 
 The text can be selected with the mouse and copied. The lines can be turned
-off in the settings (**Details of the selection**).
+off in the settings (**Selection details**).
 
 ## Playing
 
@@ -242,7 +241,7 @@ off in the settings (**Details of the selection**).
   you stop it.
 - **Which frequencies**: if the selection has a band of frequencies, only that
   band is played, so that a soft sound is not drowned by what is above and
-  below it. Turn off **Only selected frequencies** in the settings to hear
+  below it. Turn off **Selected band only** in the settings to hear
   everything.
 - **Which channel**: one channel is played, or two in stereo. With one
   channel shown it is that one; with several, see [Channels](#channels).
@@ -435,20 +434,23 @@ are kept between sessions. Each has a tooltip.
 - **Speed**: from 2 × down to 1/32.
 - **Gain**: how much louder sound is played than it was recorded. What gets
   louder than full scale is cut off, which you hear as distortion.
-- **Only selected frequencies**: see [Playing](#playing).
+- **Selected band only**: see [Playing](#playing).
 - **Stereo**: play two of the channels shown, left and right; see
   [Stereo](#stereo).
 
 **Also show**
 
-- **Time scale bar**, **Times and frequencies at the selection** and
-  **Details of the selection**.
+- **Scale bar**: the bar of a round duration in the top-left corner of the
+  spectrogram.
+- **Selection labels**: see
+  [Times and frequencies at the selection](#times-and-frequencies-at-the-selection).
+- **Selection details**: see [Details of the selection](#details-of-the-selection).
 - **Annotations**: see [Annotations](#annotations).
-- **Guides with frequency and level at the pointer**: two lines that cross
-  where the pointer is in the spectrogram, with the frequency and the level
-  there written beside it, for example `3.42 kHz · -41.7 dB`. With several
-  channels shown, the line of the time goes through all of them and the level
-  is that of the channel you point in.
+- **Pointer guides**: two lines that cross where the pointer is in the
+  spectrogram, with the frequency and the level there written beside it, for
+  example `3.42 kHz · -41.7 dB`. With several channels shown, the line of the
+  time goes through all of them and the level is that of the channel you
+  point in.
 
 ![Guides at the pointer](images/browser-guides.png)
 
