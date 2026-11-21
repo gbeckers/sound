@@ -146,7 +146,7 @@ def test_a_selection_table_for_raven(make_wav):
         "End Time (s)",
         "Low Freq (Hz)",
         "High Freq (Hz)",
-        "Annotation",
+        "Label",
         "Note",
         "species",
     ]

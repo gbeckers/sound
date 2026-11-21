@@ -331,7 +331,7 @@ yourself are kept.
 To use the annotations in Raven (Raven Pro or Raven Lite), choose **File ▸
 Export annotations for Raven…**. It writes a selection table,
 `night.Table.1.selections.txt`, in seconds and hertz, that Raven opens on the
-recording; the label is in its **Annotation** column and the note in **Note**.
+recording; the label is in its **Label** column and the note in **Note**.
 The table is a copy for Raven: the annotations file stays what the browser
 reads and writes, so export again after you change annotations.
 

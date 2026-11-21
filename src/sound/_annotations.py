@@ -406,8 +406,9 @@ def write_raven_selections(
     Times are counted as Raven counts them when it opens the files of a
     recording one after the other: without the gaps between them. A selection
     is of one channel in Raven; an annotation of all channels is written as
-    one of the first. The label is in the column ``Annotation`` and the note
-    in ``Note``; other columns of the annotations file follow.
+    one of the first. The label is in the column ``Label``, which is where
+    notelab and other programs that read these tables look for it, and the
+    note in ``Note``; other columns of the annotations file follow.
     """
     path = Path(path)
     if isinstance(annotations, (str, Path)):
@@ -425,7 +426,7 @@ def write_raven_selections(
         "End Time (s)",
         "Low Freq (Hz)",
         "High Freq (Hz)",
-        "Annotation",
+        "Label",
         "Note",
         *extra,
     ]
