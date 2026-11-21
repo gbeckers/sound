@@ -337,7 +337,13 @@ def file_samplerate(sound: Sound) -> float:
     """The sample rate that the files of ``sound`` state themselves.
 
     It is the rate of ``sound`` unless a sidecar replaces it, and it is what
-    a program that knows nothing of sidecars takes the files to have.
+    a program that knows nothing of sidecars takes the files to have. Use it
+    to turn times written by such programs (Praat TextGrids, Raven tables)
+    into frames, as ``round(seconds * file_samplerate(sound))``, and as the
+    rate to play the files at. :attr:`Sound.samplerate` is the true rate, for
+    turning frames into seconds of real time.
+
+    For a recording of several files it is the rate of the first.
     """
     seen: Any = sound
     while seen is not None:

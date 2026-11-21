@@ -101,13 +101,13 @@ from sound import (
     Annotation,
     Sound,
     annotations_path,
+    file_samplerate,
     open_sound,
     raven_selections_path,
     read_annotations,
     write_annotations,
     write_raven_selections,
 )
-from sound._annotations import file_samplerate
 from sound._info import format_duration
 
 from ._measure import measure, measuring_scan

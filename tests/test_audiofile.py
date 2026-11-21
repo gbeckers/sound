@@ -320,3 +320,76 @@ def test_not_audio(tmp_path):
         AudioFile(path)
     with pytest.raises(ValueError, match="dtype must be one of"):
         AudioFile(path, dtype="int8")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"not audio at all, just some text", b"RIFF", b"RIFF\x64\x00\x00\x00WAVE"],
+    ids=["empty", "text", "riff-only", "riff-without-chunks"],
+)
+def test_what_is_not_audio_raises_unreadable(tmp_path, content):
+    from sound import UnreadableAudioError, open_sound
+
+    path = tmp_path / "x.wav"
+    path.write_bytes(content)
+    with pytest.raises(UnreadableAudioError, match="cannot read"):
+        open_sound(path)
+    with pytest.raises(ValueError):  # what was raised before
+        AudioFile(path)
+
+
+def test_missing_file_is_not_unreadable_audio(tmp_path):
+    from sound import UnreadableAudioError
+
+    with pytest.raises(FileNotFoundError) as info:
+        AudioFile(tmp_path / "gone.wav")
+    assert not isinstance(info.value, UnreadableAudioError)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "fmt", "subtype"),
+    [
+        ("flac", "FLAC", "PCM_24"),
+        ("aiff", "AIFF", "PCM_16"),
+        ("w64", "W64", "PCM_16"),
+        ("caf", "CAF", "PCM_16"),
+        ("ogg", "OGG", "VORBIS"),
+    ],
+)
+def test_other_formats_through_libsndfile(tmp_path, suffix, fmt, subtype):
+    from sound import open_sound
+
+    if fmt not in sf.available_formats():
+        pytest.skip(f"this libsndfile has no {fmt}")
+    data = ramp(4000, 2) / 2**15
+    path = tmp_path / f"a.{suffix}"
+    sf.write(str(path), data, 44100, format=fmt, subtype=subtype)
+    with open_sound(path, dtype="float64") as snd:
+        assert (snd.samplerate, snd.nchannels) == (44100, 2)
+        assert snd.encoding == f"{fmt}/{subtype}"
+        expected = sf.read(str(path), dtype="float64", always_2d=True)[0]
+        assert snd.nframes == len(expected)
+        np.testing.assert_array_equal(snd.read_frames(), expected)
+
+
+@pytest.mark.parametrize("suffix", ["wav", "flac"])
+def test_threads_can_read_one_recording(tmp_path, suffix):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sound import open_sound
+
+    rng = np.random.default_rng(0)
+    data = rng.integers(-(2**15), 2**15, size=(50_000, 2)).astype(np.int16)
+    path = tmp_path / f"a.{suffix}"
+    sf.write(str(path), data, 8000, subtype="PCM_16")
+    starts = rng.integers(0, 49_000, size=400)
+    with open_sound(path, dtype="int16") as snd:
+
+        def read(start):
+            return snd.read_frames(int(start), 1000, channels=int(start) % 2)
+
+        with ThreadPoolExecutor(8) as pool:
+            for start, block in zip(starts, pool.map(read, starts), strict=True):
+                np.testing.assert_array_equal(
+                    block, data[start : start + 1000, start % 2]
+                )

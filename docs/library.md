@@ -29,6 +29,24 @@ If a sidecar named after the audio file lies next to it (`night.sound.yaml`
 for `night.wav`), what it says is applied: a corrected sample rate, a start
 time, channel names.
 
+A file that is there but is not audio that `sound` can read (a text file, an
+empty file, an unknown format) raises {class}`~sound.UnreadableAudioError`,
+so a program that goes through a folder can skip such files:
+
+```python
+from sound import UnreadableAudioError
+
+for path in sorted(folder.iterdir()):
+    try:
+        snd = open_sound(path)
+    except UnreadableAudioError:
+        continue
+```
+
+A missing file raises `FileNotFoundError`, as usual. A format that needs the
+`sndfile` extra (see [Installing](installing.md)) raises `ImportError` when it
+is not installed.
+
 ## Reading
 
 ```python
@@ -58,6 +76,11 @@ A recording that knows when it started can be read by the clock with
 {meth}`~sound.Sound.datetime_at` translate between frames and times.
 {meth}`~sound.Sound.read_strided_frames` reads windows at regular distances,
 which is what a spectrogram of a long recording needs.
+
+Several threads may read from the same open recording at the same time, for
+example a player and a program that computes something. Uncompressed WAVE
+files are opened anew for each read, and other formats are read one thread at
+a time.
 
 ## Recordings of several files
 
@@ -117,6 +140,19 @@ The file holds frames and fractions of the sample rate;
 time that the recording has now, so a rate corrected in the sidecar is taken
 into account. `pandas.DataFrame(annotation_table(path, snd))` makes a table
 of it.
+
+Times written by programs that know nothing of sidecars, such as Praat
+TextGrids, count seconds at the rate that the file states. When a sidecar
+corrects the sample rate, convert such times to frames with
+{func}`~sound.file_samplerate`, not with `snd.samplerate`, or they drift
+further from the right frames the later they are in the recording:
+
+```python
+from sound import file_samplerate
+
+with open_sound("night.wav") as snd:
+    frame = round(t * file_samplerate(snd))   # t: seconds from a TextGrid
+```
 
 {func}`~sound.write_raven_selections` writes the annotations as a selection
 table for Raven, in seconds and hertz:

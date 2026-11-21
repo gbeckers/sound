@@ -6,6 +6,7 @@ from ._annotations import (
     Annotation,
     annotation_table,
     annotations_path,
+    file_samplerate,
     raven_selections_path,
     read_annotations,
     write_annotations,
@@ -25,7 +26,7 @@ from ._sidecar import (
     write_sidecar,
 )
 from ._sound import Channel, Extent, Sound
-from .audiofile import AudioFile, AudioMetadata
+from .audiofile import AudioFile, AudioMetadata, UnreadableAudioError
 
 try:
     __version__ = version("sound")
@@ -43,10 +44,12 @@ __all__ = [
     "SegmentedSound",
     "Sidecar",
     "Sound",
+    "UnreadableAudioError",
     "annotation_table",
     "annotations_path",
     "arrange_files",
     "dump_sidecar",
+    "file_samplerate",
     "load_sidecar",
     "open_sound",
     "raven_selections_path",

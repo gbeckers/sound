@@ -7,6 +7,8 @@ Everything here is imported from `sound`, for example
 
 ```{eval-rst}
 .. autofunction:: sound.open_sound
+
+.. autoexception:: sound.UnreadableAudioError
 ```
 
 ## Recordings
@@ -80,6 +82,8 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.write_raven_selections
 
 .. autofunction:: sound.raven_selections_path
+
+.. autofunction:: sound.file_samplerate
 ```
 
 ## Looking at a recording

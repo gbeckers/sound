@@ -21,6 +21,18 @@ from ._audioreaderpcm import (
 from ._metadata import AudioMetadata, harvest_metadata
 from ._riffwave import RIFFWAVEError, RIFFWAVEMetaData
 
+
+class UnreadableAudioError(ValueError):
+    """A file that exists but cannot be read as audio.
+
+    It is not audio at all, it is empty, or it is in a format that neither
+    ``sound`` nor libsndfile reads. A file that is missing, or that cannot be
+    opened, raises :class:`OSError` instead, and a format that needs the
+    ``sndfile`` extra when it is not installed raises :class:`ImportError`.
+    It is a :class:`ValueError`, which is what was raised before it existed.
+    """
+
+
 # Embedded field → key in :attr:`Sound.metadata`.
 _DESCRIPTIVE_FIELDS = (
     ("description", "description"),
@@ -132,6 +144,10 @@ class AudioFile(Sound):
         # Whether reads give 24-bit samples in the low bits of an int32.
         self._int24_as_stored = False
         tags: dict[str, str] = {}
+        if self._path.stat().st_size == 0:  # OSError if it is not there
+            raise UnreadableAudioError(
+                f"cannot read {self._path} as audio: it is empty"
+            )
         try:
             self._riff = riff = RIFFWAVEMetaData(self._path)
             sampledtype, is_int24 = _resolve_nativesampleformat(riff.fmt)
@@ -159,7 +175,7 @@ class AudioFile(Sound):
             except ImportError:
                 raise
             except Exception as e:
-                raise ValueError(
+                raise UnreadableAudioError(
                     f"cannot read {self._path} as audio: {native_error}; "
                     f"libsndfile: {e}"
                 ) from e

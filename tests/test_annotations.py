@@ -168,8 +168,12 @@ def test_a_selection_table_for_raven(make_wav):
 
 
 def test_raven_gets_the_rate_of_the_files_and_time_without_gaps(make_wav, tmp_path):
-    from sound import SegmentedSound, write_raven_selections, write_sidecar
-    from sound._annotations import file_samplerate
+    from sound import (
+        SegmentedSound,
+        file_samplerate,
+        write_raven_selections,
+        write_sidecar,
+    )
 
     a = make_wav("a.wav", ramp(1000), 1000)
     b = make_wav("b.wav", ramp(1000), 1000)
@@ -197,3 +201,15 @@ def test_raven_gets_the_rate_of_the_files_and_time_without_gaps(make_wav, tmp_pa
         gapped = SegmentedSound([first, second], offsets=[0, 2000], fill=0)
         assert gapped.nframes == 3000
         assert cells(gapped)[:2] == ["0.500000000", "1.500000000"]
+
+
+def test_file_samplerate_of_a_file_with_its_own_sidecar(make_wav):
+    from sound import file_samplerate, write_sidecar
+
+    path = make_wav("night.wav", ramp(1000), 48000)
+    with open_sound(path) as sound:
+        assert file_samplerate(sound) == sound.samplerate == 48000
+    write_sidecar([path], samplerate=47999.3)
+    with open_sound(path) as sound:
+        assert sound.samplerate == 47999.3
+        assert file_samplerate(sound) == 48000
