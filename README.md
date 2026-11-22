@@ -1,22 +1,32 @@
 # sound
 
-Tools for scientists and nature recordists who work with audio recordings:
-look at them, listen to them, describe them, and read them in Python, however
-long they are.
+A Python library for scientists and nature recordists working with audio recordings.
 
-A night in the forest is easily ten hours and ten gigabytes, often cut into
-several files by the recorder. `sound` treats such a recording as one thing.
-It reads only the part you ask for, so a recording of a night opens as quickly
-as one of a second, and nothing is converted, copied or cached on the way.
+Recordings in the lab or the field can easily be hours or days long and are often cut into multiple audio files by 
+recording hardware. `sound` treats segmented recordings as one object and enables efficient reading as it reads only the 
+parts that are asked for and nothing is converted, copied or cached on the way. A recording of a night in the rainforest 
+opens as quickly as one of a second. In addition, `sound` enables the use of metadata that may be important for 
+scientific work, such as floating-point sampling rates for precise timing, calibrated sound levels, location data, and 
+arbitrary notes.
 
-![The browser showing an hour of a recording](docs/images/browser-overview.png)
-
-*An hour of Costa Rican rainforest in the browser.*
+`sound` includes graphical user interface components (GUI), such as an oscillogram and spectrogram browser that works 
+efficiently on very long and segmented recordings, a data inspector that shows detailed information on your audio files, 
+and an editor that allows you to add or override metadata and define sound objects from segmented recordings. These 
+components can each be used interactively from a command line interface, but a GUI sound explorer also ties these 
+components together so that users can use them without ever having to use or even know about any python code, and 
+quickly browse and inspect recording data sets, and listen to selections in time and frequency.
 
 > **Status: alpha.** The tools are in daily use by the author, but names,
 > file formats and behaviour can still change between versions. Audio files
 > are never modified: everything `sound` writes goes into small text files
 > next to them.
+
+
+![The browser showing an hour of a recording](docs/images/browser-overview.png)
+
+*An hour of Costa Rican rainforest in the browser.*
+
+
 
 ## What is in it
 
