@@ -2,30 +2,27 @@
 
 A Python library for scientists and nature recordists working with audio recordings.
 
-Recordings in the lab or the field can easily be hours or days long and are often cut into multiple audio files by 
-recording hardware. `sound` treats segmented recordings as one object and enables efficient reading of long recordings 
-as it reads only the parts that are asked for and nothing is converted, copied or cached on the way. A recording of a 
-night in the rainforest opens as quickly as one of a second. In addition, `sound` enables the use of metadata that may 
-be important for scientific work, such as floating-point sampling rates for precise timing, calibrated sound levels, 
-location data, and arbitrary notes.
+Field or lab recordings can easily be hours or days long and are often cut into multiple audio files by 
+recording hardware. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading 
+of potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support 
+but that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated 
+sound levels, location data, and arbitrary notes.
 
 `sound` includes graphical user interface (GUI) components, such as a spectrogram browser that works efficiently with 
 very long and/or segmented recordings, a data inspector that provides detailed audio information, and an editor that 
-allows you to add or override metadata and define sound objects from segmented recordings. These components 
-can each be used interactively from a command line interface, but a sound explorer also ties these components 
-together allowing users to quickly browse and inspect recording data sets, listen to selections in time and frequency, 
-and add metadata or annotations manually without having to know about or being exposed to any python code.
+allows you to add or override metadata and define sound objects from chunked or segmented recordings. These components 
+can each be used interactively from a command line interface, but `sound` also provides an explorer app that ties these 
+components together, allowing users to quickly browse and inspect recording data sets, listen to selections in time and 
+frequency, and add metadata or annotations manually without having to know anything about python.
 
 
-> **Status: alpha.** The tools are in daily use by the author, but names,
-> file formats and behaviour can still change between versions. Audio files
-> are never modified: everything `sound` writes goes into small text files
-> next to them.
+> **Status: alpha.** The tools `sound` provides are in daily use by the author, but names, file formats and behavior 
+> can still change between versions. Audio files are never modified: everything `sound` writes goes into small text 
+> files next to them.
 
 
-![The browser showing an hour of a recording](docs/images/browser-overview.png)
+![The explorer with a recording of a night selected](docs/images/explorer-overview.png)
 
-*An hour of Costa Rican rainforest in the browser.*
 
 ## What is in it
 
@@ -62,7 +59,6 @@ See [Using the sound browser](docs/browser.md) for all of it.
   right-click, and choose **New recording from selection** to describe them
   as one recording.
 
-![The explorer with a recording of a night selected](docs/images/explorer-overview.png)
 
 See [Using the explorer](docs/explorer.md).
 
