@@ -190,13 +190,13 @@ def night_pictures(folder: Path, replace: dict[str, str]) -> None:
     window = ExplorerWindow(folder)
     window.resize(1400, 760)
     window.show()
-    window.centralWidget().setSizes([700, 700])  # room for every column
+    window.centralWidget().setSizes([400, 1000])
     window.tree.setColumnWidth(0, 215)
     window.finish_scan()
     window.select_path(sidecar)
     view = window.browser.view
     settle(window)
-    view.set_view(0, 2 * 3600 * view.sound.samplerate)
+    view.set_view(0, 13 * 3600 * view.sound.samplerate)
     settle(window)
     grab(window, "explorer-overview", replace)
 
