@@ -122,7 +122,7 @@ class ExplorerWindow(QMainWindow):
         splitter.addWidget(self._build_tabs())
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
-        splitter.setSizes([620, 880])
+        splitter.setSizes([340, 1160])
         self.setCentralWidget(splitter)
 
         self._build_menus()
