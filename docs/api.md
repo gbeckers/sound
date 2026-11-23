@@ -84,6 +84,39 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.raven_selections_path
 
 .. autofunction:: sound.file_samplerate
+
+.. autofunction:: sound.read_raven_selections
+
+.. autofunction:: sound.new_annotation_id
+
+.. autofunction:: sound.find_parent
+```
+
+## Finding edges
+
+```{eval-rst}
+.. automodule:: sound._edges
+   :no-members:
+
+.. autofunction:: sound.snap
+
+.. autofunction:: sound.split
+
+.. autofunction:: sound.snapped
+
+.. autofunction:: sound.split_into
+
+.. autofunction:: sound.floor_of
+
+.. autoclass:: sound.SnapSettings
+   :members:
+
+.. autoclass:: sound.Edges
+   :members:
+
+.. autofunction:: sound.band_level
+
+.. autofunction:: sound.find_sounds
 ```
 
 ## Looking at a recording

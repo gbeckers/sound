@@ -2,7 +2,7 @@
 
 A Python library for scientists and nature recordists working with audio recordings.
 
-Field or lab recordings can easily be hours or days long and are often cut into multiple audio files by 
+Field or lab recording sessions can easily be hours or days long and are often cut into multiple audio files by 
 recording hardware. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading 
 of potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support 
 but that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated 

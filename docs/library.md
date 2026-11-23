@@ -135,6 +135,34 @@ with open_sound("night.wav") as snd:
     write_annotations(path, found)
 ```
 
+Annotations can be parts of others, such as the syllables of a song: give
+them an `id`, a `level` and the `id` of their `parent`, and say how their
+edges were placed. {func}`~sound.snap` finds where a sound starts and stops in
+a rough box, from the power in the box's band and channel, and
+{func}`~sound.split` finds each element of a run, such as a trill:
+
+```python
+import dataclasses
+from sound import SnapSettings, find_parent, new_annotation_id, snapped, split_into
+
+with open_sound("night.wav") as snd:
+    found = read_annotations(path)
+    rough = Annotation.of(snd, 12.45, 12.70, 3000, 6000, seconds=True,
+                          channel=1, level="syllable", label="A")
+    song = find_parent(rough, found, "song")
+    syllable = snapped(snd, rough)              # None: nothing in the box
+    if syllable is not None:
+        found.append(dataclasses.replace(
+            syllable, id=new_annotation_id(a.id for a in found),
+            parent=song.id if song else ""))
+    trill = split_into(snd, rough, SnapSettings(min_gap=0.004))
+```
+
+Each person annotating a recording can keep a file of their own,
+`annotations_path("night.wav", "hanna")` (`night.hanna.annot.csv`), and a
+selection table of Raven, or of a tool that writes its format, is read with
+{func}`~sound.read_raven_selections`.
+
 The file holds frames and fractions of the sample rate;
 {func}`~sound.annotation_table` converts them with the sample rate and start
 time that the recording has now, so a rate corrected in the sidecar is taken
