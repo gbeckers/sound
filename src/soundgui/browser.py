@@ -110,6 +110,7 @@ from sound import (
 )
 from sound._info import format_duration
 
+from ._annotating import Annotator
 from ._measure import measure, measuring_scan
 from ._player import Feed, Player
 from ._qt import application
@@ -429,6 +430,11 @@ class SpectrogramView(QWidget):
 
     changed = Signal()
     listened = Signal()
+    #: Emitted when a drag with the mouse has made a selection (``True``) or
+    #: moved a side of one (``False``), when the button is let go.
+    selection_made = Signal(bool)
+    #: Emitted with the place of a click that did not move the view.
+    clicked = Signal(float, float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -451,6 +457,13 @@ class SpectrogramView(QWidget):
         self.selection: Selection | None = None
         #: The annotations that are drawn; see :meth:`set_annotations`.
         self.annotations: tuple[Annotation, ...] = ()
+        #: The one of them that is drawn as chosen, by its index.
+        self.highlighted: int | None = None
+        #: A box drawn dashed, such as the one a selection was found in.
+        self.rough: Selection | None = None
+        #: The channel whose lane alone the selection is drawn in; ``None``:
+        #: all lanes, as the selection is of all channels.
+        self.selection_channel: int | None = None
         # While selecting: where it began (x, y, frame, frequency or None for
         # all frequencies), and whether the pointer has left that place.
         self._selecting: tuple[float, float, float, float | None] | None = None
@@ -472,6 +485,8 @@ class SpectrogramView(QWidget):
         self._shown: tuple[Scan, int] | None = None
         self._scan_began = 0.0
         self._drag: tuple[float, float, float] | None = None
+        # Where the left button was pressed, while it is.
+        self._pressed_at: tuple[float, float] | None = None
         # A drag along a frequency axis: where it began, and the band then.
         self._drag_band: tuple[float, float, float] | None = None
 
@@ -502,6 +517,7 @@ class SpectrogramView(QWidget):
         self.scan = self._shown = None
         self._pictures = {}
         self.selection = self._selecting = self._adjusting = self.playhead = None
+        self.rough = self.highlighted = self.selection_channel = None
         self.channels, self.channel = (0,), 0
         self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
         # The frequencies stay as they were, as far as this sound has them.
@@ -1042,7 +1058,12 @@ class SpectrogramView(QWidget):
                 )
             if self.settings.annotations and self.annotations:
                 self._paint_annotations(painter, plot, lane, colormap)
-            if self.selection is not None:
+            if self.rough is not None:
+                self._paint_rough(painter, plot, lane, colormap)
+            if self.selection is not None and self.selection_channel in (
+                None,
+                channel,
+            ):
                 self._paint_selection(painter, wave, plot, lane, colormap)
                 # Said once, where it was last worked on.
                 if self.settings.selection_labels and channel == self.channel:
@@ -1132,11 +1153,14 @@ class SpectrogramView(QWidget):
         metrics = painter.fontMetrics()
         painter.save()
         painter.setClipRect(plot)
-        for annotation in self.annotations:
+        for index, annotation in enumerate(self.annotations):
             box = self._annotation_rect(annotation, lane)
             if box is None:
                 continue
-            painter.setPen(QPen(line, 1, Qt.PenStyle.DashLine))
+            if index == self.highlighted:
+                painter.setPen(QPen(colormap.ink, 2))
+            else:
+                painter.setPen(QPen(line, 1, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
             if not annotation.label:
@@ -1159,6 +1183,42 @@ class SpectrogramView(QWidget):
             painter.setPen(colormap.ink)
             painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
+
+    def _paint_rough(
+        self, painter: QPainter, plot: QRectF, lane: int, colormap: _Colormap
+    ) -> None:
+        """The rough box, dotted, in the lane of the channel last clicked in."""
+        rough = self.rough
+        if rough is None or self.channels[lane] != self.channel:
+            return
+        x0, x1 = self._x_of(rough.start), self._x_of(rough.stop)
+        y0, y1 = self._y_of(rough.high, lane), self._y_of(rough.low, lane)
+        line = QColor(colormap.ink)
+        line.setAlpha(160)
+        painter.save()
+        painter.setClipRect(plot)
+        painter.setPen(QPen(line, 1, Qt.PenStyle.DotLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(QRectF(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1))
+        painter.restore()
+
+    def set_selection_channel(self, channel: int | None) -> None:
+        """Draw the selection only in the lane of ``channel``; ``None``: in all."""
+        if channel != self.selection_channel:
+            self.selection_channel = channel
+            self.update()
+
+    def set_rough(self, rough: Selection | None) -> None:
+        """Draw ``rough`` as a dotted box, or none."""
+        if rough != self.rough:
+            self.rough = rough
+            self.update()
+
+    def set_highlighted(self, index: int | None) -> None:
+        """Draw the annotation with this index as chosen, or none."""
+        if index != self.highlighted:
+            self.highlighted = index
+            self.update()
 
     # --- the guides ------------------------------------------------------
 
@@ -1600,6 +1660,7 @@ class SpectrogramView(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self.sound is None:
             return
         x, y = event.position().x(), event.position().y()
+        self._pressed_at = (x, y)
         lane = self._lane = self._lane_at(y)
         self.listen(self.channels[lane])
         modifiers = event.modifiers()
@@ -1628,11 +1689,25 @@ class SpectrogramView(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._selecting is not None and not self._selecting_moved:
             self.clear_selection()  # a Shift-click or Ctrl-click
+        made = self._selecting is not None and self._selecting_moved
+        adjusted = self._adjusting is not None and self.selection != self._adjusting[0]
+        x, y = event.position().x(), event.position().y()
+        pressed, self._pressed_at = self._pressed_at, None
+        click = (
+            self._drag is not None
+            and pressed is not None
+            and abs(x - pressed[0]) < 3
+            and abs(y - pressed[1]) < 3
+        )
         was_selecting = self._selecting is not None
         self._drag = self._drag_band = self._selecting = self._adjusting = None
         if was_selecting:
             self.update()  # the squares are back
-        self._point(event.position().x(), event.position().y())
+        self._point(x, y)
+        if (made or adjusted) and self.selection is not None:
+            self.selection_made.emit(made)
+        elif click:
+            self.clicked.emit(x, y)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.position().x() < _LEFT:  # on a frequency axis
@@ -2059,6 +2134,8 @@ class BrowserPanel(QStackedWidget):
 
     changed = Signal()
     saved = Signal(Path)
+    #: Emitted when the annotations are other ones: read, written or undone.
+    annotations_changed = Signal()
 
     def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2126,6 +2203,23 @@ class BrowserPanel(QStackedWidget):
         self.annotations_file: Path | None = None
         self.annotations: list[Annotation] = []
         self._annotations_error = ""
+        #: Kept apart from the others: annotations are then read from and
+        #: written to ``<stem>.<variant>.annot.csv``. See
+        #: :func:`sound.annotations_path`; set it before a recording is opened.
+        self.variant: str | None = None
+        # What the annotations were before each change, and after each undo.
+        self._undone: list[list[Annotation]] = []
+        self._redone: list[list[Annotation]] = []
+        self.undo_action = QAction("&Undo", self)
+        self.undo_action.setShortcut(QKeySequence.StandardKey.Undo)
+        self.undo_action.triggered.connect(self.undo)
+        self.redo_action = QAction("&Redo", self)
+        self.redo_action.setShortcut(QKeySequence("Ctrl+Shift+Z"))
+        self.redo_action.triggered.connect(self.redo)
+        for act in (self.undo_action, self.redo_action):
+            act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            act.setEnabled(False)
+            self.addAction(act)
         self.annotate_action = QAction("&Annotate selection…", self)
         self.annotate_action.setShortcut(QKeySequence("Ctrl+L"))
         self.annotate_action.setToolTip(
@@ -2143,6 +2237,9 @@ class BrowserPanel(QStackedWidget):
         self.raven_action.setEnabled(False)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._show_view_menu)
+        #: Annotation mode: see :mod:`soundgui._annotating`.
+        self.annotator = Annotator(self)
+        self.annotator.changed.connect(self._view_changed)
 
         self.settings_action = QAction("Settings", self)
         self.settings_action.setCheckable(True)
@@ -2214,6 +2311,9 @@ class BrowserPanel(QStackedWidget):
             text = f"⚠ {self.player.error} · {text}"
         if self._annotations_error:
             text = f"⚠ {self._annotations_error} · {text}"
+        said = self.annotator.describe() if hasattr(self, "annotator") else ""
+        if said:
+            text = f"{said} · {text}"
         self.status.setText(text)
         self.info.show_for(self.source, self.view)
         self.annotate_action.setEnabled(
@@ -2223,6 +2323,8 @@ class BrowserPanel(QStackedWidget):
             and not self._annotations_error
         )
         self.raven_action.setEnabled(self.sound is not None and bool(self.annotations))
+        self.undo_action.setEnabled(bool(self._undone))
+        self.redo_action.setEnabled(bool(self._redone))
         self.save_action.setEnabled(
             self.sound is not None
             and self.view.selection is not None
@@ -2279,28 +2381,64 @@ class BrowserPanel(QStackedWidget):
         self.annotations, self._annotations_error = [], ""
         path = self.source.path if self.source else None
         path = path or getattr(self.sound, "path", None)  # of a Sound that was given
-        self.annotations_file = annotations_path(path) if path else None
+        self.annotations_file = annotations_path(path, self.variant) if path else None
         if self.annotations_file is not None and self.annotations_file.exists():
             try:
                 self.annotations = read_annotations(self.annotations_file)
             except (OSError, ValueError) as e:
                 # Not written over then: it is someone's work.
                 self._annotations_error = f"Annotations cannot be read: {e}"
+        self._undone, self._redone = [], []
         self.view.set_annotations(self.annotations)
+        self.annotations_changed.emit()
 
-    def _store_annotations(self, annotations: list[Annotation]) -> bool:
-        """Write ``annotations`` to the file and show them; returns whether."""
+    def _store_annotations(
+        self, annotations: list[Annotation], *, undoing: bool = False
+    ) -> bool:
+        """Write ``annotations`` to the file and show them; returns whether.
+
+        What there was before can be had back with :meth:`undo`, unless this
+        is an undo or redo itself.
+        """
         if self.annotations_file is None or self._annotations_error:
             return False
         try:
             write_annotations(self.annotations_file, annotations)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             QMessageBox.warning(
                 self, "Annotations", f"The annotations were not saved.\n\n{e}"
             )
             return False
-        self.annotations = annotations
-        self.view.set_annotations(annotations)
+        if not undoing:
+            self._undone.append(self.annotations)
+            self._redone = []
+        self.annotations = list(annotations)
+        self.view.set_annotations(self.annotations)
+        self.annotations_changed.emit()
+        self._view_changed()
+        return True
+
+    def undo(self) -> bool:
+        """Take back the last change to the annotations; returns whether."""
+        if not self._undone:
+            return False
+        before, now = self._undone[-1], self.annotations
+        if not self._store_annotations(before, undoing=True):
+            return False
+        self._undone.pop()
+        self._redone.append(now)
+        self._view_changed()
+        return True
+
+    def redo(self) -> bool:
+        """Make again the change last taken back by :meth:`undo`."""
+        if not self._redone:
+            return False
+        after, now = self._redone[-1], self.annotations
+        if not self._store_annotations(after, undoing=True):
+            return False
+        self._redone.pop()
+        self._undone.append(now)
         self._view_changed()
         return True
 
@@ -3170,6 +3308,15 @@ class BrowserWindow(QMainWindow):
         view_menu.addSeparator()
         view_menu.addAction(self.panel.settings_action)
 
+        annotator = self.panel.annotator
+        annotate_menu = self.menuBar().addMenu("&Annotate")
+        annotate_menu.addAction(annotator.mode_action)
+        annotate_menu.addSeparator()
+        annotate_menu.addActions(annotator.level_actions)
+        annotate_menu.addSeparator()
+        annotate_menu.addAction(self.panel.undo_action)
+        annotate_menu.addAction(self.panel.redo_action)
+
         play_menu = self.menuBar().addMenu("&Play")
         play_menu.addAction(self.panel.play_action)
         play_menu.addAction(self.panel.stop_action)
@@ -3275,11 +3422,42 @@ def browse(
     return None
 
 
+def _options(argv: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Take ``--annotator NAME`` and ``--variant NAME`` out of ``argv``."""
+    rest, options = [], {}
+    names = {"--annotator": "annotator", "--variant": "variant"}
+    i = 0
+    while i < len(argv):
+        word = argv[i]
+        name, is_, value = word.partition("=")
+        if name in names and is_:
+            options[names[name]] = value
+        elif word in names and i + 1 < len(argv):
+            options[names[word]] = argv[i + 1]
+            i += 1
+        else:
+            rest.append(word)
+        i += 1
+    return rest, options
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the browser; an optional first argument is the file to show."""
-    argv = list(sys.argv if argv is None else argv)
+    """Run the browser; an optional first argument is the file to show.
+
+    ``--annotator NAME`` writes that name with every annotation made, and
+    starts in annotation mode; ``--variant NAME`` keeps the annotations in
+    ``<stem>.<NAME>.annot.csv``, apart from those of others.
+    """
+    argv, options = _options(list(sys.argv if argv is None else argv))
     app = application(argv)
-    window = BrowserWindow(argv[1] if len(argv) > 1 else None)
-    window.panel.restore(QSettings("sound", "browser"))
+    window = BrowserWindow()
+    panel = window.panel
+    panel.variant = options.get("variant") or None
+    if options.get("annotator"):
+        panel.annotator.annotator = options["annotator"]
+        panel.annotator.set_active(True)
+    if len(argv) > 1:
+        panel.open(argv[1])
+    panel.restore(QSettings("sound", "browser"))
     window.show()
     return app.exec()

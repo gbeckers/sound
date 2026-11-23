@@ -1,8 +1,9 @@
 # Proposal: structured annotation of song
 
-Status: draft, 2026-11-23. §2 and §3 (steps 1–2 of §7) implemented in
-`_annotations.py` and `_edges.py`; where they differ from this text, the
-code is right. The GUI (§4) is not implemented.
+Status: draft, 2026-11-23. Steps 1–3 of §7 are implemented: §2 and §3 in
+`sound/_annotations.py` and `sound/_edges.py`, §4.1–4.3 in
+`soundgui/_annotating.py`. Where they differ from this text, the code is
+right. §4.4–4.7 are not implemented.
 
 The browser can already mark a stretch of a recording, between two
 frequencies, with a label and a note, and keep it in `<stem>.annot.csv`. This
@@ -168,20 +169,23 @@ A toggle (toolbar + `A`) that switches the mouse and keyboard to annotating:
 
 ### 4.2 Keys
 
+As built (step 3). Every letter and digit is a label, so the commands are on
+other keys; the table in `docs/browser.md` is the user's version.
+
 | Key | Action |
 |---|---|
-| `A` | Annotation mode on/off |
-| `1` / `2` / `3` | Current level: bout-song / syllable / noise region (preset, §4.6) |
-| `Enter` | Accept pending box |
-| `N` | Accept, then make a new pending box right after this one: same band and channel, the same width in time, placed after the current one. Usually only a drag is needed. |
-| `R` | Split the pending box into a run of elements (§3.3), all with the current label |
-| letter keys (in syllable level) | Set the label of the pending/selected annotation (`A`–`Z`) |
-| digit keys with Ctrl (in song level) | Set the song-type label |
-| `F` then a key | Toggle a flag (`o` overlapped, `b` uncertain-boundary, `l` uncertain-label, `s` shifted, `g` graded, `z` buzz, ...; the table is part of the preset) |
-| `Space` | Play the selected annotation: its time span, filtered to its band, in its channel |
-| `[` / `]` | Select previous / next annotation of the current level |
-| `Del` | Remove the selected annotation (with undo) |
-| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo of annotation edits |
+| `Ctrl+M` | Annotation mode on/off |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Current level: song / syllable / noise region (preset, §4.6) |
+| `Enter` | Accept pending box; a box placed with Tab is looked in first, and kept by a second Enter |
+| `Tab` | Accept, then place a new pending box right after this one: same band and channel, the width of the rough box, starting where the one kept ends. It is looked in when it is moved or on Enter. |
+| `Ctrl+R` | Split the pending box (its rough box) or the chosen annotation into a run of elements (§3.3), all with the current label |
+| letter and digit keys | Set the label of the pending/chosen annotation, and of those that follow |
+| `Shift` + a letter | Toggle a flag (`O` overlapped, `B` uncertain-boundary, `L` uncertain-label, `S` shifted, `G` graded, `Z` buzz, `T` uncertain-type, `I` incomplete, `W` other-bird?, `C` continuous, `N` window, `F` focal) |
+| `Space` | Play the selection: for a chosen annotation its time span, filtered to its band, in its channel |
+| `[` / `]` | Choose previous / next annotation of the current level |
+| `Del` | Remove the chosen annotation |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo of any change to the annotations |
+| `Esc` | Drop the pending box / let go of the chosen annotation |
 
 Undo is needed now that edits are cheap; a simple stack of whole annotation
 lists is enough (files are small).

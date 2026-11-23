@@ -341,9 +341,62 @@ the sidecar corrects it, so that the selections are in the right place in
 Raven. For the same reason, time between the files of a recording in which
 nothing was recorded is not counted.
 
-Annotations made here are of all channels. They belong to the recording as
+Annotations made with **Annotate selection…** are of all channels; those
+made in annotation mode (below) are of one. They belong to the recording as
 it is put together: if you later add a file before the others in its sidecar,
 they are no longer in the right place.
+
+### Annotation mode
+
+For marking many parts of a recording, such as each syllable of a bird's
+song, choose **Annotate ▸ Annotation mode** (Ctrl+M). Then:
+
+1. **Draw a rough box** around a sound with Shift and drag, in the
+   spectrogram of the channel where it is clearest. Leave a little room
+   before and after it. The browser finds where the sound starts and stops in
+   that band and channel: the box you drew stays dotted, and the selection
+   shows the edges found. The status line says if the box cut the sound off.
+2. **Give it a label** by typing a letter or digit, and **flags** with Shift
+   and a letter (see below).
+3. **Keep it** with Enter. If the edges found are wrong, drag them first;
+   the annotation then says its edges were placed by hand.
+
+Tab keeps the box and places a box of the same size, band and channel right
+after it, for the next sound. Move it over the sound, or press Enter to look
+in it as it is, and Enter again to keep it. A run of like sounds, such as the
+elements of a trill, needs one box: Ctrl+R splits it into each of them.
+
+Annotations are of a **level**: songs (Ctrl+1), syllables (Ctrl+2) or noise
+(Ctrl+3). A syllable is kept as a part of the song it lies in. A box of noise
+is kept as drawn; the background level in it is then used to find the edges
+of boxes that have no room around them.
+
+Click an annotation to **choose** it: a label or flag typed then is its own,
+its edges can be dragged, Delete removes it, and Space plays it, in its band
+and channel. `[` and `]` choose the one before and after. Ctrl+Z takes back
+any change to the annotations, and Ctrl+Shift+Z makes it again.
+
+| Key | In annotation mode |
+|---|---|
+| Shift + drag | A rough box, looked in at once |
+| Enter | Keep the box (a box placed with Tab: look in it first) |
+| Tab | Keep it, and place the next |
+| Esc | Let go of the box or the annotation chosen |
+| A letter or digit | The label of the box, or of the annotation chosen, and of those that follow |
+| Shift + O, B, L, S, G, Z | Flags: overlapped, uncertain-boundary, uncertain-label, shifted, graded, buzz |
+| Shift + T, I, W, C, N, F | Flags: uncertain-type, incomplete, other-bird?, continuous, window, focal |
+| Ctrl + 1, 2, 3 | Mark songs, syllables, noise |
+| Ctrl + R | Split the box into each sound in it |
+| `[` and `]` | Choose the annotation before or after, of the level marked |
+| Delete | Remove the annotation chosen |
+| Ctrl + Z, Ctrl + Shift + Z | Undo, redo |
+
+Each annotation is written with its level, the song it is a part of, its
+flags, how its edges were placed and with which settings; see
+[the library](library.md#annotations). Started from the command line as
+`sound-browser --annotator NAME`, the browser starts in annotation mode and
+writes that name with each annotation; `--variant NAME` keeps them in a file
+of their own, `<stem>.<NAME>.annot.csv`, apart from those of others.
 
 ## Channels
 
