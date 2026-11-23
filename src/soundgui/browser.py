@@ -54,6 +54,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QBrush,
     QColor,
     QDragEnterEvent,
     QDropEvent,
@@ -122,6 +123,8 @@ _LEFT, _RIGHT, _BOTTOM, _TOP = 52, 10, 24, 6
 _WAVE_HEIGHT, _WAVE_GAP = 64, 6
 # Between the channels, if more than one is shown.
 _LANE_GAP = 12
+# What stands out on all colormaps: edges placed by hand, flags, focal songs.
+_HAND = QColor(255, 150, 30)
 # How near in pixels the pointer must be to a side of the selection to take
 # hold of it, and the size of the squares that mark the sides.
 _GRAB, _HANDLE = 5, 7
@@ -464,6 +467,15 @@ class SpectrogramView(QWidget):
         #: The channel whose lane alone the selection is drawn in; ``None``:
         #: all lanes, as the selection is of all channels.
         self.selection_channel: int | None = None
+        #: How annotations are drawn by their level: those of ``span_levels``
+        #: as a bar along the top of the spectrogram over a light band, such
+        #: as songs; those of ``hatched_levels`` hatched, such as noise; those
+        #: of ``hidden_levels`` not at all. A flag is marked in a box by the
+        #: letter ``flag_marks`` gives it, or else by its first.
+        self.span_levels: frozenset[str] = frozenset()
+        self.hatched_levels: frozenset[str] = frozenset()
+        self.hidden_levels: frozenset[str] = frozenset()
+        self.flag_marks: dict[str, str] = {}
         # While selecting: where it began (x, y, frame, frequency or None for
         # all frequencies), and whether the pointer has left that place.
         self._selecting: tuple[float, float, float, float | None] | None = None
@@ -1136,12 +1148,29 @@ class SpectrogramView(QWidget):
         lane = self._lane_at(y)
         found, least = None, math.inf
         for index, annotation in enumerate(self.annotations):
+            if annotation.level in self.hidden_levels:
+                continue
             box = self._annotation_rect(annotation, lane)
             if box is not None and box.adjusted(-2, -2, 2, 2).contains(x, y):
                 area = box.width() * box.height()
                 if area < least:
                     found, least = index, area
         return found
+
+    def set_levels(
+        self,
+        *,
+        span: Iterable[str] = (),
+        hatched: Iterable[str] = (),
+        hidden: Iterable[str] = (),
+        flag_marks: dict[str, str] | None = None,
+    ) -> None:
+        """Say how annotations of each level are drawn; see the attributes."""
+        self.span_levels = frozenset(span)
+        self.hatched_levels = frozenset(hatched)
+        self.hidden_levels = frozenset(hidden)
+        self.flag_marks = dict(flag_marks or {})
+        self.update()
 
     def _paint_annotations(
         self, painter: QPainter, plot: QRectF, lane: int, colormap: _Colormap
@@ -1153,16 +1182,40 @@ class SpectrogramView(QWidget):
         metrics = painter.fontMetrics()
         painter.save()
         painter.setClipRect(plot)
-        for index, annotation in enumerate(self.annotations):
+        # Spans first, so that what lies in them is drawn over them.
+        order = sorted(
+            range(len(self.annotations)),
+            key=lambda i: self.annotations[i].level not in self.span_levels,
+        )
+        for index in order:
+            annotation = self.annotations[index]
+            if annotation.level in self.hidden_levels:
+                continue
             box = self._annotation_rect(annotation, lane)
             if box is None:
                 continue
-            if index == self.highlighted:
-                painter.setPen(QPen(colormap.ink, 2))
+            chosen = index == self.highlighted
+            if annotation.level in self.span_levels:
+                self._paint_span(painter, plot, box, annotation, chosen, colormap)
+                continue
+            if annotation.edges == "hand":
+                pen = QPen(_HAND, 2 if chosen else 1)
+            elif annotation.edges:
+                pen = QPen(colormap.ink if chosen else line, 2 if chosen else 1)
+            elif chosen:
+                pen = QPen(colormap.ink, 2)
             else:
-                painter.setPen(QPen(line, 1, Qt.PenStyle.DashLine))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
+                pen = QPen(line, 1, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            if annotation.level in self.hatched_levels:
+                hatch = QColor(colormap.ink)
+                hatch.setAlpha(70)
+                painter.setBrush(QBrush(hatch, Qt.BrushStyle.BDiagPattern))
+            else:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
+            if annotation.flags:
+                self._paint_flags(painter, box, annotation, backdrop, colormap)
             if not annotation.label:
                 continue
             # Its name, inside it at the top, as far as there is room.
@@ -1183,6 +1236,75 @@ class SpectrogramView(QWidget):
             painter.setPen(colormap.ink)
             painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
+
+    def _paint_span(
+        self,
+        painter: QPainter,
+        plot: QRectF,
+        box: QRectF,
+        annotation: Annotation,
+        chosen: bool,
+        colormap: _Colormap,
+    ) -> None:
+        """A bar along the top of the spectrogram, with the label, over a band."""
+        focal = "focal" in annotation.flags
+        fill = QColor(_HAND if focal else colormap.ink)
+        fill.setAlpha(40 if focal else 18)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill)
+        painter.drawRect(box)
+        metrics = painter.fontMetrics()
+        bar = QRectF(box.left(), plot.top(), box.width(), metrics.height() + 2)
+        colour = QColor(_HAND if focal else colormap.ink)
+        colour.setAlpha(230 if chosen else 140)
+        painter.setBrush(colour)
+        painter.drawRect(bar)
+        if chosen:
+            painter.setPen(QPen(colormap.ink, 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(box.adjusted(1, 1, -1, -1))
+        marks = "".join(self._mark(f) for f in sorted(annotation.flags))
+        text = annotation.label + (f" {marks}" if marks else "")
+        text = metrics.elidedText(
+            text, Qt.TextElideMode.ElideRight, int(bar.width()) - 6
+        )
+        if text and text != "…":
+            ink = QColor.fromRgb(int(colormap.colors[0]))
+            painter.setPen(ink)
+            painter.drawText(
+                bar.adjusted(3, 0, -3, 0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                text,
+            )
+
+    def _mark(self, flag: str) -> str:
+        return self.flag_marks.get(flag) or flag[:1].upper()
+
+    def _paint_flags(
+        self,
+        painter: QPainter,
+        box: QRectF,
+        annotation: Annotation,
+        backdrop: QColor,
+        colormap: _Colormap,
+    ) -> None:
+        """The flags of a box, as letters at its bottom, as far as there is room."""
+        metrics = painter.fontMetrics()
+        marks = "".join(self._mark(f) for f in sorted(annotation.flags))
+        width = metrics.horizontalAdvance(marks) + 4
+        if width > box.width() - 2 or box.height() < 2 * metrics.height() + 4:
+            return
+        tag = QRectF(
+            box.right() - width - 1,
+            box.bottom() - metrics.height() - 2,
+            width,
+            metrics.height() + 1,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(backdrop)
+        painter.drawRect(tag)
+        painter.setPen(_HAND)
+        painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, marks)
 
     def _paint_rough(
         self, painter: QPainter, plot: QRectF, lane: int, colormap: _Colormap
@@ -2287,6 +2409,7 @@ class BrowserPanel(QStackedWidget):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addLayout(controls)
         layout.addWidget(self.splitter, 1)
+        layout.addWidget(self.annotator.strip_area)
         layout.addWidget(self.info)
         layout.addWidget(self.status)
 
@@ -3073,6 +3196,7 @@ class BrowserPanel(QStackedWidget):
         settings = ViewSettings(**found)
         self._show_level_rows(settings)
         self.view.apply(settings)
+        self.annotator.refresh_strip()  # its colours may be others
         self._view_changed()  # the status line may say other things
         feed = self.player.feed
         if feed is not None:  # heard from here on; the speed stays as it is
@@ -3313,6 +3437,8 @@ class BrowserWindow(QMainWindow):
         annotate_menu.addAction(annotator.mode_action)
         annotate_menu.addSeparator()
         annotate_menu.addActions(annotator.level_actions)
+        annotate_menu.addSeparator()
+        annotate_menu.addActions(annotator.show_actions)
         annotate_menu.addSeparator()
         annotate_menu.addAction(self.panel.undo_action)
         annotate_menu.addAction(self.panel.redo_action)

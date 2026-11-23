@@ -1,9 +1,16 @@
 # Proposal: structured annotation of song
 
-Status: draft, 2026-11-23. Steps 1–3 of §7 are implemented: §2 and §3 in
+Status: draft, 2026-11-23. Steps 1–4 of §7 are implemented: §2 and §3 in
 `sound/_annotations.py` and `sound/_edges.py`, §4.1–4.3 in
-`soundgui/_annotating.py`. Where they differ from this text, the code is
-right. §4.4–4.7 are not implemented.
+`soundgui/_annotating.py`, §4.4 in `soundgui/_exemplars.py`, §4.5 in the
+view. Where they differ from this text, the code is right. §4.6–4.7 are not
+implemented.
+
+As built for §4.4–4.5: the exemplar is the *first* annotation of each label
+in time; the frequency scale is the band all annotations of the level span
+together, and the time scale makes the longest exemplar 160 px. Levels are
+hidden from the Annotate menu, not the settings panel; song bars sit inside
+the top of the spectrogram rather than above it.
 
 The browser can already mark a stretch of a recording, between two
 frequencies, with a label and a note, and keep it in `<stem>.annot.csv`. This

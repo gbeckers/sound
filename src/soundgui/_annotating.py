@@ -1,0 +1,905 @@
+"""Annotation mode: marking the parts of a sound quickly, from the keyboard.
+
+In annotation mode a box drawn in the spectrogram (Shift and drag) is a
+*rough* box around a sound. Its edges are found in the sound at once (see
+:func:`sound.snap`): the box drawn stays dotted, and the selection shows the
+edges found. They can be dragged where they should be; Enter keeps the
+annotation, with the label, level, flags and channel that are current.
+
+Keys, while the picture has the keyboard:
+
+=====================  ==================================================
+Enter                  Keep the box as an annotation. A box that was
+                       placed and not yet looked in (after Tab) is looked
+                       in first; Enter again keeps it.
+Tab                    Keep it, and place a box of the same size, band and
+                       channel right after it, to be moved or kept.
+Esc                    Let go of the box or the annotation chosen.
+a letter or digit      The label: of the box, of the annotation chosen, and
+                       of those that follow.
+Shift + a letter       Put a flag on, or take it off; see :data:`FLAG_KEYS`.
+Ctrl + 1, 2, 3         Mark songs, syllables, or noise; see :data:`LEVELS`.
+Ctrl + R               Split the box into each of the sounds in it, as the
+                       elements of a trill.
+[ and ]                Choose the annotation before or after, of the level
+                       that is marked.
+Delete                 Take the annotation chosen away.
+=====================  ==================================================
+
+A click on an annotation chooses it: its box is selected, so that its edges
+can be dragged, and a label or flag is given to it. Ctrl+Z takes back any
+change (see :meth:`BrowserPanel.undo`).
+
+The levels and flags are for bird song, as the synevo project annotates it;
+they are meant to come from a preset file later.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final
+
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
+
+from sound import (
+    Annotation,
+    Edges,
+    SnapSettings,
+    Sound,
+    find_parent,
+    floor_of,
+    new_annotation_id,
+    snap,
+    split_into,
+)
+
+from ._exemplars import (
+    NARROWEST,
+    WIDEST,
+    Exemplar,
+    ExemplarStrip,
+    strip_area,
+    thumbnail_image,
+    thumbnail_levels,
+)
+
+if TYPE_CHECKING:
+    from .browser import BrowserPanel, Selection
+
+#: The levels, in the order of Ctrl+1, Ctrl+2, ...
+LEVELS: Final = ("song", "syllable", "noise")
+#: The level that an annotation of a level is a part of.
+PARENT_LEVEL: Final = {"syllable": "song"}
+#: Levels whose boxes are kept as they are drawn, not looked in.
+UNSNAPPED: Final = frozenset({"noise"})
+#: Levels drawn as a bar over a band (they hold others), and hatched.
+SPANS: Final = frozenset({"song"})
+HATCHED: Final = frozenset({"noise"})
+#: The flags, by the letter that with Shift puts them on or off.
+FLAG_KEYS: Final = {
+    "O": "overlapped",
+    "B": "uncertain-boundary",
+    "L": "uncertain-label",
+    "S": "shifted",
+    "G": "graded",
+    "Z": "buzz",
+    "T": "uncertain-type",
+    "I": "incomplete",
+    "W": "other-bird?",
+    "C": "continuous",
+    "N": "window",
+    "F": "focal",
+}
+
+
+@dataclass
+class _Pending:
+    """A box that is being made, before it is kept."""
+
+    #: The box as drawn, in frames and Hz.
+    rough: Selection
+    #: The channel it is of; ``None`` for a recording of one channel.
+    channel: int | None
+    label: str = ""
+    flags: frozenset[str] = field(default_factory=frozenset)
+    #: Whether the sound has been looked in for edges; a box placed with Tab
+    #: has not, until it is moved or Enter is pressed.
+    looked: bool = False
+    #: The edges found: the selection unless they were dragged.
+    found: Edges | None = None
+    #: The settings the edges were found with.
+    snap: str = ""
+
+
+class Annotator(QObject):
+    """Annotation mode of a :class:`~soundgui.browser.BrowserPanel`.
+
+    :attr:`changed` is emitted whenever what it would say in the status line
+    changes; see :meth:`describe`.
+    """
+
+    changed = Signal()
+
+    def __init__(self, panel: BrowserPanel) -> None:
+        super().__init__(panel)
+        self.panel = panel
+        self.active = False
+        #: The level of what is marked; one of :data:`LEVELS`.
+        self.level = "syllable"
+        #: The label last given at each level, for the next box.
+        self.labels: dict[str, str] = {}
+        #: Who annotates; written with each annotation.
+        self.annotator = ""
+        self.settings = SnapSettings()
+        #: The box being made, or ``None``.
+        self.pending: _Pending | None = None
+        #: The index of the annotation chosen, or ``None``.
+        self.chosen: int | None = None
+        self._chosen_id = ""  # by which it is found again after a change
+        #: What was last done or found, said in the status line.
+        self.message = ""
+        self._sound: Sound | None = None
+        self._sound_of: Sound | None = None  # the panel's sound it is a copy of
+
+        self.mode_action = QAction("Annotation &mode", self)
+        self.mode_action.setCheckable(True)
+        self.mode_action.setShortcut(QKeySequence("Ctrl+M"))
+        self.mode_action.setToolTip(
+            "Mark songs and syllables with the keyboard: Shift and drag a rough "
+            "box, Enter to keep it (Ctrl+M)"
+        )
+        self.mode_action.toggled.connect(self.set_active)
+        self.level_actions = []
+        for number, level in enumerate(LEVELS, 1):
+            act = QAction(f"Mark {level}s", self)
+            act.setCheckable(True)
+            act.setShortcut(QKeySequence(f"Ctrl+{number}"))
+            act.triggered.connect(lambda _=False, level=level: self.set_level(level))
+            self.level_actions.append(act)
+        for act in (self.mode_action, *self.level_actions):
+            act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            panel.addAction(act)
+        self.show_actions = []
+        for level in LEVELS:
+            act = QAction(f"Show {level}s", self)
+            act.setCheckable(True)
+            act.setChecked(True)
+            act.toggled.connect(self._shown_levels)
+            self.show_actions.append(act)
+        self._sync_actions()
+
+        #: The first annotation of each label, to compare with: see
+        #: :mod:`soundgui._exemplars`. Shown below the picture while annotating.
+        self.strip = ExemplarStrip()
+        self.strip.chosen.connect(lambda index: self.choose(index))
+        self.strip_area = strip_area(self.strip)
+        self.strip_area.hide()
+        self._strip_key: object = None
+        self._thumbnails: dict[tuple, tuple] = {}
+
+        view = panel.view
+        view.set_levels(
+            span=SPANS,
+            hatched=HATCHED,
+            flag_marks={flag: letter for letter, flag in FLAG_KEYS.items()},
+        )
+        view.selection_made.connect(self._selection_made)
+        view.clicked.connect(self._clicked)
+        view.installEventFilter(self)
+        panel.annotations_changed.connect(self._annotations_changed)
+        panel.changed.connect(self._panel_changed)
+        self.changed.connect(self._sync_channel)
+        self.changed.connect(self.refresh_strip)
+
+    # --- state -----------------------------------------------------------
+
+    def set_active(self, active: bool) -> None:
+        """Start or end annotation mode."""
+        if active == self.active:
+            return
+        self.active = active
+        if not active:
+            self.cancel()
+        self.message = "" if active else "Annotation mode ended"
+        with _blocked(self.mode_action):
+            self.mode_action.setChecked(active)
+        self.strip_area.setVisible(active)
+        self._sync_actions()
+        self.changed.emit()
+
+    def set_level(self, level: str) -> None:
+        """Mark annotations of ``level`` from now on."""
+        if level not in LEVELS:
+            raise ValueError(f"a level is one of {LEVELS}; got {level!r}")
+        self.level = level
+        if self.pending is not None:
+            self.pending.label = self.labels.get(level, "")
+        self.message = f"Marking {level}s"
+        self._sync_actions()
+        self.changed.emit()
+
+    def _sync_channel(self) -> None:
+        """Draw the selection in the lane of the channel it is of, alone."""
+        channel = None
+        if self.active and self.pending is not None:
+            channel = self.pending.channel
+        elif self.active and self.chosen is not None:
+            channel = self.panel.annotations[self.chosen].channel
+        self.panel.view.set_selection_channel(channel)
+
+    def _shown_levels(self) -> None:
+        view = self.panel.view
+        hidden = {
+            level
+            for level, act in zip(LEVELS, self.show_actions, strict=True)
+            if not act.isChecked()
+        }
+        view.set_levels(
+            span=view.span_levels,
+            hatched=view.hatched_levels,
+            hidden=hidden,
+            flag_marks=view.flag_marks,
+        )
+
+    def _current_label(self) -> str:
+        """The label outlined in the strip: of the box, or the one chosen."""
+        if self.pending is not None:
+            return self.pending.label
+        if self.chosen is not None:
+            return self.panel.annotations[self.chosen].label
+        return self.labels.get(self.level, "")
+
+    def refresh_strip(self) -> None:
+        """Show in the strip the labels of the level marked, as they are now."""
+        if not self.active:
+            return
+        view, sound = self.panel.view, self.panel.sound
+        settings = view.settings
+        of_level = [
+            (i, a)
+            for i, a in enumerate(self.panel.annotations)
+            if a.level == self.level
+        ]
+        key = (
+            self.level,
+            self._current_label(),
+            settings.colormap,
+            settings.db_range,
+            id(sound),
+            tuple(
+                (a.start, a.stop, a.low, a.high, a.channel, a.label)
+                for _, a in of_level
+            ),
+        )
+        if key == self._strip_key:
+            return
+        self._strip_key = key
+        current = self._current_label()
+        if sound is None or not of_level:
+            self.strip.set_exemplars(
+                [],
+                current,
+                f"No {self.level}s yet: the first of each label "
+                "will be shown here, to compare with",
+            )
+            return
+        try:
+            exemplars = self._exemplars(of_level)
+        except Exception as e:  # anything a broken file can throw
+            self.strip.set_exemplars([], current, f"⚠ The sound could not be read: {e}")
+            return
+        self.strip.set_exemplars(exemplars, current)
+
+    def _exemplars(self, of_level: list[tuple[int, Annotation]]) -> list[Exemplar]:
+        """The first annotation of each label, drawn to one scale."""
+        from .browser import _COLORMAPS
+
+        sound = self._own_sound()
+        assert sound is not None
+        rate, nyquist = sound.samplerate, sound.samplerate / 2
+        settings = self.panel.view.settings
+        first: dict[str, tuple[int, Annotation]] = {}
+        counts: dict[str, int] = {}
+        for index, annotation in of_level:  # in order of time
+            first.setdefault(annotation.label, (index, annotation))
+            counts[annotation.label] = counts.get(annotation.label, 0) + 1
+        # One band and one time scale for all, with a little room around.
+        low = min((a.low or 0.0) * rate for _, a in of_level)
+        high = max((a.high or 0.5) * rate for _, a in of_level)
+        room = 0.05 * (high - low)
+        low, high = max(low - room, 0.0), min(high + room, nyquist)
+        longest = max(a.stop - a.start for _, a in first.values())
+        margin = round(0.1 * longest)
+        per_frame = WIDEST / (longest + 2 * margin)
+        colors = _COLORMAPS[settings.colormap].colors
+        exemplars = []
+        for label, (index, annotation) in first.items():
+            start = max(annotation.start - margin, 0)
+            stop = min(annotation.stop + margin, sound.nframes)
+            columns = min(max(round((stop - start) * per_frame), NARROWEST), WIDEST)
+            channel = annotation.channel or 0
+            cache = (
+                start,
+                stop,
+                channel,
+                low,
+                high,
+                columns,
+                settings.colormap,
+                settings.db_range,
+            )
+            if cache not in self._thumbnails:
+                samples = sound.read_frames(start, stop - start, channels=channel)
+                levels = thumbnail_levels(samples, rate, low, high, columns)
+                self._thumbnails[cache] = thumbnail_image(
+                    levels, colors, float(settings.db_range)
+                )
+            image, pixels = self._thumbnails[cache]
+            exemplars.append(Exemplar(label, counts[label], index, image, pixels))
+        return exemplars
+
+    def _sync_actions(self) -> None:
+        for level, act in zip(LEVELS, self.level_actions, strict=True):
+            act.setEnabled(self.active)
+            with _blocked(act):
+                act.setChecked(level == self.level)
+
+    def describe(self) -> str:
+        """What the status line says of the annotation mode, or ``""``."""
+        if not self.active:
+            return self.message
+        parts = [f"Annotating {self.level}s"]
+        if self.pending is not None:
+            label, flags = self.pending.label, self.pending.flags
+            what = (
+                "box placed, Enter to look in it" if not self.pending.looked else "new"
+            )
+            parts.append(what)
+        elif self.chosen is not None:
+            chosen = self.panel.annotations[self.chosen]
+            label, flags = chosen.label, chosen.flags
+            parts.append(f"chosen: {chosen.level or 'annotation'}")
+        else:
+            label, flags = self.labels.get(self.level, ""), frozenset()
+        parts.append(f"label {label}" if label else "no label")
+        if flags:
+            parts.append(" ".join(sorted(flags)))
+        if self.message:
+            parts.append(self.message)
+        return " · ".join(parts)
+
+    def _say(self, message: str) -> None:
+        self.message = message
+        self.changed.emit()
+
+    # --- the recording ---------------------------------------------------
+
+    def _panel_changed(self) -> None:
+        """Let go of what was being done when the panel shows another sound."""
+        if self.panel.sound is not self._sound_of:
+            self._close()
+            self.pending = self.chosen = None
+            self._thumbnails = {}
+            self.refresh_strip()
+
+    def _close(self) -> None:
+        source = self.panel.source
+        if self._sound is not None:
+            try:
+                if source is not None:
+                    source.close(self._sound)
+            finally:
+                self._sound = self._sound_of = None
+
+    def _own_sound(self) -> Sound | None:
+        """A sound of its own to look in; the view's is read by its thread."""
+        panel = self.panel
+        if panel.sound is None or panel.source is None:
+            return None
+        if self._sound_of is not panel.sound:
+            self._close()
+            self._sound = panel.source.open()
+            self._sound_of = panel.sound
+        return self._sound
+
+    def _channel(self) -> int | None:
+        sound = self.panel.sound
+        if sound is None or sound.nchannels == 1:
+            return None
+        return self.panel.view.channel
+
+    # --- making a box ----------------------------------------------------
+
+    def _selection_made(self, new: bool) -> None:
+        """A box was drawn (``new``), or a side of the selection was moved."""
+        if not self.active:
+            return
+        selection = self.panel.view.selection
+        if selection is None:
+            return
+        if self.chosen is not None and not new:
+            self._move_chosen(selection)
+            return
+        pending = self.pending
+        if new or pending is None or not pending.looked:
+            # A box to look in: drawn, or placed with Tab and moved since.
+            self.chosen = None
+            self.panel.view.set_highlighted(None)
+            self.pending = _Pending(
+                rough=selection,
+                channel=self._channel(),
+                label=self.labels.get(self.level, ""),
+                flags=pending.flags if pending is not None and not new else frozenset(),
+            )
+            self._look()
+        # Else the edges that were found are moved by hand: that is seen when
+        # it is kept, by comparing them.
+        self.changed.emit()
+
+    def _box(self, selection: Selection, channel: int | None) -> Annotation:
+        """An annotation of what ``selection`` covers, in frames and fractions."""
+        sound = self.panel.sound
+        assert sound is not None
+        return Annotation.of(
+            sound,
+            selection.start,
+            selection.stop,
+            selection.low,
+            selection.high,
+            channel=channel,
+        )
+
+    def _floor(self, sound: Sound, box: Annotation) -> float | None:
+        """The level of the nearest stretch marked as noise, in the box's band."""
+        noise = [
+            a
+            for a in self.panel.annotations
+            if a.level == "noise" and a.channel in (None, box.channel)
+        ]
+        if not noise:
+            return None
+        middle = (box.start + box.stop) / 2
+        nearest = min(noise, key=lambda a: abs((a.start + a.stop) / 2 - middle))
+        stretch = dataclasses.replace(nearest, low=box.low, high=box.high)
+        try:
+            return floor_of(sound, stretch, self.settings)
+        except ValueError:  # shorter than a window
+            return None
+
+    def _look(self) -> None:
+        """Find the edges of the sound in the pending box, and select them."""
+        pending, view = self.pending, self.panel.view
+        assert pending is not None
+        pending.looked = True
+        pending.found, pending.snap = None, ""
+        if self.level in UNSNAPPED:
+            view.set_rough(None)
+            self.message = "Kept as drawn"
+            return
+        sound = self._own_sound()
+        if sound is None:
+            return
+        rough = pending.rough
+        try:
+            box = self._box(rough, pending.channel)
+            edges = snap(sound, box, self.settings, floor_db=self._floor(sound, box))
+        except Exception as e:  # anything a broken file can throw
+            view.set_rough(None)
+            self.message = f"⚠ The sound could not be read: {e}"
+            return
+        view.set_rough(rough)
+        if edges is None:
+            self.message = "Nothing found in the box: it is kept as drawn"
+            return
+        pending.found, pending.snap = edges, self.settings.as_text()
+        view.select(edges.start, edges.stop, rough.low, rough.high)
+        open_sides = [
+            side
+            for side, cut in (("start", edges.open_start), ("end", edges.open_stop))
+            if cut
+        ]
+        self.message = (
+            f"The box cuts the sound off at its {' and '.join(open_sides)}"
+            if open_sides
+            else "Edges found"
+        )
+
+    def accept(self) -> bool:
+        """Keep the pending box as an annotation; returns whether it was.
+
+        A box placed with Tab and not looked in yet is looked in first, and
+        kept by the next call. With an annotation chosen, it is let go of.
+        """
+        pending, view = self.pending, self.panel.view
+        if pending is None:
+            if self.chosen is not None:
+                self.cancel()
+            return False
+        if not pending.looked:
+            self._look()
+            self.changed.emit()
+            return False
+        selection = view.selection
+        if selection is None or self.panel.sound is None:
+            return False
+        box = self._box(selection, pending.channel)
+        found = pending.found
+        if found is not None and (box.start, box.stop) == (found.start, found.stop):
+            edges, settings = "snap", pending.snap
+        else:
+            edges, settings = "hand", ""
+        if self.level in UNSNAPPED:
+            edges = ""
+        annotations = self.panel.annotations
+        annotation = dataclasses.replace(
+            box,
+            label=pending.label,
+            flags=pending.flags,
+            level=self.level,
+            id=new_annotation_id(a.id for a in annotations),
+            edges=edges,
+            snap=settings,
+            annotator=self.annotator,
+        )
+        annotation, warning = self._with_parent(annotation, annotations)
+        if not self._store([*annotations, annotation]):
+            return False
+        self.pending = None
+        view.set_rough(None)
+        self._choose_id(annotation.id, select=True)
+        self.labels[self.level] = annotation.label
+        said = f"Kept {self.level} {annotation.label}".rstrip()
+        self._say(f"{said} · {warning}" if warning else said)
+        return True
+
+    def accept_and_next(self) -> bool:
+        """Keep the box (if there is one), and place the next one after it.
+
+        The next box has the size, band and channel of the rough box of the
+        one kept, and begins where that one ends. It is not looked in until
+        it is moved, or Enter is pressed.
+        """
+        view = self.panel.view
+        rough = self.pending.rough if self.pending is not None else None
+        if self.pending is not None and not self.pending.looked:
+            self._look()  # first see what is in it
+        if self.pending is not None and not self.accept():
+            return False
+        if self.chosen is None:
+            return False
+        kept = self.panel.annotations[self.chosen]
+        sound = self.panel.sound
+        assert sound is not None
+        if rough is None:  # from an annotation chosen
+            selection = view.selection
+            if selection is None:
+                return False
+            rough = selection
+        width = rough.stop - rough.start
+        start = float(kept.stop)
+        stop = min(start + width, float(sound.nframes))
+        if stop <= start:
+            self._say("The end of the recording")
+            return False
+        from .browser import Selection
+
+        guess = Selection(start, stop, rough.low, rough.high)
+        self.chosen = None
+        view.set_highlighted(None)
+        view.set_rough(None)
+        view.select(guess.start, guess.stop, guess.low, guess.high)
+        self.pending = _Pending(
+            rough=guess, channel=kept.channel, label=self.labels.get(self.level, "")
+        )
+        if stop > view.stop:  # keep it in view
+            span = view.stop - view.start
+            view.set_view(start - 0.25 * span, start + 0.75 * span)
+        self.changed.emit()
+        return True
+
+    def split(self) -> bool:
+        """Split the box into each sound in it; returns whether it was.
+
+        The pending box's rough box is looked in, or the box of the
+        annotation chosen, which is replaced by the parts.
+        """
+        sound, view = self._own_sound(), self.panel.view
+        if sound is None:
+            return False
+        annotations = list(self.panel.annotations)
+        if self.pending is not None:
+            box = self._box(self.pending.rough, self.pending.channel)
+            label, flags = self.pending.label, self.pending.flags
+        elif self.chosen is not None:
+            box = annotations.pop(self.chosen)
+            label, flags = box.label, box.flags
+        else:
+            self._say("Draw a box around the run first")
+            return False
+        box = dataclasses.replace(
+            box,
+            label=label,
+            flags=flags,
+            level=self.level,
+            annotator=self.annotator,
+            id="",
+            parent="",
+        )
+        try:
+            parts = split_into(
+                sound, box, self.settings, floor_db=self._floor(sound, box)
+            )
+        except Exception as e:  # anything a broken file can throw
+            self._say(f"⚠ The sound could not be read: {e}")
+            return False
+        if not parts:
+            self._say("Nothing found in the box to split")
+            return False
+        warning = ""
+        taken = {a.id for a in annotations}
+        made = []
+        for part in parts:
+            part = dataclasses.replace(part, id=new_annotation_id(taken))
+            taken.add(part.id)
+            part, warning = self._with_parent(part, annotations)
+            made.append(part)
+        if not self._store(annotations + made):
+            return False
+        self.pending = None
+        view.set_rough(None)
+        self._choose_id(made[-1].id, select=False)
+        view.clear_selection()
+        said = f"Split into {len(made)}"
+        self._say(f"{said} · {warning}" if warning else said)
+        return True
+
+    def _with_parent(
+        self, annotation: Annotation, annotations: list[Annotation]
+    ) -> tuple[Annotation, str]:
+        """``annotation`` with the parent it is a part of, and a warning if none."""
+        above = PARENT_LEVEL.get(annotation.level)
+        if above is None:
+            return annotation, ""
+        parent = find_parent(annotation, annotations, above)
+        if parent is None:
+            return dataclasses.replace(annotation, parent=""), f"Not inside a {above}"
+        return dataclasses.replace(annotation, parent=parent.id), ""
+
+    def _store(self, annotations: list[Annotation]) -> bool:
+        if self.panel.annotations_file is None:
+            self._say("This recording has no file to keep annotations beside")
+            return False
+        ordered = sorted(annotations, key=lambda a: (a.start, a.stop))
+        return self.panel._store_annotations(ordered)
+
+    # --- the annotation chosen -------------------------------------------
+
+    def _choose_id(self, id: str, *, select: bool) -> None:
+        for index, annotation in enumerate(self.panel.annotations):
+            if annotation.id == id:
+                self.choose(index, select=select)
+                return
+
+    def choose(self, index: int, *, select: bool = True) -> None:
+        """Choose an annotation: to label, flag, move or remove it.
+
+        Its box is selected, its channel is the one that is played, and it is
+        brought into view; the level marked becomes its own.
+        """
+        panel, view = self.panel, self.panel.view
+        if not 0 <= index < len(panel.annotations) or panel.sound is None:
+            return
+        annotation = panel.annotations[index]
+        self.pending, self.chosen, self._chosen_id = None, index, annotation.id
+        view.set_rough(None)
+        view.set_highlighted(index)
+        if annotation.level in LEVELS and annotation.level != self.level:
+            self.level = annotation.level
+            self._sync_actions()
+        if annotation.channel is not None:
+            if annotation.channel not in view.channels:
+                panel.show_channels([*view.channels, annotation.channel])
+            view.listen(annotation.channel)
+        if select:
+            panel.select_annotation(index)
+        span = view.stop - view.start
+        if annotation.stop < view.start or annotation.start > view.stop:
+            middle = (annotation.start + annotation.stop) / 2
+            view.set_view(middle - span / 2, middle + span / 2)
+        self.message = ""
+        self.changed.emit()
+
+    def step(self, direction: int) -> bool:
+        """Choose the annotation before (-1) or after (1), of the level marked."""
+        annotations, view = self.panel.annotations, self.panel.view
+        candidates = [
+            i for i, a in enumerate(annotations) if a.level == self.level
+        ]  # in order of time, as they are kept
+        if not candidates:
+            self._say(f"No {self.level}s yet")
+            return False
+        if self.chosen is not None and self.chosen in candidates:
+            at = candidates.index(self.chosen) + direction
+        else:
+            middle = (view.start + view.stop) / 2
+            later = [i for i in candidates if annotations[i].start >= middle]
+            at = candidates.index(later[0]) if later else len(candidates)
+            if direction < 0:
+                at -= 1
+        if not 0 <= at < len(candidates):
+            self._say(f"No more {self.level}s that way")
+            return False
+        self.choose(candidates[at])
+        return True
+
+    def _move_chosen(self, selection: Selection) -> None:
+        """The box of the annotation chosen was dragged: keep where it is now."""
+        assert self.chosen is not None
+        annotation = self.panel.annotations[self.chosen]
+        box = self._box(selection, annotation.channel)
+        changes: dict[str, object] = {
+            "start": box.start,
+            "stop": box.stop,
+            "low": box.low,
+            "high": box.high,
+        }
+        if (box.start, box.stop) != (annotation.start, annotation.stop):
+            changes.update(edges="hand", snap="")
+        self._change(**changes)
+
+    def _change(self, **changes: object) -> bool:
+        """Change the annotation chosen and keep it chosen."""
+        assert self.chosen is not None
+        annotations = list(self.panel.annotations)
+        annotation = annotations[self.chosen]
+        id = annotation.id or new_annotation_id(a.id for a in annotations)
+        annotations[self.chosen] = dataclasses.replace(annotation, id=id, **changes)  # type: ignore[arg-type]
+        if not self._store(annotations):
+            return False
+        self._choose_id(id, select=False)
+        return True
+
+    def remove(self) -> bool:
+        """Take the annotation chosen away; returns whether it was."""
+        if self.chosen is None:
+            self._say("Choose an annotation first: click on it")
+            return False
+        annotation = self.panel.annotations[self.chosen]
+        if not self.panel.remove_annotation(self.chosen):
+            return False
+        self.chosen = None
+        self.panel.view.set_highlighted(None)
+        self.panel.view.clear_selection()
+        self._say(f"Removed {annotation.level or 'annotation'} {annotation.label}")
+        return True
+
+    def cancel(self) -> None:
+        """Let go of the pending box and of the annotation chosen."""
+        view = self.panel.view
+        self.pending = self.chosen = None
+        view.set_rough(None)
+        view.set_highlighted(None)
+        view.clear_selection()
+        self.message = ""
+        self.changed.emit()
+
+    # --- labels and flags ------------------------------------------------
+
+    def set_label(self, label: str) -> None:
+        """Give the box, or the annotation chosen, this label; and the next."""
+        self.labels[self.level] = label
+        if self.pending is not None:
+            self.pending.label = label
+        elif self.chosen is not None:
+            self._change(label=label)
+        self._say("")
+
+    def toggle_flag(self, flag: str) -> None:
+        """Put ``flag`` on the box or the annotation chosen, or take it off."""
+        if self.pending is not None:
+            self.pending.flags = self.pending.flags ^ {flag}
+            on = flag in self.pending.flags
+        elif self.chosen is not None:
+            flags = self.panel.annotations[self.chosen].flags ^ {flag}
+            if not self._change(flags=flags):
+                return
+            on = flag in flags
+        else:
+            self._say("Draw a box or choose an annotation first")
+            return
+        self._say(f"{flag} {'on' if on else 'off'}")
+
+    # --- events ----------------------------------------------------------
+
+    def _clicked(self, x: float, y: float) -> None:
+        if not self.active:
+            return
+        index = self.panel.view.annotation_at(x, y)
+        if index is not None:
+            self.choose(index)
+        elif self.chosen is not None:
+            self.cancel()
+
+    def _annotations_changed(self) -> None:
+        """Find the annotation chosen again, by its id, in the new ones."""
+        annotations = self.panel.annotations
+        if self.chosen is not None:
+            ids = [a.id for a in annotations]
+            if self._chosen_id and self._chosen_id in ids:
+                self.chosen = ids.index(self._chosen_id)
+            elif self._chosen_id or self.chosen >= len(annotations):
+                self.chosen = None
+        self.panel.view.set_highlighted(self.chosen)
+        self.changed.emit()
+
+    def _command(self, event: QKeyEvent) -> Callable[[], object] | None:
+        """What a key does in annotation mode, or ``None`` if nothing."""
+        key, text = event.key(), event.text()
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        none = modifiers == Qt.KeyboardModifier.NoModifier
+        shift = modifiers == Qt.KeyboardModifier.ShiftModifier
+        control = modifiers == Qt.KeyboardModifier.ControlModifier
+        if none and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            return self.accept
+        if none and key == Qt.Key.Key_Tab:
+            return self.accept_and_next
+        if none and key == Qt.Key.Key_Escape:
+            return self.cancel
+        if none and key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            return self.remove
+        if (
+            key == Qt.Key.Key_BracketLeft
+            and not modifiers & ~Qt.KeyboardModifier.ShiftModifier
+        ):
+            return lambda: self.step(-1)
+        if (
+            key == Qt.Key.Key_BracketRight
+            and not modifiers & ~Qt.KeyboardModifier.ShiftModifier
+        ):
+            return lambda: self.step(1)
+        if control and key == Qt.Key.Key_R:
+            return self.split
+        if Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
+            letter = chr(key)
+            if none:
+                return lambda: self.set_label(letter)
+            if shift:
+                flag = FLAG_KEYS.get(letter)
+                if flag is None:
+                    return lambda: self._say(f"No flag on Shift+{letter}")
+                return lambda: self.toggle_flag(flag)
+        if none and Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+            return lambda: self.set_label(text or chr(key))
+        return None
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if not self.active or watched is not self.panel.view:
+            return False
+        kind = event.type()
+        if kind not in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            return False
+        assert isinstance(event, QKeyEvent)
+        command = self._command(event)
+        if command is None:
+            return False
+        if kind == QEvent.Type.ShortcutOverride:
+            event.accept()  # the key is ours, not a shortcut's
+            return True
+        command()
+        return True
+
+
+class _blocked:
+    """Change a widget's state without the signals that a user's change sends."""
+
+    def __init__(self, obj: QObject) -> None:
+        self.obj = obj
+
+    def __enter__(self) -> None:
+        self.was = self.obj.blockSignals(True)
+
+    def __exit__(self, *exc: object) -> None:
+        self.obj.blockSignals(self.was)

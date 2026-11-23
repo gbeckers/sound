@@ -371,6 +371,19 @@ Annotations are of a **level**: songs (Ctrl+1), syllables (Ctrl+2) or noise
 is kept as drawn; the background level in it is then used to find the edges
 of boxes that have no room around them.
 
+Below the picture, a **strip** shows the first annotation of each label at
+the level that is marked, with how often the label is used. All are drawn to
+one scale of time and of frequency, so that a sound that is higher, lower,
+shorter or longer than another looks so. Compare a new sound with them
+before you give it a label; the label you are about to give is outlined, and
+a click on one chooses that annotation.
+
+Songs are drawn as a bar along the top of the spectrogram, with their label,
+over a light band; a focal song in orange. Noise is hatched. A box whose
+edges were placed by hand is orange, and flags are marked by their letter at
+the bottom of a box. **Annotate ▸ Show songs**, **Show syllables** and **Show
+noise** hide or show each level.
+
 Click an annotation to **choose** it: a label or flag typed then is its own,
 its edges can be dragged, Delete removes it, and Space plays it, in its band
 and channel. `[` and `]` choose the one before and after. Ctrl+Z takes back
