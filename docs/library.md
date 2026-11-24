@@ -156,6 +156,9 @@ with open_sound("night.wav") as snd:
             syllable, id=new_annotation_id(a.id for a in found),
             parent=song.id if song else ""))
     trill = split_into(snd, rough, SnapSettings(min_gap=0.004))
+    # Elements whose gaps are filled with echo: split where the level dips
+    # 6 dB below the elements on both sides.
+    echoed = split_into(snd, rough, SnapSettings(dip_db=6))
 ```
 
 The file also keeps the settings with which edges are found in that

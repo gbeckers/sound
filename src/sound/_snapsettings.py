@@ -15,7 +15,7 @@ from typing import Any, Final
 # Settings that are a whole number of frames; the others are seconds or dB.
 _FRAMES: Final = ("window", "hop")
 # Settings that may be None: then they are not used.
-_OPTIONAL: Final = ("decay_db",)
+_OPTIONAL: Final = ("decay_db", "dip_db")
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,12 @@ class SnapSettings:
     decay_db :
         Stop a sound where it has fallen this many dB below its peak;
         ``None``: only at the threshold.
+    dip_db :
+        Split a sound where its level dips this many dB below the lower of
+        the peaks on either side, even if it does not fall below the
+        threshold there, as between the elements of a fast trill whose gaps
+        are filled with echo; ``None``: only where it falls below the
+        threshold.
     """
 
     threshold_db: float = 12.0
@@ -52,6 +58,7 @@ class SnapSettings:
     hop: int = 16
     margin: float = 0.1
     decay_db: float | None = None
+    dip_db: float | None = None
 
     def __post_init__(self) -> None:
         for f in dataclasses.fields(self):
@@ -77,8 +84,10 @@ class SnapSettings:
             )
         if not 0 < self.margin < 0.5:
             raise ValueError(f"`margin` must be between 0 and 0.5; got {self.margin}")
-        if self.decay_db is not None and not self.decay_db > 0:
-            raise ValueError(f"`decay_db` must be > 0; got {self.decay_db}")
+        for name in _OPTIONAL:
+            value = getattr(self, name)
+            if value is not None and not value > 0:
+                raise ValueError(f"`{name}` must be > 0; got {value}")
 
     def as_dict(self) -> dict[str, float | int | None]:
         """All settings by name, as an annotations file keeps them.

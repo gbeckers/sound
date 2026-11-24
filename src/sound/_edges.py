@@ -23,9 +23,20 @@ How
    columns, so that they are finer than a column.
 4. Sounds less than ``min_gap`` apart are one; sounds shorter than
    ``min_duration`` after that are none.
-5. With ``decay_db``, a sound stops where its level has fallen ``decay_db``
+5. With ``dip_db``, a sound is split where its level dips ``dip_db`` below
+   the lower of the peaks on either side, though it stays above the
+   threshold: the elements of a trill whose gaps are filled with echo or
+   noise. The deepest dip is split first, then the parts in the same way,
+   and only where both parts are at least ``min_duration`` long. The parts
+   meet at the bottom of the dip (interpolated between columns): where one
+   element ends and the next begins is not known better than that. Starts
+   found at dips are found alike, so the intervals between them are as
+   exact as the columns allow; the start of the first part is found at the
+   threshold, and can differ from them by a fraction of a window.
+6. With ``decay_db``, a sound stops where its level has fallen ``decay_db``
    below its own peak, if that comes before the threshold: it cuts off most
    of a tail of echo. Starts are not moved, since echo does not smear them.
+   It is applied to each part that ``dip_db`` makes, but not at a dip.
 
 Times are frames and the band is in fractions of the sample rate, as in an
 :class:`~sound.Annotation`; only the settings are in seconds and decibels.
@@ -175,10 +186,20 @@ def find_sounds(
         else:
             merged.append(run)
 
-    sounds = []
+    min_columns = settings.min_duration * columns_per_second
+    pieces: list[tuple[float, float, int, int, bool]] = []  # ..., ends at a dip
     for start, stop, first, last in merged:
+        if settings.dip_db is None:
+            pieces.append((start, stop, first, last, False))
+        else:
+            pieces += _split_at_dips(
+                level, start, stop, first, last, settings.dip_db, min_columns
+            )
+
+    sounds = []
+    for start, stop, first, last, at_dip in pieces:
         open_start, open_stop = first == 0, last == len(level) - 1  # plain bools
-        if settings.decay_db is not None and not open_stop:
+        if settings.decay_db is not None and not open_stop and not at_dip:
             top = first + int(np.argmax(level[first : last + 1]))
             at = max(threshold, level[top] - settings.decay_db)
             if at > threshold:
@@ -189,6 +210,78 @@ def find_sounds(
         ):
             sounds.append((start, stop, open_start, open_stop))
     return sounds
+
+
+def _split_at_dips(
+    level: np.ndarray,
+    start: float,
+    stop: float,
+    first: int,
+    last: int,
+    dip_db: float,
+    min_columns: float,
+) -> list[tuple[float, float, int, int, bool]]:
+    """A sound split where its level dips ``dip_db`` below both sides.
+
+    ``start`` and ``stop`` are where it crosses the threshold, ``first`` and
+    ``last`` its first and last column above it. Returns its parts as
+    ``(start, stop, first, last, ends_at_dip)``, in order.
+    """
+    done: list[tuple[float, float, int, int, bool]] = []
+    todo = [(start, stop, first, last, False)]  # the last is split first
+    while todo:
+        start, stop, first, last, at_dip = todo.pop()
+        dip = _deepest_dip(level, start, stop, first, last, min_columns)
+        if dip is None or dip[2] < dip_db:
+            done.append((start, stop, first, last, at_dip))
+            continue
+        bottom, column, _ = dip
+        todo.append((start, bottom, first, column, True))
+        todo.append((bottom, stop, column, last, at_dip))
+    return done[::-1]
+
+
+def _deepest_dip(
+    level: np.ndarray,
+    start: float,
+    stop: float,
+    first: int,
+    last: int,
+    min_columns: float,
+) -> tuple[float, int, float] | None:
+    """The bottom, column and depth of the deepest dip that leaves both parts
+    at least ``min_columns`` long; ``None`` if there is none."""
+    inner = level[first : last + 1]
+    if len(inner) < 3:  # a part needs a peak on each side of the dip
+        return None
+    before = np.maximum.accumulate(inner)  # the highest so far
+    after = np.maximum.accumulate(inner[::-1])[::-1]  # the highest from here
+    depth = np.minimum(before, after) - inner
+    depth[0] = depth[-1] = -np.inf
+    bottoms = _bottoms(level, first + np.arange(len(inner)))
+    depth[(bottoms - start < min_columns) | (stop - bottoms < min_columns)] = -np.inf
+    v = int(np.argmax(depth))
+    if not np.isfinite(depth[v]):
+        return None
+    return float(bottoms[v]), first + v, float(depth[v])
+
+
+def _bottoms(level: np.ndarray, columns: np.ndarray) -> np.ndarray:
+    """Where the bottom of a dip at each of ``columns`` is, between columns.
+
+    The vertex of the parabola through a column and its neighbours, kept
+    within half a column of it; the column itself where there is no
+    neighbour or no curvature.
+    """
+    bottoms = columns.astype(np.float64)
+    inside = (columns > 0) & (columns < len(level) - 1)
+    c = columns[inside]
+    a, b, d = level[c - 1], level[c], level[c + 1]
+    curve = a - 2 * b + d
+    with np.errstate(divide="ignore", invalid="ignore"):
+        shift = np.where(curve > 0, 0.5 * (a - d) / curve, 0.0)
+    bottoms[inside] += np.clip(shift, -0.5, 0.5)
+    return bottoms
 
 
 def _box_level(
@@ -235,12 +328,16 @@ def _edges(
     if len(level) < 3:
         return []
     floor = _floor(level, settings) if floor_db is None else floor_db
-    found = []
+    found: list[Edges] = []
+    met = None  # the column where the last one stopped, and its frame
     for start, stop, open_start, open_stop in find_sounds(
         level, floor, settings, sound.samplerate
     ):
         first = max(box.start, math.floor(centre + start * settings.hop))
+        if met is not None and start == met[0]:
+            first = met[1]  # parts that meet at a dip meet at one frame
         last = min(box.stop, math.ceil(centre + stop * settings.hop))
+        met = (stop, last)
         if open_start:
             first = box.start
         if open_stop:

@@ -157,8 +157,10 @@ more the louder the sound, and `min_gap` is compared with the gap as found.
 With the defaults, on synthetic 10 ms elements, a run splits at gaps from
 about 8 ms when the sound is ~50 dB above the noise and from about 6 ms when
 it is ~20 dB above it. Faster trills need either a smaller `min_gap` for that
-box or a split rule on the depth of the dip between elements (`dip_db`,
-not yet written); the pilot will show which. The pilot will tune them; per-recording overrides are kept in
+box or a split rule on the depth of the dip between elements: `dip_db`
+(written 2026-11-24) splits where the level dips that many dB below the
+peaks on both sides even if it stays above the threshold, as when echo fills
+the gaps; the parts meet at the bottom of the dip. The pilot will tune them; per-recording overrides are kept in
 the `snap` column, so nothing is lost when defaults change.
 
 ## 4. GUI

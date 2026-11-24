@@ -132,6 +132,72 @@ def test_a_trill_is_split_into_its_elements(wav):
         assert len(split(sound, box, SnapSettings(min_gap=0.02))) == 1
 
 
+def echoed_trill(signal, n=10, period=0.012, length=0.008, echo_db=-3, tau=0.004):
+    """A fast trill whose gaps are filled with the echo of each element."""
+    elements = []
+    for i in range(n):
+        a, b = burst(signal, 0.3 + i * period, 0.3 + i * period + length, 5000)
+        t = np.arange(round(0.004 * RATE)) / RATE
+        tail = 0.3 * 10 ** (echo_db / 20) * np.exp(-t / tau)
+        signal[b : b + len(t)] += tail * np.sin(2 * np.pi * 5000 * (t + length))
+        elements.append((a, b))
+    return elements
+
+
+def test_a_trill_filled_with_echo_is_split_at_its_dips(wav):
+    signal = noise(1.0)
+    elements = echoed_trill(signal)
+    box = Annotation(round(0.25 * RATE), round(0.5 * RATE), *band(4000, 6000))
+    with open_sound(wav(signal)) as sound:
+        # The level never falls below the threshold between the elements.
+        assert len(split(sound, box, SnapSettings(min_gap=0))) == 1
+        found = split(sound, box, SnapSettings(dip_db=6))
+        whole = snap(sound, box, SnapSettings(dip_db=6))
+        assert len(split(sound, box, SnapSettings(dip_db=20))) == 1
+        parts = split_into(sound, box, SnapSettings(dip_db=6))
+    assert len(found) == len(elements)
+    # Each starts at its element, give or take what a window smears.
+    for (a, _), edges in zip(elements, found, strict=True):
+        assert abs(edges.start - a) < SLACK
+    # The parts meet at the bottom of each dip, in the gap before the next.
+    for (_, b), (a, _), left, right in zip(
+        elements, elements[1:], found, found[1:], strict=False
+    ):
+        assert left.stop == right.start and b < left.stop <= a
+        assert not (left.open_stop or right.open_start)
+    # Onsets found at dips are as regular as the trill. The first is found at
+    # the threshold, which a window smears a little differently.
+    onsets = np.diff([e.start for e in found]) / RATE
+    assert np.allclose(onsets[1:], 0.012, atol=0.0001)
+    assert abs(onsets[0] - 0.012) < 0.001
+    assert (whole.start, whole.stop) == (found[0].start, found[-1].stop)
+    assert parts[0].snap.dip_db == 6
+
+
+def test_a_dip_makes_no_part_shorter_than_the_shortest_sound(wav):
+    signal = noise(1.0)
+    echoed_trill(signal)
+    box = Annotation(round(0.25 * RATE), round(0.5 * RATE), *band(4000, 6000))
+    with open_sound(wav(signal)) as sound:
+        found = split(sound, box, SnapSettings(dip_db=6, min_duration=0.02))
+    assert len(found) > 1
+    assert all(e.stop - e.start >= 0.02 * RATE for e in found)
+
+
+def test_a_sound_that_wavers_is_not_split(wav):
+    signal = noise(1.0)
+    a, b = burst(signal, 0.40, 0.55, 4000)
+    # 3 dB of slow tremolo is not a gap between two sounds.
+    t = np.arange(b - a) / RATE
+    gain_db = -3 * (1 + np.sin(2 * np.pi * 40 * t)) / 2
+    signal[a:b] *= 10 ** (gain_db / 20)
+    with open_sound(wav(signal)) as sound:
+        box = Annotation(round(0.3 * RATE), round(0.7 * RATE), *band(3000, 5000))
+        found = split(sound, box, SnapSettings(dip_db=6))
+    assert len(found) == 1
+    assert abs(found[0].start - a) < SLACK and abs(found[0].stop - b) < SLACK
+
+
 def test_a_click_is_not_a_sound(wav):
     signal = noise(1.0)
     burst(signal, 0.40, 0.401, 4000)  # 1 ms
@@ -204,6 +270,9 @@ def test_the_level_of_a_band():
         {"hop": 300},
         {"margin": 0.5},
         {"decay_db": 0},
+        {"dip_db": -3},
+        {"window": 100.5},
+        {"threshold_db": "12"},
     ],
 )
 def test_settings_that_make_no_sense(kwargs):
