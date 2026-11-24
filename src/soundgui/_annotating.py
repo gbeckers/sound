@@ -111,7 +111,7 @@ class _Pending:
     #: The edges found: the selection unless they were dragged.
     found: Edges | None = None
     #: The settings the edges were found with.
-    snap: str = ""
+    snap: SnapSettings | None = None
 
 
 class Annotator(QObject):
@@ -474,7 +474,7 @@ class Annotator(QObject):
         pending, view = self.pending, self.panel.view
         assert pending is not None
         pending.looked = True
-        pending.found, pending.snap = None, ""
+        pending.found, pending.snap = None, None
         if self.level in UNSNAPPED:
             view.set_rough(None)
             self.message = "Kept as drawn"
@@ -494,7 +494,7 @@ class Annotator(QObject):
         if edges is None:
             self.message = "Nothing found in the box: it is kept as drawn"
             return
-        pending.found, pending.snap = edges, self.settings.as_text()
+        pending.found, pending.snap = edges, self.settings
         view.select(edges.start, edges.stop, rough.low, rough.high)
         open_sides = [
             side
@@ -530,7 +530,7 @@ class Annotator(QObject):
         if found is not None and (box.start, box.stop) == (found.start, found.stop):
             edges, settings = "snap", pending.snap
         else:
-            edges, settings = "hand", ""
+            edges, settings = "hand", None
         if self.level in UNSNAPPED:
             edges = ""
         annotations = self.panel.annotations
@@ -747,7 +747,7 @@ class Annotator(QObject):
             "high": box.high,
         }
         if (box.start, box.stop) != (annotation.start, annotation.stop):
-            changes.update(edges="hand", snap="")
+            changes.update(edges="hand", snap=None)
         self._change(**changes)
 
     def _change(self, **changes: object) -> bool:

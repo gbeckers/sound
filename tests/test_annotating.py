@@ -59,7 +59,7 @@ def window(app, wav):
 
 
 def file_of(wav):
-    return wav.with_name("rec.annot.csv")
+    return wav.with_name("rec.annot.json")
 
 
 def point(view, seconds, hz):
@@ -98,7 +98,7 @@ def test_a_box_is_looked_in_and_kept_with_its_label(window, wav):
         1,
         "snap",
     )
-    assert SnapSettings.from_text(kept.snap) == SnapSettings()
+    assert kept.snap == SnapSettings()
     assert len(kept.id) == 8 and kept.parent == ""
     assert kept.low * RATE == pytest.approx(3000, rel=0.05)
     assert near(kept.start, 0.30) and near(kept.stop, 0.34)
@@ -157,7 +157,7 @@ def test_edges_moved_by_hand_are_said_to_be(window, wav):
     assert view.selection.start < 0.30 * RATE - SLACK
     key(view, Qt.Key.Key_Return)
     (kept,) = read_annotations(file_of(wav))
-    assert (kept.edges, kept.snap) == ("hand", "")
+    assert (kept.edges, kept.snap) == ("hand", None)
 
 
 def test_the_annotation_chosen_is_labelled_flagged_moved_and_removed(window, wav):
@@ -316,7 +316,7 @@ def test_annotators_and_their_files(app, wav):
     view.listen(1)
     draw(view, 0.27, 0.37, 3000, 5000)
     key(view, Qt.Key.Key_Return)
-    assert panel.annotations_file == wav.with_name("rec.hanna.annot.csv")
+    assert panel.annotations_file == wav.with_name("rec.hanna.annot.json")
     (kept,) = read_annotations(panel.annotations_file)
     assert kept.annotator == "hb"
     assert not file_of(wav).exists()

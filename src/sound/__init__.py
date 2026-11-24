@@ -4,12 +4,14 @@ from importlib.metadata import PackageNotFoundError, version
 
 from ._annotations import (
     Annotation,
+    AnnotationFile,
     annotation_table,
     annotations_path,
     file_samplerate,
     find_parent,
     new_annotation_id,
     raven_selections_path,
+    read_annotation_file,
     read_annotations,
     read_raven_selections,
     write_annotations,
@@ -49,6 +51,7 @@ except PackageNotFoundError:  # running from a source tree that is not installed
 
 __all__ = [
     "Annotation",
+    "AnnotationFile",
     "AudioFile",
     "AudioMetadata",
     "Channel",
@@ -74,6 +77,7 @@ __all__ = [
     "new_annotation_id",
     "open_sound",
     "raven_selections_path",
+    "read_annotation_file",
     "read_annotations",
     "read_raven_selections",
     "save_sidecar",

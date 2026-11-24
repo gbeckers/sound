@@ -126,7 +126,7 @@ def test_a_trill_is_split_into_its_elements(wav):
         assert abs(edges.start - a) < SLACK and abs(edges.stop - b) < SLACK
     assert (whole.start, whole.stop) == (found[0].start, found[-1].stop)
     assert all(p.label == "A" and p.edges == "split" and p.id == "" for p in parts)
-    assert SnapSettings.from_text(parts[0].snap) == SnapSettings()
+    assert parts[0].snap == SnapSettings()
     # With a gap that the elements do not reach, they are one.
     with open_sound(wav(signal)) as sound:
         assert len(split(sound, box, SnapSettings(min_gap=0.02))) == 1
@@ -179,7 +179,7 @@ def test_snapped_keeps_all_but_the_edges(wav):
         frozenset({"shifted"}),
     )
     assert found.edges == "snap"
-    assert SnapSettings.from_text(found.snap).threshold_db == 10
+    assert found.snap == SnapSettings(threshold_db=10)
 
 
 def test_the_level_of_a_band():

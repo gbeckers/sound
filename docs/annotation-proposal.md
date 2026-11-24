@@ -6,6 +6,12 @@ Status: draft, 2026-11-23. Steps 1–4 of §7 are implemented: §2 and §3 in
 view. Where they differ from this text, the code is right. §4.6–4.7 are not
 implemented.
 
+Since 2026-11-24 the file is JSON, `<stem>.annot.json`, not CSV: one
+annotation per line, `snap` as an object of all settings rather than
+`key=value` text, and a header that keeps the recording's own snap settings
+(see the `sound._annotations` docstring). Read `.annot.csv` below as
+`.annot.json` and "columns" as "keys".
+
 As built for §4.4–4.5: the exemplar is the *first* annotation of each label
 in time; the frequency scale is the band all annotations of the level span
 together, and the time scale makes the longest exemplar 160 px. Levels are

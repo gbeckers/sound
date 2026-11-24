@@ -35,10 +35,11 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import (
@@ -100,12 +101,13 @@ from PySide6.QtWidgets import (
 
 from sound import (
     Annotation,
+    SnapSettings,
     Sound,
     annotations_path,
     file_samplerate,
     open_sound,
     raven_selections_path,
-    read_annotations,
+    read_annotation_file,
     write_annotations,
     write_raven_selections,
 )
@@ -2324,9 +2326,14 @@ class BrowserPanel(QStackedWidget):
         #: is a recording that has a file; and what they are.
         self.annotations_file: Path | None = None
         self.annotations: list[Annotation] = []
+        #: The settings with which edges are found in the recording, as its
+        #: annotations file keeps them; ``None``: the defaults.
+        self.annotation_snap: SnapSettings | None = None
+        # Other keys of the annotations file, written back as they were.
+        self._annotations_extra: Mapping[str, Any] = {}
         self._annotations_error = ""
         #: Kept apart from the others: annotations are then read from and
-        #: written to ``<stem>.<variant>.annot.csv``. See
+        #: written to ``<stem>.<variant>.annot.json``. See
         #: :func:`sound.annotations_path`; set it before a recording is opened.
         self.variant: str | None = None
         # What the annotations were before each change, and after each undo.
@@ -2502,12 +2509,15 @@ class BrowserPanel(QStackedWidget):
     def _load_annotations(self) -> None:
         """Take the annotations of the recording that is shown from their file."""
         self.annotations, self._annotations_error = [], ""
+        self.annotation_snap, self._annotations_extra = None, {}
         path = self.source.path if self.source else None
         path = path or getattr(self.sound, "path", None)  # of a Sound that was given
         self.annotations_file = annotations_path(path, self.variant) if path else None
         if self.annotations_file is not None and self.annotations_file.exists():
             try:
-                self.annotations = read_annotations(self.annotations_file)
+                read = read_annotation_file(self.annotations_file)
+                self.annotations = list(read.annotations)
+                self.annotation_snap, self._annotations_extra = read.snap, read.extra
             except (OSError, ValueError) as e:
                 # Not written over then: it is someone's work.
                 self._annotations_error = f"Annotations cannot be read: {e}"
@@ -2526,7 +2536,12 @@ class BrowserPanel(QStackedWidget):
         if self.annotations_file is None or self._annotations_error:
             return False
         try:
-            write_annotations(self.annotations_file, annotations)
+            write_annotations(
+                self.annotations_file,
+                annotations,
+                snap=self.annotation_snap,
+                extra=self._annotations_extra,
+            )
         except (OSError, ValueError) as e:
             QMessageBox.warning(
                 self, "Annotations", f"The annotations were not saved.\n\n{e}"
@@ -3572,7 +3587,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ``--annotator NAME`` writes that name with every annotation made, and
     starts in annotation mode; ``--variant NAME`` keeps the annotations in
-    ``<stem>.<NAME>.annot.csv``, apart from those of others.
+    ``<stem>.<NAME>.annot.json``, apart from those of others.
     """
     argv, options = _options(list(sys.argv if argv is None else argv))
     app = application(argv)

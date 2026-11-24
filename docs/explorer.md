@@ -127,7 +127,7 @@ mean it.
 The explorer never changes an audio file. It writes:
 
 - sidecars, when you save them in the Sidecar tab;
-- annotations (`.annot.csv`) and tables for Raven, from the Browser tab; see
+- annotations (`.annot.json`) and tables for Raven, from the Browser tab; see
   [Annotations](browser.md#annotations);
 - new audio files, when you save a selection in the Browser tab.
 

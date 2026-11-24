@@ -1,5 +1,6 @@
 """Annotations: the file they are kept in, and what they are in seconds and hertz."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,23 +9,25 @@ from conftest import bext_chunk, ramp
 from sound import (
     Annotation,
     AudioFile,
+    SnapSettings,
     annotation_table,
     annotations_path,
     open_sound,
+    read_annotation_file,
     read_annotations,
     write_annotations,
 )
 
 
 def test_annotations_are_kept_beside_the_recording(tmp_path):
-    assert annotations_path(tmp_path / "night.wav") == tmp_path / "night.annot.csv"
-    assert annotations_path("night.sound.yaml").name == "night.annot.csv"
-    assert annotations_path("a.b.FLAC").name == "a.b.annot.csv"
-    assert annotations_path("night.annot.csv").name == "night.annot.csv"
+    assert annotations_path(tmp_path / "night.wav") == tmp_path / "night.annot.json"
+    assert annotations_path("night.sound.yaml").name == "night.annot.json"
+    assert annotations_path("a.b.FLAC").name == "a.b.annot.json"
+    assert annotations_path("night.annot.json").name == "night.annot.json"
 
 
 def test_annotations_are_written_and_read_back(tmp_path):
-    path = tmp_path / "rec.annot.csv"
+    path = tmp_path / "rec.annot.json"
     annotations = [
         Annotation(481200, 502800, 0.0417, 0.125, None, "song", 'male, "perched"'),
         Annotation(10, 20, label="tick", channel=1, note="two\nlines"),
@@ -32,46 +35,133 @@ def test_annotations_are_written_and_read_back(tmp_path):
     ]
     assert write_annotations(path, annotations) == path
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "start_frame,stop_frame,low,high,channel,label,note"
-    assert lines[1] == '481200,502800,0.0417,0.125,,song,"male, ""perched"""'
+    assert lines[:4] == [
+        "{",
+        ' "format": "sound-annotations",',
+        ' "version": 1,',
+        ' "annotations": [',
+    ]
+    # One annotation per line, and what is empty is left out.
+    assert lines[4] == (
+        '  {"start_frame": 481200, "stop_frame": 502800, "low": 0.0417, '
+        '"high": 0.125, "label": "song", "note": "male, \\"perched\\""},'
+    )
+    assert lines[6] == '  {"start_frame": 0, "stop_frame": 1}'
+    assert lines[7:] == [" ]", "}"]
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == 1
     assert read_annotations(path) == annotations
     assert not list(tmp_path.glob("*.part"))
 
 
-def test_other_columns_and_another_order_are_kept(tmp_path):
-    path = tmp_path / "rec.annot.csv"
+def test_the_settings_of_the_recording_are_kept_in_its_file(tmp_path):
+    path = tmp_path / "rec.annot.json"
+    settings = SnapSettings(threshold_db=8, decay_db=20)
+    write_annotations(path, [], snap=settings)
+    assert ' "annotations": []' in path.read_text(encoding="utf-8")
+    read = read_annotation_file(path)
+    assert (read.annotations, read.snap) == ((), settings)
+    # Without them, the defaults are meant and none are written.
+    write_annotations(path, [Annotation(0, 1)])
+    assert '"snap"' not in path.read_text(encoding="utf-8")
+    assert read_annotation_file(path).snap is None
+    # Settings left out of a file are the defaults.
     path.write_text(
-        "label, stop_frame,start_frame,species,sure\n"
-        "song,200,100,Parus major,yes\n"
-        "\n"
-        "call,400.0,300,,\n",
+        '{"format": "sound-annotations", "version": 1, "snap": {"hop": 32}}'
+    )
+    assert read_annotation_file(path).snap == SnapSettings(hop=32)
+
+
+def test_other_keys_are_kept(tmp_path):
+    path = tmp_path / "rec.annot.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "format": "sound-annotations",
+                "project": {"name": "synevo"},
+                "annotations": [
+                    {
+                        "label": "song",
+                        "stop_frame": 200,
+                        "start_frame": 100,
+                        "species": "Parus major",
+                        "sure": True,
+                    },
+                    {"start_frame": 300, "stop_frame": 400, "channel": None},
+                ],
+            }
+        ),
         encoding="utf-8",
     )
-    first, second = read_annotations(path)
+    read = read_annotation_file(path)
+    first, second = read.annotations
     assert (first.start, first.stop, first.label) == (100, 200, "song")
-    assert first.extra == {"species": "Parus major", "sure": "yes"}
+    assert first.extra == {"species": "Parus major", "sure": True}
     assert (second.low, second.channel, second.stop) == (None, None, 400)
-    write_annotations(path, [first, Annotation(5, 6, label="new"), second])
+    assert read.extra == {"project": {"name": "synevo"}}
+    write_annotations(
+        path, [first, Annotation(5, 6, label="new"), second], extra=read.extra
+    )
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines[0].endswith("label,note,species,sure")
-    assert lines[1] == "100,200,,,,song,,Parus major,yes"
-    assert lines[2] == "5,6,,,,new,,,"
+    assert lines[3] == ' "project": {"name": "synevo"},'
+    assert lines[5] == (
+        '  {"start_frame": 100, "stop_frame": 200, "label": "song", '
+        '"species": "Parus major", "sure": true},'
+    )
+    assert read_annotation_file(path).extra == read.extra
+    with pytest.raises(ValueError, match="JSON"):
+        write_annotations(path, [Annotation(0, 1, extra={"x": {1, 2}})])
+    assert read_annotations(path)[0].extra["species"] == "Parus major"
+
+
+def _file(*annotations, **top):
+    return json.dumps(
+        {"format": "sound-annotations", "version": 1, **top, "annotations": annotations}
+    )
 
 
 @pytest.mark.parametrize(
     ("text", "said"),
     [
-        ("start,stop\n1,2\n", "needs the columns"),
-        ("start_frame,stop_frame\n1,\n", "line 2: `start_frame` and `stop_frame`"),
-        ("start_frame,stop_frame\n5,5\n", "line 2: an annotation needs frames"),
-        ("start_frame,stop_frame\n1.5,3\n", "line 2, start_frame: '1.5'"),
-        ("start_frame,stop_frame,low\n1,3,0.1\n", "both `low` and `high`"),
-        ("start_frame,stop_frame,low,high\n1,3,0.1,0.7\n", "fractions of the sample"),
-        ("start_frame,stop_frame,channel\n1,3,left\n", "channel: 'left'"),
+        ("start_frame,stop_frame\n1,2\n", "not JSON"),
+        ('{"annotations": []}', "not a file of annotations"),
+        (_file(version=2), "later version of sound"),
+        (_file({"start_frame": 1}), "annotation 1: `stop_frame`"),
+        (
+            _file(
+                {"start_frame": 0, "stop_frame": 1}, {"start_frame": 5, "stop_frame": 5}
+            ),
+            "annotation 2: an annotation needs frames",
+        ),
+        (_file({"start_frame": 1.5, "stop_frame": 3}), "whole number of frames"),
+        (_file({"start_frame": True, "stop_frame": 3}), "whole number of frames"),
+        (
+            _file({"start_frame": 1, "stop_frame": 3, "low": 0.1}),
+            "both `low` and `high`",
+        ),
+        (
+            _file({"start_frame": 1, "stop_frame": 3, "low": 0.1, "high": 0.7}),
+            "fractions of the sample",
+        ),
+        (_file({"start_frame": 1, "stop_frame": 3, "channel": "left"}), "`channel`"),
+        (
+            _file({"start_frame": 1, "stop_frame": 3, "label": 5}),
+            "`label` must be text",
+        ),
+        (_file({"start_frame": 1, "stop_frame": 3, "flags": "a b"}), "list of words"),
+        (
+            _file({"start_frame": 1, "stop_frame": 3, "snap": {"loud": 3}}),
+            "annotation 1: not settings of a snap: loud",
+        ),
+        (_file(snap={"window": 100.5}), "snap: `window` must be whole frames"),
+        (
+            '{"format": "sound-annotations", "version": 1, "annotations": {}}',
+            "must be a list",
+        ),
     ],
 )
-def test_what_is_wrong_in_a_file_is_said_with_its_line(tmp_path, text, said):
-    path = tmp_path / "rec.annot.csv"
+def test_what_is_wrong_in_a_file_is_said_with_where(tmp_path, text, said):
+    path = tmp_path / "rec.annot.json"
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=said):
         read_annotations(path)
@@ -224,16 +314,18 @@ def test_annotations_of_others_are_kept_in_annotations_of_their_own(tmp_path):
     from sound import annotations_path
 
     assert annotations_path(tmp_path / "night.wav", "hanna") == (
-        tmp_path / "night.hanna.annot.csv"
+        tmp_path / "night.hanna.annot.json"
     )
-    assert annotations_path("night.sound.yaml", "a_1-b").name == "night.a_1-b.annot.csv"
+    assert (
+        annotations_path("night.sound.yaml", "a_1-b").name == "night.a_1-b.annot.json"
+    )
     for wrong in ("", "a.b", "a b", "../x"):
         with pytest.raises(ValueError, match="variant"):
             annotations_path("night.wav", wrong)
 
 
-def test_structure_is_written_only_when_there_is_some(tmp_path):
-    path = tmp_path / "rec.annot.csv"
+def test_structure_is_written_and_read_back(tmp_path):
+    path = tmp_path / "rec.annot.json"
     song = Annotation(0, 100, id="s1", level="song", annotator="hb", extra={"x": "1"})
     syllable = Annotation(
         10,
@@ -247,24 +339,28 @@ def test_structure_is_written_only_when_there_is_some(tmp_path):
         parent="s1",
         flags="shifted overlapped",
         edges="snap",
-        snap="threshold_db=12.0 hop=32",
+        snap=SnapSettings(threshold_db=12, hop=32),
     )
     write_annotations(path, [song, syllable])
-    lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == (
-        "start_frame,stop_frame,low,high,channel,label,note,"
-        "id,level,parent,flags,edges,snap,annotator,x"
-    )
-    assert lines[2].endswith(
-        ",y1,syllable,s1,overlapped shifted,snap,threshold_db=12.0 hop=32,,"
-    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    first, second = data["annotations"]
+    assert first == {
+        "start_frame": 0,
+        "stop_frame": 100,
+        "id": "s1",
+        "level": "song",
+        "annotator": "hb",
+        "x": "1",
+    }
+    assert second["flags"] == ["overlapped", "shifted"]
+    # All settings, so that the edges can be found again when defaults change.
+    assert second["snap"] == SnapSettings(hop=32).as_dict()
+    assert second["snap"]["decay_db"] is None
     back = read_annotations(path)
     assert back == [song, syllable]
     assert back[1].flags == frozenset({"shifted", "overlapped"})
+    assert back[1].snap == SnapSettings(hop=32)
     assert back[0].extra == {"x": "1"}
-    # Without any structure the file is as it always was.
-    write_annotations(path, [Annotation(0, 1, label="a")])
-    assert path.read_text(encoding="utf-8").splitlines()[0].endswith("label,note")
 
 
 @pytest.mark.parametrize(
@@ -274,6 +370,7 @@ def test_structure_is_written_only_when_there_is_some(tmp_path):
         ({"edges": "guessed"}, "edges"),
         ({"level": " song"}, "level"),
         ({"id": "a", "parent": "a"}, "itself"),
+        ({"snap": "threshold_db=12"}, "SnapSettings"),
     ],
 )
 def test_what_structure_is_not_allowed(kwargs, said):
@@ -284,12 +381,19 @@ def test_what_structure_is_not_allowed(kwargs, said):
 def test_an_id_is_used_once_in_a_file(tmp_path):
     from sound import new_annotation_id
 
-    path = tmp_path / "rec.annot.csv"
+    path = tmp_path / "rec.annot.json"
     with pytest.raises(ValueError, match="more than once"):
         write_annotations(path, [Annotation(0, 1, id="a"), Annotation(1, 2, id="a")])
     assert not path.exists()
-    path.write_text("start_frame,stop_frame,id\n0,1,a\n1,2,\n2,3,\n3,4,a\n")
-    with pytest.raises(ValueError, match=r"line 5.*taken"):
+    path.write_text(
+        _file(
+            {"start_frame": 0, "stop_frame": 1, "id": "a"},
+            {"start_frame": 1, "stop_frame": 2},
+            {"start_frame": 2, "stop_frame": 3},
+            {"start_frame": 3, "stop_frame": 4, "id": "a"},
+        )
+    )
+    with pytest.raises(ValueError, match=r"annotation 4.*taken"):
         read_annotations(path)
     ids = {new_annotation_id() for _ in range(100)}
     assert len(ids) == 100 and all(len(i) == 8 for i in ids)

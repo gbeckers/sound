@@ -125,7 +125,7 @@ from sound import (
     open_sound, read_annotations, write_annotations,
 )
 
-path = annotations_path("night.wav")          # night.annot.csv
+path = annotations_path("night.wav")          # night.annot.json
 with open_sound("night.wav") as snd:
     for row in annotation_table(path, snd):   # in seconds, hertz, time of day
         print(row["label"], row["start_s"], row["low_hz"], row["start_datetime"])
@@ -158,8 +158,21 @@ with open_sound("night.wav") as snd:
     trill = split_into(snd, rough, SnapSettings(min_gap=0.004))
 ```
 
+The file also keeps the settings with which edges are found in that
+recording, chosen for its noise and background; each annotation keeps those
+with which its own edges were found, all of them, so that they can be found
+again:
+
+```python
+from sound import read_annotation_file
+
+kept = read_annotation_file(path)
+settings = kept.snap or SnapSettings()     # None: the defaults
+write_annotations(path, kept, snap=dataclasses.replace(settings, threshold_db=9))
+```
+
 Each person annotating a recording can keep a file of their own,
-`annotations_path("night.wav", "hanna")` (`night.hanna.annot.csv`), and a
+`annotations_path("night.wav", "hanna")` (`night.hanna.annot.json`), and a
 selection table of Raven, or of a tool that writes its format, is read with
 {func}`~sound.read_raven_selections`.
 

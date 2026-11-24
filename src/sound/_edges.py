@@ -50,93 +50,10 @@ from typing import Final
 import numpy as np
 
 from ._annotations import Annotation
+from ._snapsettings import SnapSettings
 from ._sound import Sound
 
 _TINY: Final = 1e-30  # power below which the level is taken as nothing
-
-
-@dataclass(frozen=True)
-class SnapSettings:
-    """How :func:`snap` and :func:`split` find edges.
-
-    Parameters
-    ----------
-    threshold_db :
-        How far above the floor a sound is, in dB.
-    min_gap :
-        Sounds less than this many seconds apart are one.
-    min_duration :
-        Sounds shorter than this many seconds are none.
-    smooth :
-        Seconds over which the level is smoothed.
-    window :
-        Length of the spectrogram window, in frames.
-    hop :
-        Frames from one column of the spectrogram to the next.
-    margin :
-        The part of the box at each end, as a fraction of it, whose level is
-        the floor.
-    decay_db :
-        Stop a sound where it has fallen this many dB below its peak;
-        ``None``: only at the threshold.
-    """
-
-    threshold_db: float = 12.0
-    min_gap: float = 0.005
-    min_duration: float = 0.003
-    smooth: float = 0.001
-    window: int = 128
-    hop: int = 16
-    margin: float = 0.1
-    decay_db: float | None = None
-
-    def __post_init__(self) -> None:
-        if not self.threshold_db > 0:
-            raise ValueError(f"`threshold_db` must be > 0; got {self.threshold_db}")
-        for name in ("min_gap", "min_duration", "smooth"):
-            if not getattr(self, name) >= 0:
-                raise ValueError(f"`{name}` must be >= 0; got {getattr(self, name)}")
-        if not (self.window >= 4 and 1 <= self.hop <= self.window):
-            raise ValueError(
-                f"needs a window of 4 frames or more and 1 <= hop <= window; "
-                f"got {self.window} and {self.hop}"
-            )
-        if not 0 < self.margin < 0.5:
-            raise ValueError(f"`margin` must be between 0 and 0.5; got {self.margin}")
-        if self.decay_db is not None and not self.decay_db > 0:
-            raise ValueError(f"`decay_db` must be > 0; got {self.decay_db}")
-
-    def as_text(self) -> str:
-        """All settings as ``key=value`` words, for the ``snap`` column.
-
-        Defaults are written too, so that the text still says what was done
-        when the defaults change. :meth:`from_text` reads it back.
-        """
-        words = []
-        for f in dataclasses.fields(self):
-            value = getattr(self, f.name)
-            words.append(f"{f.name}={'none' if value is None else repr(value)}")
-        return " ".join(words)
-
-    @classmethod
-    def from_text(cls, text: str) -> SnapSettings:
-        """Settings from ``key=value`` words, as :meth:`as_text` writes them."""
-        kinds = {f.name: f.type for f in dataclasses.fields(cls)}
-        given: dict[str, float | int | None] = {}
-        for word in text.split():
-            name, is_, value = word.partition("=")
-            if not is_ or name not in kinds:
-                raise ValueError(f"not a setting of a snap: {word!r}")
-            try:
-                if value == "none":
-                    given[name] = None
-                elif name in ("window", "hop"):
-                    given[name] = int(value)
-                else:
-                    given[name] = float(value)
-            except ValueError:
-                raise ValueError(f"not a number: {word!r}") from None
-        return cls(**given)  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True)
@@ -421,7 +338,7 @@ def snapped(
     if edges is None:
         return None
     return dataclasses.replace(
-        box, start=edges.start, stop=edges.stop, edges="snap", snap=settings.as_text()
+        box, start=edges.start, stop=edges.stop, edges="snap", snap=settings
     )
 
 
@@ -446,7 +363,7 @@ def split_into(
             stop=e.stop,
             id="",
             edges="split",
-            snap=settings.as_text(),
+            snap=settings,
         )
         for e in split(sound, box, settings, floor_db=floor_db)
     ]

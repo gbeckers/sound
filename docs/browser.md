@@ -311,13 +311,18 @@ or to **remove** it. To change the time or the frequencies of one, select it,
 change the selection, annotate that, and remove the old one. They can be
 hidden in the settings (**Annotations**).
 
-They are saved at once, in a file beside the recording: `night.annot.csv` for
-`night.wav` or `night.sound.yaml`. It is a table that a spreadsheet, R or
-Python opens:
+They are saved at once, in a file beside the recording: `night.annot.json`
+for `night.wav` or `night.sound.yaml`. It is JSON text, one annotation per
+line, so that it can be read and compared, and kept in git:
 
 ```
-start_frame,stop_frame,low,high,channel,label,note
-481200,502800,0.0417,0.125,,song,"male, perched"
+{
+ "format": "sound-annotations",
+ "version": 1,
+ "annotations": [
+  {"start_frame": 481200, "stop_frame": 502800, "low": 0.0417, "high": 0.125, "label": "song", "note": "male, perched"}
+ ]
+}
 ```
 
 Times are in samples (frames) from the start of the recording, and
@@ -325,8 +330,8 @@ frequencies are fractions of the sample rate, so `0.125` at 48 kHz is 6 kHz.
 They are not in seconds and hertz because a sidecar can correct the sample
 rate of a recording, and what you marked should stay where it is in the sound
 when that happens. [Reading recordings in Python](library.md) shows how to
-get them in seconds, hertz and time of day. Columns that you add to the file
-yourself are kept.
+get them in seconds, hertz and time of day, as a table that pandas or R takes.
+Keys that you add to the file or to an annotation yourself are kept.
 
 To use the annotations in Raven (Raven Pro or Raven Lite), choose **File ▸
 Export annotations for Raven…**. It writes a selection table,
@@ -409,7 +414,7 @@ flags, how its edges were placed and with which settings; see
 [the library](library.md#annotations). Started from the command line as
 `sound-browser --annotator NAME`, the browser starts in annotation mode and
 writes that name with each annotation; `--variant NAME` keeps them in a file
-of their own, `<stem>.<NAME>.annot.csv`, apart from those of others.
+of their own, `<stem>.<NAME>.annot.json`, apart from those of others.
 
 ## Channels
 

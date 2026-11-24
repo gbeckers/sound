@@ -75,6 +75,11 @@ Everything here is imported from `sound`, for example
 
 .. autofunction:: sound.read_annotations
 
+.. autofunction:: sound.read_annotation_file
+
+.. autoclass:: sound.AnnotationFile
+   :members:
+
 .. autofunction:: sound.write_annotations
 
 .. autofunction:: sound.annotation_table

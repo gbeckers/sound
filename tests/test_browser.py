@@ -1157,7 +1157,7 @@ def test_a_selection_is_kept_as_an_annotation_beside_the_recording(window, wav, 
     from sound import Annotation, read_annotations
 
     panel, view = window.panel, window.panel.view
-    file = wav.with_name("rec.annot.csv")
+    file = wav.with_name("rec.annot.json")
     assert panel.annotations_file == file and not file.exists()
     assert not panel.annotate_action.isEnabled()  # nothing is selected
     before = window.grab().toImage()
@@ -1205,7 +1205,7 @@ def test_a_selection_is_kept_as_an_annotation_beside_the_recording(window, wav, 
 def test_annotations_are_shown_when_a_recording_is_opened(app, wav):
     from sound import Annotation, write_annotations
 
-    file = wav.with_name("rec.annot.csv")
+    file = wav.with_name("rec.annot.json")
     write_annotations(file, [Annotation(100, 200, label="a", channel=1)])
     window = BrowserWindow(wav)
     window.show()
@@ -1222,17 +1222,21 @@ def test_annotations_are_shown_when_a_recording_is_opened(app, wav):
 
 
 def test_annotations_that_cannot_be_read_are_not_written_over(app, wav):
-    file = wav.with_name("rec.annot.csv")
-    file.write_text("start_frame,stop_frame\n5,2\n", encoding="utf-8")
+    file = wav.with_name("rec.annot.json")
+    broken = (
+        '{"format": "sound-annotations", "version": 1,\n'
+        ' "annotations": [{"start_frame": 5, "stop_frame": 2}]}\n'
+    )
+    file.write_text(broken, encoding="utf-8")
     window = BrowserWindow(wav)
     window.show()
     panel = window.panel
     assert panel.view.finish()
     assert "Annotations cannot be read" in panel.status.text()
-    assert "line 2" in panel.status.text()
+    assert "annotation 1" in panel.status.text()
     panel.view.select(1000, 2000)
     assert not panel.annotate_action.isEnabled() and not panel.annotate("x")
-    assert file.read_text(encoding="utf-8") == "start_frame,stop_frame\n5,2\n"
+    assert file.read_text(encoding="utf-8") == broken
     window.close()
 
 
@@ -1262,12 +1266,15 @@ def test_label_and_note_of_an_annotation_are_edited(app, wav, monkeypatch):
     from sound import Annotation, read_annotations, write_annotations
     from soundgui import browser
 
-    file = wav.with_name("rec.annot.csv")
-    file.write_text(
-        "start_frame,stop_frame,low,high,channel,label,note,species\n"
-        "100,200,0.1,0.2,1,song,first,Parus major\n"
-        "300,400,,,,call,,\n",
-        encoding="utf-8",
+    file = wav.with_name("rec.annot.json")
+    write_annotations(
+        file,
+        [
+            Annotation(
+                100, 200, 0.1, 0.2, 1, "song", "first", {"species": "Parus major"}
+            ),
+            Annotation(300, 400, label="call"),
+        ],
     )
     window = BrowserWindow(wav)
     panel = window.panel
