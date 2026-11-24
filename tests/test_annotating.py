@@ -14,7 +14,12 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from sound import SnapSettings, read_annotations
+from sound import (
+    SnapSettings,
+    read_annotation_file,
+    read_annotations,
+    write_annotations,
+)
 from soundgui.browser import BrowserWindow, _options
 
 RATE = 48000
@@ -408,3 +413,129 @@ def test_levels_can_be_hidden_and_are_drawn_their_own_way(window, app):
     songs.setChecked(True)
     syllables.setChecked(True)
     assert window.grab().toImage() != shown
+
+
+# --- the settings with which edges are found --------------------------------
+
+
+def test_settings_of_a_recording_are_kept_in_its_file(window, wav):
+    panel = window.panel
+    view, annotator, form = panel.view, panel.annotator, panel.snap_form
+    assert panel.snap_settings == SnapSettings() and panel.annotation_snap is None
+    assert not form.use_defaults.isEnabled() and "defaults" in form.whose.text()
+    draw(view, 0.27, 0.37, 3000, 5000)
+    assert annotator.pending.snap == SnapSettings()
+
+    # Changed in the panel: the box is looked in again, with them.
+    form.threshold_db.setValue(20)
+    chosen = SnapSettings(threshold_db=20)
+    assert panel.annotation_snap == chosen == annotator.pending.snap
+    assert near(view.selection.start, 0.30) and near(view.selection.stop, 0.34)
+    assert form.use_defaults.isEnabled() and "own" in form.whose.text()
+    # Kept at once, though nothing is annotated yet.
+    assert read_annotation_file(file_of(wav)).snap == chosen
+    key(view, Qt.Key.Key_Return)
+    kept = read_annotation_file(file_of(wav))
+    assert kept.snap == chosen and kept.annotations[0].snap == chosen
+
+    # Setting them is not a change that is undone.
+    assert panel.undo() and read_annotation_file(file_of(wav)).snap == chosen
+
+    # Back to the defaults: none are kept.
+    form.use_defaults.click()
+    assert panel.annotation_snap is None and panel.snap_settings == SnapSettings()
+    assert read_annotation_file(file_of(wav)).snap is None
+    assert form.threshold_db.value() == 12
+
+
+def test_a_recording_is_opened_with_its_own_settings(app, wav):
+    own = SnapSettings(threshold_db=9, dip_db=6, window=256, hop=32)
+    write_annotations(file_of(wav), [], snap=own)
+    window = BrowserWindow(wav)
+    panel, form = window.panel, window.panel.snap_form
+    assert panel.snap_settings == own == panel.annotator.settings
+    assert form.settings() == own
+    assert (form.threshold_db.value(), form.dip_db.value()) == (9, 6)
+    assert form.window_size.currentData() == 256 and form.hop.currentData() == 32
+    assert form.decay_db.text() == "Off"
+    window.close()
+
+
+def test_defaults_are_made_and_kept_between_sessions(app, wav, make_wav, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    store = QSettings(str(tmp_path / "browser.ini"), QSettings.Format.IniFormat)
+    window = BrowserWindow(wav)
+    panel, form = window.panel, window.panel.snap_form
+    panel.restore(store)
+    form.dip_db.setValue(8)
+    assert not form.make_default.isEnabled() or panel.annotation_snap is not None
+    form.make_default.click()
+    assert panel.snap_defaults == SnapSettings(dip_db=8)
+    assert not form.make_default.isEnabled()
+    window.close()
+
+    other = make_wav("other.wav", np.zeros((RATE, 1), dtype="float32"), RATE)
+    window = BrowserWindow(other)
+    window.panel.restore(store)
+    # A recording with none of its own finds edges with the defaults.
+    assert window.panel.annotation_snap is None
+    assert window.panel.snap_settings == SnapSettings(dip_db=8)
+    assert window.panel.snap_form.dip_db.value() == 8
+    assert not other.with_name("other.annot.json").exists()  # nothing to keep
+    window.close()
+
+
+def test_dips_set_in_the_panel_split_what_gaps_do_not(window, wav):
+    panel = window.panel
+    view, form = panel.view, panel.snap_form
+    form.min_gap.setValue(50)  # longer than the gaps of the trill: one sound
+    draw(view, 0.58, 0.74, 4000, 6000)
+    key(view, Qt.Key.Key_R, CONTROL)
+    assert len(read_annotations(file_of(wav))) == 1
+    assert panel.undo()
+    form.dip_db.setValue(6)
+    draw(view, 0.58, 0.74, 4000, 6000)
+    key(view, Qt.Key.Key_R, CONTROL)
+    parts = read_annotations(file_of(wav))
+    assert len(parts) == len(TRILL)
+    for part, (start, _, _) in zip(parts, TRILL, strict=True):
+        assert near(part.start, start)
+    assert all(p.edges == "split" and p.snap.dip_db == 6 for p in parts)
+
+
+def test_the_window_and_its_step_stay_possible(app):
+    from soundgui._snapform import SnapForm
+
+    form = SnapForm()
+    seen = []
+    form.edited.connect(seen.append)
+    form.hop.setCurrentIndex(form.hop.findData(128))
+    form.window_size.setCurrentIndex(form.window_size.findData(64))
+    assert seen[-1].window == 64 and seen[-1].hop == 64
+    assert form.hop.currentData() == 64
+
+
+def test_digits_that_a_widget_does_not_show_are_kept(app):
+    from soundgui._snapform import SnapForm
+
+    form = SnapForm()
+    odd = SnapSettings(threshold_db=12.34, min_gap=0.0012345, window=200)
+    form.show_settings(odd, own=True, defaults=SnapSettings())
+    assert form.settings() == odd  # 200 is offered, being what it is
+    form.min_duration.setValue(4)
+    assert form.settings() == SnapSettings(
+        threshold_db=12.34, min_gap=0.0012345, window=200, min_duration=0.004
+    )
+
+
+def test_unreadable_annotations_keep_the_settings_as_they_are(app, wav):
+    file = file_of(wav)
+    file.write_text("not json", encoding="utf-8")
+    window = BrowserWindow(wav)
+    panel = window.panel
+    assert not panel.snap_form.isEnabled()
+    assert not panel.set_annotation_snap(SnapSettings(threshold_db=20))
+    assert panel.snap_settings == SnapSettings()
+    assert file.read_text(encoding="utf-8") == "not json"
+    window.close()

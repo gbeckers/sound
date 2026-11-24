@@ -133,7 +133,6 @@ class Annotator(QObject):
         self.labels: dict[str, str] = {}
         #: Who annotates; written with each annotation.
         self.annotator = ""
-        self.settings = SnapSettings()
         #: The box being made, or ``None``.
         self.pending: _Pending | None = None
         #: The index of the annotation chosen, or ``None``.
@@ -190,11 +189,25 @@ class Annotator(QObject):
         view.clicked.connect(self._clicked)
         view.installEventFilter(self)
         panel.annotations_changed.connect(self._annotations_changed)
+        panel.snap_changed.connect(self._snap_changed)
         panel.changed.connect(self._panel_changed)
         self.changed.connect(self._sync_channel)
         self.changed.connect(self.refresh_strip)
 
     # --- state -----------------------------------------------------------
+
+    @property
+    def settings(self) -> SnapSettings:
+        """The settings with which edges are found: those of the recording."""
+        return self.panel.snap_settings
+
+    def _snap_changed(self) -> None:
+        """Look again in the box being made, with the settings as they are now."""
+        pending = self.pending
+        if pending is None or not pending.looked or self.panel.sound is None:
+            return
+        self._look()
+        self.changed.emit()
 
     def set_active(self, active: bool) -> None:
         """Start or end annotation mode."""

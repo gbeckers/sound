@@ -174,6 +174,22 @@ def test_a_trill_filled_with_echo_is_split_at_its_dips(wav):
     assert parts[0].snap.dip_db == 6
 
 
+def test_a_gap_that_min_gap_joins_is_split_at_the_threshold(wav):
+    signal = noise(1.0)
+    elements = [
+        burst(signal, 0.3 + i * 0.02, 0.3 + i * 0.02 + 0.010, 5000) for i in range(12)
+    ]
+    box = Annotation(round(0.25 * RATE), round(0.6 * RATE), *band(4000, 6000))
+    joined = SnapSettings(min_gap=0.05)
+    with open_sound(wav(signal)) as sound:
+        assert len(split(sound, box, joined)) == 1
+        found = split(sound, box, SnapSettings(min_gap=0.05, dip_db=6))
+    # Each element as without min_gap, and no bit of the noise between them.
+    assert len(found) == len(elements)
+    for (a, b), edges in zip(elements, found, strict=True):
+        assert abs(edges.start - a) < SLACK and abs(edges.stop - b) < SLACK
+
+
 def test_a_dip_makes_no_part_shorter_than_the_shortest_sound(wav):
     signal = noise(1.0)
     echoed_trill(signal)

@@ -371,6 +371,11 @@ after it, for the next sound. Move it over the sound, or press Enter to look
 in it as it is, and Enter again to keep it. A run of like sounds, such as the
 elements of a trill, needs one box: Ctrl+R splits it into each of them.
 
+How edges are found can be changed for each recording, in the **Annotation**
+section of the [settings](#how-edges-are-found): a higher threshold for a
+noisy recording, splitting at dips for a fast trill. A box being made is
+looked in again at once when one is changed, so that you see what it does.
+
 Annotations are of a **level**: songs (Ctrl+1), syllables (Ctrl+2) or noise
 (Ctrl+3). A syllable is kept as a part of the song it lies in. A box of noise
 is kept as drawn; the background level in it is then used to find the edges
@@ -539,6 +544,39 @@ are kept between sessions. Each has a tooltip.
   For a [calibrated channel](#calibrated-channels) the level is that of what
   was measured, and the label says what it is relative to:
   `3.42 kHz · 67.3 dB re 20 µPa`.
+
+### How edges are found
+
+The **Annotation** section sets how the edges of a sound are found in a box
+drawn in [annotation mode](#annotation-mode), and how Ctrl+R splits a run.
+Every recording has its own noise and background, so these settings are the
+recording's: changed here, they are kept in its annotations file at once,
+and the recording is opened with them the next time. Changing them is not
+undone with Ctrl+Z. A recording without settings of its own uses the
+defaults; the line at the top of the section says which are in use.
+
+- **Threshold**: how far above the background a sound must rise to be found.
+  Raise it in a noisy recording, so that noise is not taken for sound.
+- **Shortest gap**: sounds closer together than this are one. Lower it to
+  split a fast trill; raise it to keep a sound that flickers in noise whole.
+- **Shortest sound**: what is shorter is not a sound, such as a click.
+- **Split at dips**: split a sound where its level dips this many dB below the
+  sound on both sides, even if it does not fall to the background there, as
+  between the elements of a fast trill whose gaps are filled with echo. The
+  parts then meet at the bottom of the dip. A gap that **Shortest gap** would
+  join is split too, if it is that deep. **Off** at the lowest value.
+- **Cut echo**: end a sound where it has fallen this many dB below its own
+  peak, which cuts off a tail of echo. **Off** at the lowest value.
+- **Advanced**: the **Window** and **Step** of the spectrum the level is
+  taken from, the **Smoothing** of the level, and how much of each end of a
+  box is taken for the background (**Background from**), unless noise has
+  been marked: then the nearest noise marked is.
+
+**Use defaults** lets the recording go back to the defaults, and keeps no
+settings in its file. **Make default** makes the settings shown the defaults,
+for recordings that have none of their own; the defaults are kept between
+sessions. Each annotation keeps all the settings its edges were found with,
+whatever they are changed to later.
 
 ### Calibrated channels
 

@@ -26,9 +26,11 @@ How
 5. With ``dip_db``, a sound is split where its level dips ``dip_db`` below
    the lower of the peaks on either side, though it stays above the
    threshold: the elements of a trill whose gaps are filled with echo or
-   noise. The deepest dip is split first, then the parts in the same way,
-   and only where both parts are at least ``min_duration`` long. The parts
-   meet at the bottom of the dip (interpolated between columns): where one
+   noise. A gap that ``min_gap`` joined counts as a dip too, as deep as the
+   level falls in it, and is split at the threshold as usual. The deepest
+   dip is split first, then the parts in the same way, and only where both
+   parts are at least ``min_duration`` long. At a dip above the threshold
+   the parts meet at its bottom (interpolated between columns): where one
    element ends and the next begins is not known better than that. Starts
    found at dips are found alike, so the intervals between them are as
    exact as the columns allow; the start of the first part is found at the
@@ -179,22 +181,21 @@ def find_sounds(
         runs.append((start, stop, first, last))
 
     columns_per_second = samplerate / settings.hop
-    merged = [runs[0]]
+    # Runs closer than ``min_gap`` are one sound, of those runs.
+    groups = [[runs[0]]]
     for run in runs[1:]:
-        if (run[0] - merged[-1][1]) / columns_per_second < settings.min_gap:
-            merged[-1] = (merged[-1][0], run[1], merged[-1][2], run[3])
+        if (run[0] - groups[-1][-1][1]) / columns_per_second < settings.min_gap:
+            groups[-1].append(run)
         else:
-            merged.append(run)
+            groups.append([run])
 
     min_columns = settings.min_duration * columns_per_second
     pieces: list[tuple[float, float, int, int, bool]] = []  # ..., ends at a dip
-    for start, stop, first, last in merged:
+    for group in groups:
         if settings.dip_db is None:
-            pieces.append((start, stop, first, last, False))
+            pieces.append((group[0][0], group[-1][1], group[0][2], group[-1][3], False))
         else:
-            pieces += _split_at_dips(
-                level, start, stop, first, last, settings.dip_db, min_columns
-            )
+            pieces += _split_at_dips(level, group, settings.dip_db, min_columns)
 
     sounds = []
     for start, stop, first, last, at_dip in pieces:
@@ -212,58 +213,79 @@ def find_sounds(
     return sounds
 
 
-def _split_at_dips(
-    level: np.ndarray,
-    start: float,
-    stop: float,
-    first: int,
-    last: int,
-    dip_db: float,
-    min_columns: float,
-) -> list[tuple[float, float, int, int, bool]]:
-    """A sound split where its level dips ``dip_db`` below both sides.
+# A stretch of a sound that is above the threshold throughout: where it starts
+# and stops (fractional columns), and its first and last column.
+_Run = tuple[float, float, int, int]
 
-    ``start`` and ``stop`` are where it crosses the threshold, ``first`` and
-    ``last`` its first and last column above it. Returns its parts as
-    ``(start, stop, first, last, ends_at_dip)``, in order.
+
+def _split_at_dips(
+    level: np.ndarray, runs: list[_Run], dip_db: float, min_columns: float
+) -> list[tuple[float, float, int, int, bool]]:
+    """A sound, of ``runs``, split where it dips ``dip_db`` below both sides.
+
+    A dip is a gap between runs, where the level falls below the threshold,
+    or a dip within a run, where it does not. Parts split at a gap keep the
+    edges where the level crosses the threshold; parts split within a run
+    meet at the bottom of the dip. No part is shorter than ``min_columns``,
+    and every part has a run in it: none is background alone. Returns
+    ``(start, stop, first, last, ends_at_dip)`` per part, in order, where
+    ``ends_at_dip`` says that it ends at the bottom of a dip within a run.
     """
     done: list[tuple[float, float, int, int, bool]] = []
-    todo = [(start, stop, first, last, False)]  # the last is split first
+    todo: list[tuple[list[_Run], bool]] = [(runs, False)]  # the last done first
     while todo:
-        start, stop, first, last, at_dip = todo.pop()
-        dip = _deepest_dip(level, start, stop, first, last, min_columns)
-        if dip is None or dip[2] < dip_db:
-            done.append((start, stop, first, last, at_dip))
+        part, at_dip = todo.pop()
+        dip = _deepest_dip(level, part, min_columns)
+        if dip is None or dip[0] < dip_db:
+            done.append((part[0][0], part[-1][1], part[0][2], part[-1][3], at_dip))
             continue
-        bottom, column, _ = dip
-        todo.append((start, bottom, first, column, True))
-        todo.append((bottom, stop, column, last, at_dip))
+        _, left, right, within = dip
+        todo.append((left, within))
+        todo.append((right, at_dip))
     return done[::-1]
 
 
 def _deepest_dip(
-    level: np.ndarray,
-    start: float,
-    stop: float,
-    first: int,
-    last: int,
-    min_columns: float,
-) -> tuple[float, int, float] | None:
-    """The bottom, column and depth of the deepest dip that leaves both parts
-    at least ``min_columns`` long; ``None`` if there is none."""
+    level: np.ndarray, part: list[_Run], min_columns: float
+) -> tuple[float, list[_Run], list[_Run], bool] | None:
+    """The deepest dip of a sound that leaves both parts long enough.
+
+    Returns its depth, the runs of the parts on each side and whether it is
+    within a run; ``None`` if there is no such dip.
+    """
+    start, stop, first, last = part[0][0], part[-1][1], part[0][2], part[-1][3]
     inner = level[first : last + 1]
-    if len(inner) < 3:  # a part needs a peak on each side of the dip
-        return None
     before = np.maximum.accumulate(inner)  # the highest so far
     after = np.maximum.accumulate(inner[::-1])[::-1]  # the highest from here
     depth = np.minimum(before, after) - inner
-    depth[0] = depth[-1] = -np.inf
-    bottoms = _bottoms(level, first + np.arange(len(inner)))
-    depth[(bottoms - start < min_columns) | (stop - bottoms < min_columns)] = -np.inf
-    v = int(np.argmax(depth))
-    if not np.isfinite(depth[v]):
-        return None
-    return float(bottoms[v]), first + v, float(depth[v])
+    best: tuple[float, list[_Run], list[_Run], bool] | None = None
+    for i, (a, b, f, la) in enumerate(part):
+        if la - f < 2:  # a dip within a run needs a column on each side
+            continue
+        columns = np.arange(f + 1, la)
+        bottoms = _bottoms(level, columns)
+        deep = np.where(
+            (bottoms - start >= min_columns) & (stop - bottoms >= min_columns),
+            depth[columns - first],
+            -np.inf,
+        )
+        k = int(np.argmax(deep))
+        if np.isfinite(deep[k]) and (best is None or deep[k] > best[0]):
+            bottom, column = float(bottoms[k]), int(columns[k])
+            best = (
+                float(deep[k]),
+                [*part[:i], (a, bottom, f, column)],
+                [(bottom, b, column, la), *part[i + 1 :]],
+                True,
+            )
+    for i in range(len(part) - 1):
+        stopped, started = part[i], part[i + 1]
+        if stopped[1] - start < min_columns or stop - started[0] < min_columns:
+            continue
+        deep_gap = float(depth[stopped[3] + 1 - first : started[2] - first].max())
+        if best is None or deep_gap > best[0]:
+            best = (deep_gap, part[: i + 1], part[i + 1 :], False)
+    return best
 
 
 def _bottoms(level: np.ndarray, columns: np.ndarray) -> np.ndarray:

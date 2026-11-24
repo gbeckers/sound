@@ -118,6 +118,7 @@ from ._measure import measure, measuring_scan
 from ._player import Feed, Player
 from ._qt import application
 from ._scan import Scan, Snapshot
+from ._snapform import SnapForm
 from .inspector import _FILE_FILTER
 
 _HINT = "Open an audio file or sidecar with File ▸ Open, or drop one here."
@@ -2260,6 +2261,9 @@ class BrowserPanel(QStackedWidget):
     saved = Signal(Path)
     #: Emitted when the annotations are other ones: read, written or undone.
     annotations_changed = Signal()
+    #: The settings with which edges are found have changed; see
+    #: :attr:`BrowserPanel.snap_settings`.
+    snap_changed = Signal()
 
     def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2329,6 +2333,9 @@ class BrowserPanel(QStackedWidget):
         #: The settings with which edges are found in the recording, as its
         #: annotations file keeps them; ``None``: the defaults.
         self.annotation_snap: SnapSettings | None = None
+        #: The settings with which edges are found in a recording that has
+        #: none of its own; kept between sessions, see :meth:`restore`.
+        self.snap_defaults = SnapSettings()
         # Other keys of the annotations file, written back as they were.
         self._annotations_extra: Mapping[str, Any] = {}
         self._annotations_error = ""
@@ -2524,6 +2531,67 @@ class BrowserPanel(QStackedWidget):
         self._undone, self._redone = [], []
         self.view.set_annotations(self.annotations)
         self.annotations_changed.emit()
+        self._show_snap()  # a box being made is let go of: nothing to look again
+
+    @property
+    def snap_settings(self) -> SnapSettings:
+        """The settings with which edges are found in the recording now.
+
+        Its own, as its annotations file keeps them, or else the defaults.
+        """
+        return self.annotation_snap or self.snap_defaults
+
+    def set_annotation_snap(self, settings: SnapSettings | None) -> bool:
+        """Give the recording settings of its own, or ``None`` for the defaults.
+
+        They are kept in its annotations file at once, without what can be
+        undone: they say how edges are to be found, not where they are.
+        Returns whether they were kept; not if the file could not be read,
+        since it is not written over then.
+        """
+        if self._annotations_error:
+            self._show_snap()  # back to what is in use
+            return False
+        file = self.annotations_file
+        if file is not None and (
+            settings is not None or self.annotations or file.exists()
+        ):
+            try:
+                write_annotations(
+                    file,
+                    self.annotations,
+                    snap=settings,
+                    extra=self._annotations_extra,
+                )
+            except (OSError, ValueError) as e:
+                QMessageBox.warning(
+                    self, "Annotations", f"The settings were not saved.\n\n{e}"
+                )
+                self._show_snap()
+                return False
+        self.annotation_snap = settings
+        self._show_snap()
+        self.snap_changed.emit()
+        return True
+
+    def _snap_made_default(self) -> None:
+        self.snap_defaults = self.snap_settings
+        if self._store is not None:
+            self._store.setValue("snap/defaults", self.snap_defaults.as_text())
+        self._show_snap()
+        self.snap_changed.emit()
+
+    def _show_snap(self) -> None:
+        """Show the settings in use, and whose they are, in the settings panel."""
+        form = getattr(self, "snap_form", None)
+        if form is None:  # the panel is still being made
+            return
+        form.show_settings(
+            self.snap_settings,
+            own=self.annotation_snap is not None,
+            defaults=self.snap_defaults,
+        )
+        form.setEnabled(not self._annotations_error)
 
     def _store_annotations(
         self, annotations: list[Annotation], *, undoing: bool = False
@@ -3100,6 +3168,12 @@ class BrowserPanel(QStackedWidget):
             "glance how much time the view holds."
         )
 
+        #: How edges are found in the recording: see :mod:`soundgui._snapform`.
+        self.snap_form = SnapForm()
+        self.snap_form.edited.connect(self.set_annotation_snap)
+        self.snap_form.reset.connect(lambda: self.set_annotation_snap(None))
+        self.snap_form.made_default.connect(self._snap_made_default)
+
         # By the names of the fields of ViewSettings.
         self._widgets: dict[str, QComboBox | QSpinBox | QCheckBox] = {
             # ``annotations`` is what the panel holds of the recording.
@@ -3159,6 +3233,7 @@ class BrowserPanel(QStackedWidget):
                 else:
                     form.addRow(label, widget)
             boxes.addWidget(box)
+        boxes.addWidget(self.snap_form)
         boxes.addStretch(1)
         width = inside.sizeHint().width()  # with every row there is
 
@@ -3271,6 +3346,12 @@ class BrowserPanel(QStackedWidget):
 
         defaults = vars(ViewSettings())
         self._show(ViewSettings(**{n: stored(n, d) for n, d in defaults.items()}))
+        try:
+            self.snap_defaults = SnapSettings.from_text(stored("snap/defaults", ""))
+        except (TypeError, ValueError):  # not written by us, or by an older us
+            self.snap_defaults = SnapSettings()
+        self._show_snap()
+        self.snap_changed.emit()
         self._settings_width = max(
             int(stored("panel/width", self._settings_width)),
             self.settings_panel.minimumWidth(),
