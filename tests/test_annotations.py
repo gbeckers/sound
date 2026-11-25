@@ -149,6 +149,22 @@ def _file(*annotations, **top):
             "`label` must be text",
         ),
         (_file({"start_frame": 1, "stop_frame": 3, "flags": "a b"}), "list of words"),
+        (_file({"start_frame": 1, "stop_frame": 3, "floor_db": "-60"}), "`floor_db`"),
+        (_file({"start_frame": 1, "stop_frame": 3, "rough": [0, 5]}), "`rough`"),
+        (
+            _file({"start_frame": 1, "stop_frame": 3, "rough": {"start_frame": 0}}),
+            "`rough`: `stop_frame`",
+        ),
+        (
+            _file(
+                {
+                    "start_frame": 1,
+                    "stop_frame": 3,
+                    "rough": {"start_frame": 5, "stop_frame": 5},
+                }
+            ),
+            "0 <= start < stop",
+        ),
         (
             _file({"start_frame": 1, "stop_frame": 3, "snap": {"loud": 3}}),
             "annotation 1: not settings of a snap: loud",
@@ -340,6 +356,9 @@ def test_structure_is_written_and_read_back(tmp_path):
         flags="shifted overlapped",
         edges="snap",
         snap=SnapSettings(threshold_db=12, hop=32),
+        floor_db=-61.25,
+        floor_from="n1",
+        rough=(5, 30, 0.04, 0.11),
     )
     write_annotations(path, [song, syllable])
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -353,12 +372,28 @@ def test_structure_is_written_and_read_back(tmp_path):
         "x": "1",
     }
     assert second["flags"] == ["overlapped", "shifted"]
+    assert (second["floor_db"], second["floor_from"]) == (-61.25, "n1")
+    assert second["rough"] == {
+        "start_frame": 5,
+        "stop_frame": 30,
+        "low": 0.04,
+        "high": 0.11,
+    }
     # All settings, so that the edges can be found again when defaults change.
     assert second["snap"] == SnapSettings(hop=32).as_dict()
     assert second["snap"]["decay_db"] is None
     back = read_annotations(path)
     assert back == [song, syllable]
     assert back[1].flags == frozenset({"shifted", "overlapped"})
+    assert (back[1].floor_db, back[1].floor_from) == (-61.25, "n1")
+    assert back[1].rough == (5, 30, 0.04, 0.11) and back[1].rough.low == 0.04
+    # A rough box of all frequencies keeps no band.
+    write_annotations(path, [Annotation(0, 10, rough=(0, 20))])
+    assert json.loads(path.read_text())["annotations"][0]["rough"] == {
+        "start_frame": 0,
+        "stop_frame": 20,
+    }
+    assert read_annotations(path)[0].rough == (0, 20, None, None)
     assert back[1].snap == SnapSettings(hop=32)
     assert back[0].extra == {"x": "1"}
 
@@ -371,6 +406,10 @@ def test_structure_is_written_and_read_back(tmp_path):
         ({"level": " song"}, "level"),
         ({"id": "a", "parent": "a"}, "itself"),
         ({"snap": "threshold_db=12"}, "SnapSettings"),
+        ({"floor_db": float("nan")}, "floor_db"),
+        ({"floor_from": "n1\n"}, "floor_from"),
+        ({"rough": (5, 2)}, "start < stop"),
+        ({"rough": (0, 2, 0.1)}, "both `low` and `high`"),
     ],
 )
 def test_what_structure_is_not_allowed(kwargs, said):

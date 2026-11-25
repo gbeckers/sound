@@ -12,6 +12,11 @@ Keys, while the picture has the keyboard:
 Enter                  Keep the box as an annotation. A box that was
                        placed and not yet looked in (after Tab) is looked
                        in first; Enter again keeps it.
+Shift + Enter          Look again in the annotation chosen: it becomes a
+                       box being made again, with room around it, looked in
+                       with the settings as they are now. Enter keeps it in
+                       place of the annotation, with its label, flags and
+                       note; Esc leaves the annotation as it was.
 Tab                    Keep it, and place a box of the same size, band and
                        channel right after it, to be moved or kept.
 Esc                    Let go of the box or the annotation chosen.
@@ -30,6 +35,13 @@ A click on an annotation chooses it: its box is selected, so that its edges
 can be dragged, and a label or flag is given to it. Ctrl+Z takes back any
 change (see :meth:`BrowserPanel.undo`).
 
+Edges are found with the settings of the recording
+(:attr:`BrowserPanel.snap_settings`), or with settings of the box being made
+alone (:meth:`Annotator.set_box_settings`), as the Annotation section of the
+settings panel sets them. The background they are measured against is the
+level of the nearest noise marked, or else of the margins of the box; what
+it was is said with the edges found.
+
 The levels and flags are for bird song, as the synevo project annotates it;
 they are meant to come from a preset file later.
 """
@@ -46,13 +58,16 @@ from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 
 from sound import (
     Annotation,
+    Box,
     Edges,
     SnapSettings,
     Sound,
     find_parent,
     floor_of,
     new_annotation_id,
+    overlapping,
     snap,
+    split,
     split_into,
 )
 
@@ -112,6 +127,19 @@ class _Pending:
     found: Edges | None = None
     #: The settings the edges were found with.
     snap: SnapSettings | None = None
+    #: Settings of this box alone; ``None``: those of the recording.
+    settings: SnapSettings | None = None
+    #: The ``id`` of the annotation this box was made from again, which it
+    #: replaces when it is kept; ``""`` for a new one.
+    replaces: str = ""
+    #: Where that annotation was, ``(start, stop)`` in frames.
+    original: tuple[int, int] | None = None
+    #: What the background of the last look was taken from, said, and as
+    #: an annotation keeps it (``floor_from``).
+    background: str = ""
+    floor_from: str = ""
+    #: The box looked in, in frames and fractions, as an annotation keeps it.
+    box: Box | None = None
 
 
 class Annotator(QObject):
@@ -201,11 +229,37 @@ class Annotator(QObject):
         """The settings with which edges are found: those of the recording."""
         return self.panel.snap_settings
 
+    @property
+    def box_settings(self) -> SnapSettings:
+        """The settings with which edges are found in the box being made."""
+        pending = self.pending
+        if pending is not None and pending.settings is not None:
+            return pending.settings
+        return self.settings
+
+    def set_box_settings(self, settings: SnapSettings | None) -> bool:
+        """Give the box being made settings of its own, or ``None`` for those
+        of the recording, and look in it again; returns whether there is a box.
+
+        They are kept with its annotation, as those its edges were found
+        with, and not with the recording.
+        """
+        pending = self.pending
+        if pending is None:
+            return False
+        pending.settings = settings
+        if pending.looked and self.panel.sound is not None:
+            self._look()
+        self.changed.emit()
+        return True
+
     def _snap_changed(self) -> None:
         """Look again in the box being made, with the settings as they are now."""
         pending = self.pending
         if pending is None or not pending.looked or self.panel.sound is None:
             return
+        if pending.settings is not None:
+            return  # its own settings have not changed
         self._look()
         self.changed.emit()
 
@@ -465,22 +519,33 @@ class Annotator(QObject):
             channel=channel,
         )
 
-    def _floor(self, sound: Sound, box: Annotation) -> float | None:
-        """The level of the nearest stretch marked as noise, in the box's band."""
+    def _floor(
+        self, sound: Sound, box: Annotation, settings: SnapSettings
+    ) -> tuple[float | None, str, str]:
+        """The level of the nearest stretch marked as noise, in the box's band.
+
+        ``None`` if there is none: then the margins of the box are. Also says
+        which it is, and gives what an annotation keeps of it as
+        ``floor_from``: the noise's ``id``, or ``"margins"``.
+        """
+        margins = "the margins of the box"
         noise = [
             a
             for a in self.panel.annotations
             if a.level == "noise" and a.channel in (None, box.channel)
         ]
         if not noise:
-            return None
+            return None, margins, "margins"
         middle = (box.start + box.stop) / 2
         nearest = min(noise, key=lambda a: abs((a.start + a.stop) / 2 - middle))
         stretch = dataclasses.replace(nearest, low=box.low, high=box.high)
         try:
-            return floor_of(sound, stretch, self.settings)
+            floor = floor_of(sound, stretch, settings)
         except ValueError:  # shorter than a window
-            return None
+            return None, f"{margins} (the noise marked is too short)", "margins"
+        rate = sound.samplerate
+        said = f"the noise marked at {nearest.start / rate:.2f}–{nearest.stop / rate:.2f} s"
+        return floor, said, nearest.id or "noise"
 
     def _look(self) -> None:
         """Find the edges of the sound in the pending box, and select them."""
@@ -495,10 +560,19 @@ class Annotator(QObject):
         sound = self._own_sound()
         if sound is None:
             return
-        rough = pending.rough
+        rough, settings = pending.rough, self.box_settings
         try:
             box = self._box(rough, pending.channel)
-            edges = snap(sound, box, self.settings, floor_db=self._floor(sound, box))
+            pending.box = Box(box.start, box.stop, box.low, box.high)
+            floor, pending.background, pending.floor_from = self._floor(
+                sound, box, settings
+            )
+            if pending.original is None:
+                edges = snap(sound, box, settings, floor_db=floor)
+            else:
+                edges = overlapping(
+                    split(sound, box, settings, floor_db=floor), *pending.original
+                )
         except Exception as e:  # anything a broken file can throw
             view.set_rough(None)
             self.message = f"⚠ The sound could not be read: {e}"
@@ -507,18 +581,23 @@ class Annotator(QObject):
         if edges is None:
             self.message = "Nothing found in the box: it is kept as drawn"
             return
-        pending.found, pending.snap = edges, self.settings
+        pending.found, pending.snap = edges, settings
         view.select(edges.start, edges.stop, rough.low, rough.high)
         open_sides = [
             side
             for side, cut in (("start", edges.open_start), ("end", edges.open_stop))
             if cut
         ]
-        self.message = (
+        message = (
             f"The box cuts the sound off at its {' and '.join(open_sides)}"
             if open_sides
             else "Edges found"
         )
+        if floor is not None:  # the margins are what is usual: not said
+            message += f" · background from {pending.background}"
+        if pending.settings is not None:
+            message += " · with settings of this box"
+        self.message = message
 
     def accept(self) -> bool:
         """Keep the pending box as an annotation; returns whether it was.
@@ -540,23 +619,46 @@ class Annotator(QObject):
             return False
         box = self._box(selection, pending.channel)
         found = pending.found
+        floor: tuple[float | None, str] = (None, "")
+        rough = None
         if found is not None and (box.start, box.stop) == (found.start, found.stop):
             edges, settings = "snap", pending.snap
+            floor, rough = (found.floor_db, pending.floor_from), pending.box
         else:
             edges, settings = "hand", None
         if self.level in UNSNAPPED:
             edges = ""
-        annotations = self.panel.annotations
-        annotation = dataclasses.replace(
-            box,
-            label=pending.label,
-            flags=pending.flags,
-            level=self.level,
-            id=new_annotation_id(a.id for a in annotations),
-            edges=edges,
-            snap=settings,
-            annotator=self.annotator,
-        )
+        annotations, original = self._without_replaced(pending)
+        if original is not None:  # all else of it stays as it was
+            annotation = dataclasses.replace(
+                original,
+                start=box.start,
+                stop=box.stop,
+                low=box.low,
+                high=box.high,
+                label=pending.label,
+                flags=pending.flags,
+                edges=edges,
+                snap=settings,
+                floor_db=floor[0],
+                floor_from=floor[1],
+                rough=rough,
+                annotator=original.annotator or self.annotator,
+            )
+        else:
+            annotation = dataclasses.replace(
+                box,
+                label=pending.label,
+                flags=pending.flags,
+                level=self.level,
+                id=new_annotation_id(a.id for a in annotations),
+                edges=edges,
+                snap=settings,
+                floor_db=floor[0],
+                floor_from=floor[1],
+                rough=rough,
+                annotator=self.annotator,
+            )
         annotation, warning = self._with_parent(annotation, annotations)
         if not self._store([*annotations, annotation]):
             return False
@@ -564,7 +666,10 @@ class Annotator(QObject):
         view.set_rough(None)
         self._choose_id(annotation.id, select=True)
         self.labels[self.level] = annotation.label
-        said = f"Kept {self.level} {annotation.label}".rstrip()
+        said = (
+            f"{'Edges found again for' if original else 'Kept'} {self.level} "
+            f"{annotation.label}"
+        ).rstrip()
         self._say(f"{said} · {warning}" if warning else said)
         return True
 
@@ -623,9 +728,11 @@ class Annotator(QObject):
         if sound is None:
             return False
         annotations = list(self.panel.annotations)
+        settings = self.box_settings
         if self.pending is not None:
             box = self._box(self.pending.rough, self.pending.channel)
             label, flags = self.pending.label, self.pending.flags
+            annotations, _ = self._without_replaced(self.pending)
         elif self.chosen is not None:
             box = annotations.pop(self.chosen)
             label, flags = box.label, box.flags
@@ -642,8 +749,9 @@ class Annotator(QObject):
             parent="",
         )
         try:
+            floor, _, floor_from = self._floor(sound, box, settings)
             parts = split_into(
-                sound, box, self.settings, floor_db=self._floor(sound, box)
+                sound, box, settings, floor_db=floor, floor_from=floor_from
             )
         except Exception as e:  # anything a broken file can throw
             self._say(f"⚠ The sound could not be read: {e}")
@@ -680,6 +788,69 @@ class Annotator(QObject):
         if parent is None:
             return dataclasses.replace(annotation, parent=""), f"Not inside a {above}"
         return dataclasses.replace(annotation, parent=parent.id), ""
+
+    def _without_replaced(
+        self, pending: _Pending
+    ) -> tuple[list[Annotation], Annotation | None]:
+        """The annotations without the one ``pending`` replaces, and that one.
+
+        It is ``None`` for a new box, or if the annotation has gone since.
+        """
+        annotations = list(self.panel.annotations)
+        for i, a in enumerate(annotations):
+            if pending.replaces and a.id == pending.replaces:
+                return annotations[:i] + annotations[i + 1 :], a
+        return annotations, None
+
+    def reopen(self) -> bool:
+        """Look again in the annotation chosen, as a box being made.
+
+        The rough box is the annotation with room on each side, half its
+        length and at least 25 ms, so that there is background to measure and
+        so that an edge it cut off can be found; of the sounds found in
+        it, those that overlap the annotation are taken, and not neighbours
+        that the room takes in. Enter keeps it in place of the annotation.
+        Returns whether there was one to look in again.
+        """
+        panel, view = self.panel, self.panel.view
+        sound = panel.sound
+        if self.chosen is None or sound is None:
+            self._say("Choose an annotation first: click on it")
+            return False
+        annotation = panel.annotations[self.chosen]
+        if annotation.level in UNSNAPPED:
+            self._say(f"A {annotation.level} is kept as drawn: nothing to look for")
+            return False
+        from .browser import Selection
+
+        rate = sound.samplerate
+        room = max(0.5 * (annotation.stop - annotation.start), 0.025 * rate)
+        low = 0.0 if annotation.low is None else annotation.low * rate
+        high = rate / 2 if annotation.high is None else annotation.high * rate
+        rough = Selection(
+            max(annotation.start - room, 0.0),
+            min(annotation.stop + room, float(sound.nframes)),
+            low,
+            high,
+        )
+        self.chosen = None
+        view.set_highlighted(None)
+        if annotation.level in LEVELS and annotation.level != self.level:
+            self.level = annotation.level
+            self._sync_actions()
+        self.pending = _Pending(
+            rough=rough,
+            channel=annotation.channel if sound.nchannels > 1 else None,
+            label=annotation.label,
+            flags=annotation.flags,
+            replaces=annotation.id,
+            original=(annotation.start, annotation.stop),
+        )
+        self._look()
+        if self.pending.found is None:  # what was there is selected, to keep
+            view.select(annotation.start, annotation.stop, low, high)
+        self.changed.emit()
+        return True
 
     def _store(self, annotations: list[Annotation]) -> bool:
         if self.panel.annotations_file is None:
@@ -760,7 +931,9 @@ class Annotator(QObject):
             "high": box.high,
         }
         if (box.start, box.stop) != (annotation.start, annotation.stop):
-            changes.update(edges="hand", snap=None)
+            changes.update(
+                edges="hand", snap=None, floor_db=None, floor_from="", rough=None
+            )
         self._change(**changes)
 
     def _change(self, **changes: object) -> bool:
@@ -857,6 +1030,8 @@ class Annotator(QObject):
         control = modifiers == Qt.KeyboardModifier.ControlModifier
         if none and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             return self.accept
+        if shift and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            return self.reopen
         if none and key == Qt.Key.Key_Tab:
             return self.accept_and_next
         if none and key == Qt.Key.Key_Escape:

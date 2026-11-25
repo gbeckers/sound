@@ -371,10 +371,12 @@ after it, for the next sound. Move it over the sound, or press Enter to look
 in it as it is, and Enter again to keep it. A run of like sounds, such as the
 elements of a trill, needs one box: Ctrl+R splits it into each of them.
 
-How edges are found can be changed for each recording, in the **Annotation**
-section of the [settings](#how-edges-are-found): a higher threshold for a
-noisy recording, splitting at dips for a fast trill. A box being made is
-looked in again at once when one is changed, so that you see what it does.
+How edges are found can be changed for each recording, and for a single box,
+in the **Annotation** section of the [settings](#how-edges-are-found): a
+higher threshold for a noisy recording, splitting at dips for one fast
+trill. A box being made is looked in again at once when one is changed, so
+that you see what it does. When the background is taken from noise you
+marked, the status line says which.
 
 Annotations are of a **level**: songs (Ctrl+1), syllables (Ctrl+2) or noise
 (Ctrl+3). A syllable is kept as a part of the song it lies in. A box of noise
@@ -396,13 +398,19 @@ noise** hide or show each level.
 
 Click an annotation to **choose** it: a label or flag typed then is its own,
 its edges can be dragged, Delete removes it, and Space plays it, in its band
-and channel. `[` and `]` choose the one before and after. Ctrl+Z takes back
+and channel. Shift+Enter **looks in it again**: it becomes a box being made,
+with room around it, and its edges are found with the settings as they are
+now, which can then be changed while you watch, or split with Ctrl+R. Of
+what is found in the room, only what overlaps the annotation is taken, not
+the sounds next to it. Enter keeps it in place of the annotation, with its
+label, flags and note; Esc leaves the annotation as it was. `[` and `]` choose the one before and after. Ctrl+Z takes back
 any change to the annotations, and Ctrl+Shift+Z makes it again.
 
 | Key | In annotation mode |
 |---|---|
 | Shift + drag | A rough box, looked in at once |
 | Enter | Keep the box (a box placed with Tab: look in it first) |
+| Shift + Enter | Look again in the annotation chosen, with the settings as they are now |
 | Tab | Keep it, and place the next |
 | Esc | Let go of the box or the annotation chosen |
 | A letter or digit | The label of the box, or of the annotation chosen, and of those that follow |
@@ -415,7 +423,10 @@ any change to the annotations, and Ctrl+Shift+Z makes it again.
 | Ctrl + Z, Ctrl + Shift + Z | Undo, redo |
 
 Each annotation is written with its level, the song it is a part of, its
-flags, how its edges were placed and with which settings; see
+flags, how its edges were placed, with which settings, in which rough box,
+and against which level of background (in dB, and whether it came from the
+margins of the box or from which noise marked), so that its edges can be
+found again exactly, even after that noise is moved or removed; see
 [the library](library.md#annotations). Started from the command line as
 `sound-browser --annotator NAME`, the browser starts in annotation mode and
 writes that name with each annotation; `--variant NAME` keeps them in a file
@@ -571,6 +582,17 @@ defaults; the line at the top of the section says which are in use.
   taken from, the **Smoothing** of the level, and how much of each end of a
   box is taken for the background (**Background from**), unless noise has
   been marked: then the nearest noise marked is.
+
+**Only for this box** gives the box being made settings of its own, for a
+sound unlike the rest of the recording, such as one trill that needs
+splitting at dips. Changes then apply to that box alone: they are kept with
+its annotation, and the recording keeps its settings. The next box has the
+recording's settings again; unticking it looks in the box with them too.
+
+The line under the settings says what the **background** of the box being
+made was taken from: the nearest stretch marked as noise, in the box's band
+and channel, or else the margins of the box. Mark a stretch of noise where
+sounds follow each other too closely to leave the margins quiet.
 
 **Use defaults** lets the recording go back to the defaults, and keeps no
 settings in its file. **Make default** makes the settings shown the defaults,

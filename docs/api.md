@@ -80,6 +80,8 @@ Everything here is imported from `sound`, for example
 .. autoclass:: sound.AnnotationFile
    :members:
 
+.. autoclass:: sound.Box
+
 .. autofunction:: sound.write_annotations
 
 .. autofunction:: sound.annotation_table
@@ -110,6 +112,10 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.snapped
 
 .. autofunction:: sound.split_into
+
+.. autofunction:: sound.find_again
+
+.. autofunction:: sound.overlapping
 
 .. autofunction:: sound.floor_of
 

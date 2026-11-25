@@ -2376,6 +2376,7 @@ class BrowserPanel(QStackedWidget):
         #: Annotation mode: see :mod:`soundgui._annotating`.
         self.annotator = Annotator(self)
         self.annotator.changed.connect(self._view_changed)
+        self.annotator.changed.connect(self._show_snap)
 
         self.settings_action = QAction("Settings", self)
         self.settings_action.setCheckable(True)
@@ -2574,8 +2575,21 @@ class BrowserPanel(QStackedWidget):
         self.snap_changed.emit()
         return True
 
+    def _snap_edited(self, settings: SnapSettings) -> None:
+        """Settings were changed in the panel: of the box alone, or else of
+        the recording."""
+        pending = self.annotator.pending
+        if pending is not None and pending.settings is not None:
+            self.annotator.set_box_settings(settings)
+        else:
+            self.set_annotation_snap(settings)
+
+    def _snap_box_only(self, only: bool) -> None:
+        if not self.annotator.set_box_settings(self.snap_settings if only else None):
+            self._show_snap()  # no box: nothing to be only for
+
     def _snap_made_default(self) -> None:
-        self.snap_defaults = self.snap_settings
+        self.snap_defaults = self.annotator.box_settings  # as shown
         if self._store is not None:
             self._store.setValue("snap/defaults", self.snap_defaults.as_text())
         self._show_snap()
@@ -2586,10 +2600,13 @@ class BrowserPanel(QStackedWidget):
         form = getattr(self, "snap_form", None)
         if form is None:  # the panel is still being made
             return
+        pending = self.annotator.pending if self.annotator.active else None
         form.show_settings(
-            self.snap_settings,
+            self.annotator.box_settings,
             own=self.annotation_snap is not None,
             defaults=self.snap_defaults,
+            box=None if pending is None else pending.settings is not None,
+            background="" if pending is None else pending.background,
         )
         form.setEnabled(not self._annotations_error)
 
@@ -3170,7 +3187,8 @@ class BrowserPanel(QStackedWidget):
 
         #: How edges are found in the recording: see :mod:`soundgui._snapform`.
         self.snap_form = SnapForm()
-        self.snap_form.edited.connect(self.set_annotation_snap)
+        self.snap_form.edited.connect(self._snap_edited)
+        self.snap_form.box_only.connect(self._snap_box_only)
         self.snap_form.reset.connect(lambda: self.set_annotation_snap(None))
         self.snap_form.made_default.connect(self._snap_made_default)
 

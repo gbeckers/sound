@@ -304,3 +304,53 @@ def test_settings_as_text():
     for wrong in ("speed=1", "hop", "hop=x"):
         with pytest.raises(ValueError):
             SnapSettings.from_text(wrong)
+
+
+def test_the_background_found_against_is_kept_and_finds_the_same_again(wav):
+    signal = noise(1.0)
+    burst(signal, 0.40, 0.55, 4000)
+    with open_sound(wav(signal)) as sound:
+        box = Annotation(round(0.3 * RATE), round(0.7 * RATE), *band(3000, 5000))
+        edges = snap(sound, box)
+        found = snapped(sound, box)
+        # From the margins: that level, given again, finds the same.
+        assert edges.floor_db is not None and found.floor_from == "margins"
+        assert found.floor_db == edges.floor_db
+        assert snap(sound, box, floor_db=edges.floor_db) == edges
+        # Given: kept as given, with where it came from.
+        quiet = floor_of(sound, _quiet(box))
+        given = snapped(sound, box, floor_db=quiet, floor_from="n1")
+        assert (given.floor_db, given.floor_from) == (quiet, "n1")
+        parts = split_into(sound, box, floor_db=quiet, floor_from="n1")
+        assert [(p.floor_db, p.floor_from) for p in parts] == [(quiet, "n1")]
+        assert split(sound, box)[0].floor_db == edges.floor_db
+
+
+def test_an_annotation_is_found_again_from_what_it_keeps(wav):
+    from sound import Box, find_again
+
+    signal = noise(1.0)
+    burst(signal, 0.40, 0.55, 4000)
+    elements = [
+        burst(signal, 0.7 + i * 0.02, 0.7 + i * 0.02 + 0.010, 5000) for i in range(4)
+    ]
+    with open_sound(wav(signal)) as sound:
+        box = Annotation(round(0.3 * RATE), round(0.65 * RATE), *band(3000, 5000))
+        found = snapped(sound, box, SnapSettings(threshold_db=10))
+        assert found.rough == Box(box.start, box.stop, box.low, box.high)
+        again = find_again(sound, found)
+        assert (again.start, again.stop) == (found.start, found.stop)
+        # Each part of a split is that part again, not the whole run.
+        run = Annotation(round(0.68 * RATE), round(0.79 * RATE), *band(4000, 6000))
+        parts = split_into(sound, run)
+        assert len(parts) == len(elements)
+        for part in parts:
+            again = find_again(sound, part)
+            assert (again.start, again.stop) == (part.start, part.stop)
+        # Without what it needs, it cannot be.
+        for wrong in (
+            Annotation(0, 10, edges="hand"),
+            Annotation(0, 10, edges="snap", snap=SnapSettings()),
+        ):
+            with pytest.raises(ValueError):
+                find_again(sound, wrong)

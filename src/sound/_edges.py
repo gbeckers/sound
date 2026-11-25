@@ -62,7 +62,7 @@ from typing import Final
 
 import numpy as np
 
-from ._annotations import Annotation
+from ._annotations import Annotation, Box
 from ._snapsettings import SnapSettings
 from ._sound import Sound
 
@@ -75,13 +75,17 @@ class Edges:
 
     ``open_start`` and ``open_stop`` say that the sound was already there at
     the start of the box, or still there at its end: the box was too tight,
-    and the edge is that of the box and not of the sound.
+    and the edge is that of the box and not of the sound. ``floor_db`` is the
+    level of the background it was found against, as :func:`floor_of` gives
+    it: given to :func:`snap` again with the same box and settings, it finds
+    the same edges.
     """
 
     start: int
     stop: int
     open_start: bool = False
     open_stop: bool = False
+    floor_db: float | None = None
 
 
 def band_level(
@@ -365,7 +369,7 @@ def _edges(
         if open_stop:
             last = box.stop
         if last > first:
-            found.append(Edges(first, last, open_start, open_stop))
+            found.append(Edges(first, last, open_start, open_stop, floor))
     return found
 
 
@@ -421,7 +425,11 @@ def snap(
     if not found:
         return None
     return Edges(
-        found[0].start, found[-1].stop, found[0].open_start, found[-1].open_stop
+        found[0].start,
+        found[-1].stop,
+        found[0].open_start,
+        found[-1].open_stop,
+        found[0].floor_db,
     )
 
 
@@ -446,10 +454,15 @@ def snapped(
     settings: SnapSettings | None = None,
     *,
     floor_db: float | None = None,
+    floor_from: str = "",
 ) -> Annotation | None:
     """The annotation ``box`` with the edges that :func:`snap` finds.
 
-    Its ``edges`` is ``"snap"`` and its ``snap`` the settings used; all else
+    Its ``edges`` is ``"snap"``, its ``snap`` the settings used, its
+    ``floor_db`` the level of the background, its ``floor_from`` where that
+    was taken from (``"margins"`` when no ``floor_db`` is given, else
+    ``floor_from``, such as the ``id`` of the noise it was measured in), and
+    its ``rough`` the box looked in: what :func:`find_again` needs. All else
     is as in ``box``. ``None`` if nothing is found.
     """
     settings = settings or SnapSettings()
@@ -457,7 +470,14 @@ def snapped(
     if edges is None:
         return None
     return dataclasses.replace(
-        box, start=edges.start, stop=edges.stop, edges="snap", snap=settings
+        box,
+        start=edges.start,
+        stop=edges.stop,
+        edges="snap",
+        snap=settings,
+        floor_db=edges.floor_db,
+        floor_from="margins" if floor_db is None else floor_from,
+        rough=Box(box.start, box.stop, box.low, box.high),
     )
 
 
@@ -467,12 +487,14 @@ def split_into(
     settings: SnapSettings | None = None,
     *,
     floor_db: float | None = None,
+    floor_from: str = "",
 ) -> list[Annotation]:
     """Annotations of each of the sounds that :func:`split` finds in ``box``.
 
     Each is like ``box`` (band, channel, label, flags, level, parent,
-    annotator) with its own start and stop, no ``id``, ``edges`` ``"split"``
-    and ``snap`` the settings used.
+    annotator) with its own start and stop, no ``id``, ``edges`` ``"split"``,
+    ``snap`` the settings used, and ``floor_db``, ``floor_from`` and
+    ``rough`` as :func:`snapped` gives them.
     """
     settings = settings or SnapSettings()
     return [
@@ -483,6 +505,60 @@ def split_into(
             id="",
             edges="split",
             snap=settings,
+            floor_db=e.floor_db,
+            floor_from="margins" if floor_db is None else floor_from,
+            rough=Box(box.start, box.stop, box.low, box.high),
         )
         for e in split(sound, box, settings, floor_db=floor_db)
     ]
+
+
+def overlapping(found: list[Edges], start: int, stop: int) -> Edges | None:
+    """From the first to the last of ``found`` that overlap ``[start, stop)``.
+
+    ``None`` if none does. For the sounds of a box, as :func:`split` finds
+    them, that belong to an annotation, and not those beside it.
+    """
+    over = [e for e in found if e.start < stop and e.stop > start]
+    if not over:
+        return None
+    return Edges(
+        over[0].start,
+        over[-1].stop,
+        over[0].open_start,
+        over[-1].open_stop,
+        over[0].floor_db,
+    )
+
+
+def find_again(sound: Sound, annotation: Annotation) -> Edges | None:
+    """The edges of ``annotation`` found again, as they were found.
+
+    From what it keeps: the rough box it was found in, the settings and the
+    level of the background, so that nothing else in the recording, such as
+    noise marked since, changes them. Of the sounds found in the rough box,
+    those that overlap the annotation are taken; for an annotation snapped
+    in a box as drawn, that is what :func:`snap` finds, and for one of the
+    parts of a split, that part.
+
+    Returns ``None`` if nothing is found there. For an annotation that keeps
+    them, the edges are where it is, unless the recording has changed.
+
+    Raises
+    ------
+    ValueError
+        Its edges were not found in the sound, or it does not keep the
+        rough box or the settings (it was made before they were kept).
+    """
+    if annotation.edges not in ("snap", "split"):
+        raise ValueError(
+            f"its edges were not found in the sound (edges {annotation.edges!r})"
+        )
+    if annotation.rough is None or annotation.snap is None:
+        raise ValueError(
+            "it does not keep the rough box and settings it was found with"
+        )
+    rough = annotation.rough
+    box = Annotation(rough.start, rough.stop, rough.low, rough.high, annotation.channel)
+    found = split(sound, box, annotation.snap, floor_db=annotation.floor_db)
+    return overlapping(found, annotation.start, annotation.stop)

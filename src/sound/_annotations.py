@@ -57,6 +57,16 @@ one line where git or diff compares two versions::
     ``snap``
         The settings with which its edges were found, all of them, so that
         they can be found again even when the defaults have changed since.
+    ``floor_db`` and ``floor_from``
+        The level of the background, in dB, that its edges were found
+        against, and where it was taken from: ``margins`` (of the box drawn)
+        or the ``id`` of the noise annotation it was measured in.
+    ``rough``
+        The rough box its edges were found in, as drawn: an object with
+        ``start_frame``, ``stop_frame`` and, if it had a band, ``low`` and
+        ``high``. With ``snap`` and ``floor_db`` it finds the same edges
+        again, even when the noise has been moved or taken away since; see
+        :func:`sound.find_again`.
     ``annotator``
         Who made it.
 
@@ -91,7 +101,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from ._sidecar import SIDECAR_SUFFIX
 from ._snapsettings import SnapSettings
@@ -103,7 +113,16 @@ EDGES: Final = frozenset({"", "snap", "split", "hand"})
 FORMAT: Final = "sound-annotations"
 VERSION: Final = 1
 # The keys of an annotation in a file, in the order they are written.
-_STRINGS: Final = ("label", "note", "id", "level", "parent", "edges", "annotator")
+_STRINGS: Final = (
+    "label",
+    "note",
+    "id",
+    "level",
+    "parent",
+    "edges",
+    "annotator",
+    "floor_from",
+)
 _KEYS: Final = (
     "start_frame",
     "stop_frame",
@@ -118,11 +137,42 @@ _KEYS: Final = (
     "flags",
     "edges",
     "snap",
+    "floor_db",
+    "floor_from",
+    "rough",
     "annotator",
 )
 # The keys of a file that are not other keys.
 _FILE_KEYS: Final = ("format", "version", "snap", "annotations")
 _VARIANT = re.compile(r"[A-Za-z0-9_-]+")
+
+
+class Box(NamedTuple):
+    """A stretch of time and a band: the rough box an annotation was found in.
+
+    Frames ``[start, stop)``, and the band as fractions of the sample rate,
+    ``None`` for both when it is all frequencies, as in :class:`Annotation`.
+    """
+
+    start: int
+    stop: int
+    low: float | None = None
+    high: float | None = None
+
+
+def _check_place(start: Any, stop: Any, low: Any, high: Any) -> None:
+    """ValueError if these are not frames and a band of an annotation."""
+    if start < 0 or stop <= start:
+        raise ValueError(
+            f"an annotation needs frames with 0 <= start < stop; got {start} and {stop}"
+        )
+    if (low is None) != (high is None):
+        raise ValueError("an annotation needs both `low` and `high`, or neither")
+    if low is not None and high is not None and not 0 <= low < high <= 0.5:
+        raise ValueError(
+            f"`low` and `high` are fractions of the sample rate with "
+            f"0 <= low < high <= 0.5; got {low} and {high}"
+        )
 
 
 @dataclass(frozen=True)
@@ -158,6 +208,16 @@ class Annotation:
         not found in the sound.
     annotator :
         Who made it.
+    floor_db :
+        The level of the background, in dB, that its edges were found
+        against (see :attr:`Edges.floor_db <sound.Edges.floor_db>`); ``None``
+        when they were not found in the sound.
+    floor_from :
+        Where that level was taken from: ``"margins"``, or the ``id`` of the
+        noise annotation it was measured in.
+    rough :
+        The rough box its edges were found in, as drawn; ``None`` when they
+        were not found in the sound. A tuple is taken too.
     """
 
     start: int
@@ -175,8 +235,15 @@ class Annotation:
     edges: str = ""
     snap: SnapSettings | None = None
     annotator: str = ""
+    floor_db: float | None = None
+    floor_from: str = ""
+    rough: Box | None = None
 
     def __post_init__(self) -> None:
+        if self.rough is not None:
+            rough = Box(*self.rough)
+            _check_place(*rough)
+            object.__setattr__(self, "rough", rough)
         flags: Iterable[str] = self.flags
         if isinstance(flags, str):  # a string is taken too
             flags = flags.split()
@@ -189,7 +256,13 @@ class Annotation:
         for name in _STRINGS:
             if not isinstance(getattr(self, name), str):
                 raise ValueError(f"`{name}` must be text; got {getattr(self, name)!r}")
-        for name in ("id", "level", "parent", "annotator"):
+        if self.floor_db is not None and (
+            isinstance(self.floor_db, bool)
+            or not isinstance(self.floor_db, (int, float))
+            or not math.isfinite(self.floor_db)
+        ):
+            raise ValueError(f"`floor_db` must be a number; got {self.floor_db!r}")
+        for name in ("id", "level", "parent", "annotator", "floor_from"):
             value = getattr(self, name)
             if value != value.strip() or "\n" in value:
                 raise ValueError(
@@ -202,22 +275,7 @@ class Annotation:
             raise ValueError(f"`snap` must be SnapSettings or None; got {self.snap!r}")
         if self.id and self.id == self.parent:
             raise ValueError(f"an annotation is not a part of itself: {self.id!r}")
-        if self.start < 0 or self.stop <= self.start:
-            raise ValueError(
-                f"an annotation needs frames with 0 <= start < stop; "
-                f"got {self.start} and {self.stop}"
-            )
-        if (self.low is None) != (self.high is None):
-            raise ValueError("an annotation needs both `low` and `high`, or neither")
-        if (
-            self.low is not None
-            and self.high is not None
-            and not 0 <= self.low < self.high <= 0.5
-        ):
-            raise ValueError(
-                f"`low` and `high` are fractions of the sample rate with "
-                f"0 <= low < high <= 0.5; got {self.low} and {self.high}"
-            )
+        _check_place(self.start, self.stop, self.low, self.high)
         if self.channel is not None and self.channel < 0:
             raise ValueError(f"`channel` must not be negative; got {self.channel}")
 
@@ -396,8 +454,26 @@ def _from_json(item: Any) -> Annotation:
     for name in ("low", "high"):
         if item.get(name) is not None and not _real(item[name]):
             raise ValueError(f"`{name}` must be a number; got {item[name]!r}")
+    if item.get("floor_db") is not None and not _real(item["floor_db"]):
+        raise ValueError(f"`floor_db` must be a number; got {item['floor_db']!r}")
     if item.get("channel") is not None and not _whole(item["channel"]):
         raise ValueError(f"`channel` must be a whole number; got {item['channel']!r}")
+    rough = item.get("rough")
+    if rough is not None:
+        if not isinstance(rough, dict):
+            raise ValueError(f"`rough` must be an object; got {rough!r}")
+        for name in ("start_frame", "stop_frame"):
+            if not _whole(rough.get(name)):
+                raise ValueError(f"`rough`: `{name}` must be a whole number")
+        for name in ("low", "high"):
+            if rough.get(name) is not None and not _real(rough[name]):
+                raise ValueError(f"`rough`: `{name}` must be a number")
+        rough = Box(
+            rough["start_frame"],
+            rough["stop_frame"],
+            None if rough.get("low") is None else float(rough["low"]),
+            None if rough.get("high") is None else float(rough["high"]),
+        )
     flags = item.get("flags") or []
     if not isinstance(flags, list):
         raise ValueError(f"`flags` must be a list of words; got {flags!r}")
@@ -411,6 +487,8 @@ def _from_json(item: Any) -> Annotation:
         extra={k: v for k, v in item.items() if k not in _KEYS},
         flags=frozenset(flags),
         snap=None if snap is None else SnapSettings.from_dict(snap),
+        floor_db=None if item.get("floor_db") is None else float(item["floor_db"]),
+        rough=rough,
         **{name: item.get(name) or "" for name in _STRINGS},
     )
 
@@ -431,6 +509,18 @@ def _to_json(a: Annotation) -> dict[str, Any]:
         item["edges"] = a.edges
     if a.snap is not None:
         item["snap"] = a.snap.as_dict()
+    if a.floor_db is not None:
+        item["floor_db"] = float(a.floor_db)
+    if a.floor_from:
+        item["floor_from"] = a.floor_from
+    if a.rough is not None:
+        rough: dict[str, Any] = {
+            "start_frame": int(a.rough.start),
+            "stop_frame": int(a.rough.stop),
+        }
+        if a.rough.low is not None and a.rough.high is not None:
+            rough["low"], rough["high"] = float(a.rough.low), float(a.rough.high)
+        item["rough"] = rough
     if a.annotator:
         item["annotator"] = a.annotator
     for name, value in a.extra.items():
@@ -609,7 +699,9 @@ def annotation_table(
         the annotation as it is in the file: ``id``, ``level``, ``parent``,
         ``flags`` (a sorted tuple), ``edges``, ``snap`` (as
         :meth:`SnapSettings.as_text <sound.SnapSettings.as_text>` writes it,
-        or ``""``) and ``annotator``. It is what ``pandas.DataFrame`` takes
+        or ``""``), ``floor_db``, ``floor_from``, ``rough_start_s`` and
+        ``rough_stop_s`` (the rough box in seconds, or ``None``) and
+        ``annotator``. It is what ``pandas.DataFrame`` takes
         as it is.
     """
     if isinstance(annotations, (str, Path)):
@@ -639,6 +731,10 @@ def annotation_table(
                 "flags": tuple(sorted(a.flags)),
                 "edges": a.edges,
                 "snap": "" if a.snap is None else a.snap.as_text(),
+                "floor_db": a.floor_db,
+                "floor_from": a.floor_from,
+                "rough_start_s": None if a.rough is None else a.rough.start / rate,
+                "rough_stop_s": None if a.rough is None else a.rough.stop / rate,
                 "annotator": a.annotator,
             }
         )

@@ -162,9 +162,25 @@ with open_sound("night.wav") as snd:
 ```
 
 The file also keeps the settings with which edges are found in that
-recording, chosen for its noise and background; each annotation keeps those
-with which its own edges were found, all of them, so that they can be found
-again:
+recording, chosen for its noise and background. Each annotation whose edges
+were found in the sound keeps all that found them: the settings, all of
+them (`snap`); the level of the background they were found against
+(`floor_db`, and `floor_from`: `margins` or the `id` of the noise it was
+measured in); and the rough box they were found in (`rough`). So
+{func}`~sound.find_again` finds them again, whatever has changed in the
+annotations since, and whatever the defaults are now:
+
+```python
+from sound import find_again
+
+with open_sound("night.wav") as snd:
+    for a in read_annotations(path):
+        if a.edges in ("snap", "split"):
+            again = find_again(snd, a)
+            assert (again.start, again.stop) == (a.start, a.stop)
+```
+
+The settings of the recording are kept in the file too:
 
 ```python
 from sound import read_annotation_file
