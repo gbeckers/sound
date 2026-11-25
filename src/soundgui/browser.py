@@ -128,6 +128,8 @@ _WAVE_HEIGHT, _WAVE_GAP = 64, 6
 _LANE_GAP = 12
 # What stands out on all colormaps: edges placed by hand, flags, focal songs.
 _HAND = QColor(255, 150, 30)
+# Where a box would be split: unlike the colormaps and the edges by hand.
+_PREVIEW = QColor(40, 220, 255)
 # How near in pixels the pointer must be to a side of the selection to take
 # hold of it, and the size of the squares that mark the sides.
 _GRAB, _HANDLE = 5, 7
@@ -467,6 +469,11 @@ class SpectrogramView(QWidget):
         self.highlighted: int | None = None
         #: A box drawn dashed, such as the one a selection was found in.
         self.rough: Selection | None = None
+        #: Parts a box would be split into, drawn in a colour of their own,
+        #: and the channel they are of (``None``: of all); see
+        #: :meth:`set_preview`.
+        self.preview: tuple[Selection, ...] = ()
+        self.preview_channel: int | None = None
         #: The channel whose lane alone the selection is drawn in; ``None``:
         #: all lanes, as the selection is of all channels.
         self.selection_channel: int | None = None
@@ -533,6 +540,7 @@ class SpectrogramView(QWidget):
         self._pictures = {}
         self.selection = self._selecting = self._adjusting = self.playhead = None
         self.rough = self.highlighted = self.selection_channel = None
+        self.preview, self.preview_channel = (), None
         self.channels, self.channel = (0,), 0
         self.start, self.stop = 0.0, float(sound.nframes if sound else 0)
         # The frequencies stay as they were, as far as this sound has them.
@@ -1083,6 +1091,8 @@ class SpectrogramView(QWidget):
                 # Said once, where it was last worked on.
                 if self.settings.selection_labels and channel == self.channel:
                     self._paint_selection_labels(painter, plot, lane, colormap)
+            if self.preview:  # over the selection, that it is of
+                self._paint_preview(painter, plot, lane)
             if lane == 0 and self.settings.scale_bar:
                 self._paint_scale_bar(painter, plot, colormap)
             if stacked:
@@ -1326,6 +1336,33 @@ class SpectrogramView(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(QRectF(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1))
         painter.restore()
+
+    def _paint_preview(self, painter: QPainter, plot: QRectF, lane: int) -> None:
+        """The parts a box would be split into: lightly filled, with their
+        edges as lines that stand out of the band, to be seen in a narrow one."""
+        if self.preview_channel not in (None, self.channels[lane]):
+            return
+        fill = QColor(_PREVIEW)
+        fill.setAlpha(45)
+        painter.save()
+        painter.setClipRect(plot)
+        painter.setPen(QPen(_PREVIEW, 2))
+        out = 6  # pixels the lines stand out of the band
+        for part in self.preview:
+            x0, x1 = self._x_of(part.start), self._x_of(part.stop)
+            y0, y1 = self._y_of(part.high, lane), self._y_of(part.low, lane)
+            painter.fillRect(QRectF(x0 + 1, y0, max(x1 - x0 - 2, 0), y1 - y0), fill)
+            for x in (x0, x1):
+                painter.drawLine(QPointF(x, y0 - out), QPointF(x, y1 + out))
+        painter.restore()
+
+    def set_preview(self, parts: Sequence[Selection], channel: int | None) -> None:
+        """Draw ``parts`` as where a box would be split, of ``channel``
+        (``None``: of all); none if empty."""
+        parts = tuple(parts)
+        if (parts, channel) != (self.preview, self.preview_channel):
+            self.preview, self.preview_channel = parts, channel
+            self.update()
 
     def set_selection_channel(self, channel: int | None) -> None:
         """Draw the selection only in the lane of ``channel``; ``None``: in all."""
@@ -3551,6 +3588,8 @@ class BrowserWindow(QMainWindow):
         annotate_menu.addAction(annotator.mode_action)
         annotate_menu.addSeparator()
         annotate_menu.addActions(annotator.level_actions)
+        annotate_menu.addSeparator()
+        annotate_menu.addAction(annotator.preview_action)
         annotate_menu.addSeparator()
         annotate_menu.addActions(annotator.show_actions)
         annotate_menu.addSeparator()

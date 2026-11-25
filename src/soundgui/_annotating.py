@@ -26,6 +26,7 @@ Shift + a letter       Put a flag on, or take it off; see :data:`FLAG_KEYS`.
 Ctrl + 1, 2, 3         Mark songs, syllables, or noise; see :data:`LEVELS`.
 Ctrl + R               Split the box into each of the sounds in it, as the
                        elements of a trill.
+Ctrl + Shift + R       Show where Ctrl+R would split, or stop showing it.
 [ and ]                Choose the annotation before or after, of the level
                        that is marked.
 Delete                 Take the annotation chosen away.
@@ -34,6 +35,10 @@ Delete                 Take the annotation chosen away.
 A click on an annotation chooses it: its box is selected, so that its edges
 can be dragged, and a label or flag is given to it. Ctrl+Z takes back any
 change (see :meth:`BrowserPanel.undo`).
+
+Where Ctrl+R would split the box being made, or the annotation chosen, is
+shown in the picture as it is changed, in a colour of its own, when it would
+make more than one: so that the settings can be tried before it is split.
 
 Edges are found with the settings of the recording
 (:attr:`BrowserPanel.snap_settings`), or with settings of the box being made
@@ -53,7 +58,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 
 from sound import (
@@ -189,6 +194,28 @@ class Annotator(QObject):
         for act in (self.mode_action, *self.level_actions):
             act.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             panel.addAction(act)
+        #: Whether where Ctrl+R would split is shown: see :meth:`refresh_preview`.
+        self.preview_action = QAction("Pre&view split", self)
+        self.preview_action.setCheckable(True)
+        self.preview_action.setChecked(True)
+        self.preview_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self.preview_action.setShortcutContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self.preview_action.setToolTip(
+            "Show where Ctrl+R would split the box or the annotation chosen, "
+            "as the settings are changed (Ctrl+Shift+R)"
+        )
+        panel.addAction(self.preview_action)
+        #: The parts Ctrl+R would make, as last shown; see :meth:`refresh_preview`.
+        self.preview: list[Annotation] = []
+        self._preview_key: object = None
+        # Changes come in runs, as while an arrow of a setting is held: the
+        # parts are found once the run is over.
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(30)
+        self._preview_timer.timeout.connect(self.refresh_preview)
         self.show_actions = []
         for level in LEVELS:
             act = QAction(f"Show {level}s", self)
@@ -221,6 +248,13 @@ class Annotator(QObject):
         panel.changed.connect(self._panel_changed)
         self.changed.connect(self._sync_channel)
         self.changed.connect(self.refresh_strip)
+        for signal in (
+            self.changed,
+            self.preview_action.toggled,
+            panel.snap_changed,
+            panel.changed,
+        ):
+            signal.connect(self._preview_timer.start)
 
     # --- state -----------------------------------------------------------
 
@@ -413,6 +447,7 @@ class Annotator(QObject):
             act.setEnabled(self.active)
             with _blocked(act):
                 act.setChecked(level == self.level)
+        self.preview_action.setEnabled(self.active)
 
     def describe(self) -> str:
         """What the status line says of the annotation mode, or ``""``."""
@@ -436,6 +471,8 @@ class Annotator(QObject):
             parts.append(" ".join(sorted(flags)))
         if self.message:
             parts.append(self.message)
+        if self.preview:
+            parts.append(f"Ctrl+R would make {len(self.preview)}")
         return " · ".join(parts)
 
     def _say(self, message: str) -> None:
@@ -727,32 +764,13 @@ class Annotator(QObject):
         sound, view = self._own_sound(), self.panel.view
         if sound is None:
             return False
-        annotations = list(self.panel.annotations)
-        settings = self.box_settings
-        if self.pending is not None:
-            box = self._box(self.pending.rough, self.pending.channel)
-            label, flags = self.pending.label, self.pending.flags
-            annotations, _ = self._without_replaced(self.pending)
-        elif self.chosen is not None:
-            box = annotations.pop(self.chosen)
-            label, flags = box.label, box.flags
-        else:
+        what = self._to_split()
+        if what is None:
             self._say("Draw a box around the run first")
             return False
-        box = dataclasses.replace(
-            box,
-            label=label,
-            flags=flags,
-            level=self.level,
-            annotator=self.annotator,
-            id="",
-            parent="",
-        )
+        box, annotations = what
         try:
-            floor, _, floor_from = self._floor(sound, box, settings)
-            parts = split_into(
-                sound, box, settings, floor_db=floor, floor_from=floor_from
-            )
+            parts = self._parts(sound, box)
         except Exception as e:  # anything a broken file can throw
             self._say(f"⚠ The sound could not be read: {e}")
             return False
@@ -776,6 +794,93 @@ class Annotator(QObject):
         said = f"Split into {len(made)}"
         self._say(f"{said} · {warning}" if warning else said)
         return True
+
+    def _to_split(self) -> tuple[Annotation, list[Annotation]] | None:
+        """What Ctrl+R splits, as the parts are to be but for their times;
+        and the annotations they are to be among. ``None`` if nothing."""
+        annotations = list(self.panel.annotations)
+        if self.pending is not None:
+            box = self._box(self.pending.rough, self.pending.channel)
+            label, flags = self.pending.label, self.pending.flags
+            annotations, _ = self._without_replaced(self.pending)
+        elif self.chosen is not None:
+            box = annotations.pop(self.chosen)
+            label, flags = box.label, box.flags
+        else:
+            return None
+        box = dataclasses.replace(
+            box,
+            label=label,
+            flags=flags,
+            level=self.level,
+            annotator=self.annotator,
+            id="",
+            parent="",
+        )
+        return box, annotations
+
+    def _parts(self, sound: Sound, box: Annotation) -> list[Annotation]:
+        """The parts Ctrl+R makes of ``box``, with the settings of now."""
+        settings = self.box_settings
+        floor, _, floor_from = self._floor(sound, box, settings)
+        return split_into(sound, box, settings, floor_db=floor, floor_from=floor_from)
+
+    def refresh_preview(self) -> None:
+        """Show where Ctrl+R would split, if it would make more than one.
+
+        It is found again only when what it depends on has changed: the box,
+        the settings, the noise marked. Changes call it a moment later, once
+        they stop coming.
+        """
+        self._preview_timer.stop()
+        panel, parts = self.panel, []
+        key: object = None
+        sound = panel.sound
+        if (
+            self.active
+            and self.preview_action.isChecked()
+            and self.level not in UNSNAPPED
+            and sound is not None
+            and (self.pending is not None or self.chosen is not None)
+        ):
+            what = self._to_split()
+            if what is not None:
+                box = what[0]
+                noise = [a for a in panel.annotations if a.level == "noise"]
+                key = (sound, box, self.box_settings, noise)
+                if key == self._preview_key:
+                    return
+                own = self._own_sound()
+                try:
+                    found = self._parts(own, box) if own is not None else []
+                except Exception:  # anything a broken file can throw: Ctrl+R says it
+                    found = []
+                parts = found if len(found) > 1 else []
+        elif self._preview_key is None and not self.preview:
+            return
+        self._preview_key = key
+        shown = bool(self.preview) or bool(parts)
+        self.preview = parts
+        if sound is not None and parts:
+            rate = sound.samplerate
+            from .browser import Selection
+
+            panel.view.set_preview(
+                [
+                    Selection(
+                        float(p.start),
+                        float(p.stop),
+                        0.0 if p.low is None else p.low * rate,
+                        rate / 2 if p.high is None else p.high * rate,
+                    )
+                    for p in parts
+                ],
+                parts[0].channel,
+            )
+        else:
+            panel.view.set_preview([], None)
+        if shown:  # what the status line says of it changed
+            self.changed.emit()
 
     def _with_parent(
         self, annotation: Annotation, annotations: list[Annotation]

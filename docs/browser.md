@@ -370,12 +370,16 @@ Tab keeps the box and places a box of the same size, band and channel right
 after it, for the next sound. Move it over the sound, or press Enter to look
 in it as it is, and Enter again to keep it. A run of like sounds, such as the
 elements of a trill, needs one box: Ctrl+R splits it into each of them.
+Where it would split is shown before you press it, in cyan, whenever it would
+make more than one, and the status line says how many ("Ctrl+R would make
+6"); so too for a song chosen while syllables are marked. Ctrl+Shift+R (or
+**Annotate ▸ Preview split**) turns this off and on.
 
 How edges are found can be changed for each recording, and for a single box,
 in the **Annotation** section of the [settings](#how-edges-are-found): a
 higher threshold for a noisy recording, splitting at dips for one fast
 trill. A box being made is looked in again at once when one is changed, so
-that you see what it does. When the background is taken from noise you
+that you see what it does, and where Ctrl+R would split it moves with them. When the background is taken from noise you
 marked, the status line says which.
 
 Annotations are of a **level**: songs (Ctrl+1), syllables (Ctrl+2) or noise
@@ -418,6 +422,7 @@ any change to the annotations, and Ctrl+Shift+Z makes it again.
 | Shift + T, I, W, C, N, F | Flags: uncertain-type, incomplete, other-bird?, continuous, window, focal |
 | Ctrl + 1, 2, 3 | Mark songs, syllables, noise |
 | Ctrl + R | Split the box into each sound in it |
+| Ctrl + Shift + R | Show where Ctrl+R would split, or stop showing it |
 | `[` and `]` | Choose the annotation before or after, of the level marked |
 | Delete | Remove the annotation chosen |
 | Ctrl + Z, Ctrl + Shift + Z | Undo, redo |

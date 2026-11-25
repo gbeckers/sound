@@ -774,3 +774,72 @@ def test_every_annotation_is_found_again_from_what_it_keeps(window, wav):
             assert annotation.rough is not None
             again = find_again(sound, annotation)
             assert (again.start, again.stop) == (annotation.start, annotation.stop)
+
+
+def test_where_a_box_would_be_split_is_shown_as_settings_change(window, wav):
+    panel = window.panel
+    view, annotator, form = panel.view, panel.annotator, panel.snap_form
+    draw(view, 0.58, 0.74, 4000, 6000)
+    annotator.refresh_preview()  # else a moment later
+    assert len(view.preview) == len(TRILL) and view.preview_channel == 1
+    for part, (start, stop, _) in zip(view.preview, TRILL, strict=True):
+        assert near(part.start, start) and near(part.stop, stop)
+    assert f"Ctrl+R would make {len(TRILL)}" in panel.status.text()
+    # Gaps longer than the trill's: one sound, nothing to show.
+    form.min_gap.setValue(50)
+    annotator.refresh_preview()
+    assert view.preview == () and "Ctrl+R would make" not in panel.status.text()
+    form.dip_db.setValue(6)
+    annotator.refresh_preview()
+    assert len(view.preview) == len(TRILL)
+    # Ctrl+R makes what was shown.
+    shown = [(p.start, p.stop) for p in view.preview]
+    key(view, Qt.Key.Key_R, CONTROL)
+    parts = read_annotations(file_of(wav))
+    assert [(p.start, p.stop) for p in parts] == shown
+    annotator.refresh_preview()
+    assert view.preview == ()  # nothing chosen to split
+
+
+def test_the_split_preview_waits_for_changes_to_stop(window):
+    panel = window.panel
+    view = panel.view
+    draw(view, 0.58, 0.74, 4000, 6000)
+    QTest.qWait(100)
+    assert len(view.preview) == len(TRILL)
+    panel.snap_form.min_gap.setValue(50)
+    assert len(view.preview) == len(TRILL)  # not yet
+    QTest.qWait(100)
+    assert view.preview == ()
+
+
+def test_a_single_sound_has_no_split_preview(window):
+    panel = window.panel
+    view, annotator = panel.view, panel.annotator
+    draw(view, 0.27, 0.37, 3000, 5000)
+    annotator.refresh_preview()
+    assert view.preview == () and annotator.preview == []
+
+
+def test_the_split_preview_of_an_annotation_chosen_and_turned_off(window):
+    panel = window.panel
+    view, annotator = panel.view, panel.annotator
+    annotator.set_level("noise")  # the background of the tight box of the song
+    draw(view, 0.05, 0.15, 3000, 7000)
+    key(view, Qt.Key.Key_Return)
+    annotator.set_level("song")
+    draw(view, 0.58, 0.74, 4000, 6000)
+    key(view, Qt.Key.Key_Return)  # a song around the trill
+    annotator.choose(1)
+    annotator.set_level("syllable")  # as Ctrl+2: the song stays chosen
+    annotator.refresh_preview()
+    assert len(view.preview) == len(TRILL)
+    annotator.preview_action.trigger()  # off
+    annotator.refresh_preview()
+    assert view.preview == ()
+    annotator.preview_action.trigger()
+    annotator.refresh_preview()
+    assert len(view.preview) == len(TRILL)
+    annotator.cancel()
+    annotator.refresh_preview()
+    assert view.preview == ()
