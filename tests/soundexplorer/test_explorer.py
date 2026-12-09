@@ -13,7 +13,7 @@ pytest.importorskip("ruamel.yaml")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from sound import load_sidecar, open_sound, write_sidecar
-from soundgui.explorer import _EDITOR_TAB, _INFO_TAB, ExplorerWindow
+from soundexplorer.explorer import _EDITOR_TAB, _INFO_TAB, ExplorerWindow
 
 
 @pytest.fixture(scope="module")
@@ -275,7 +275,7 @@ def test_folders_are_made_one_recording(app, card, monkeypatch):
     # It is saved beside the folders, and is what is selected then.
     target = card / "rec_001-rec_002.sound.yaml"
     monkeypatch.setattr(
-        "soundgui.editor.QFileDialog.getSaveFileName",
+        "soundexplorer.editor.QFileDialog.getSaveFileName",
         lambda parent, title, suggestion, *rest: (suggestion, ""),
     )
     assert window.editor.save()
@@ -328,7 +328,7 @@ def test_no_recording_is_made_of_a_sidecar_or_of_nothing(app, card, tmp_path):
 
 
 def test_many_files_are_asked_about(app, card, monkeypatch):
-    from soundgui import explorer
+    from soundexplorer import explorer
 
     monkeypatch.setattr(explorer, "_MANY_FILES", 3)
     asked = []
@@ -349,7 +349,7 @@ def test_many_files_are_asked_about(app, card, monkeypatch):
 
 
 def test_the_browser_follows_a_sidecar_that_is_saved(app, folder):
-    from soundgui.explorer import _BROWSER_TAB
+    from soundexplorer.explorer import _BROWSER_TAB
 
     window = ExplorerWindow(folder)
     dawn = folder / "day2" / "dawn.wav"

@@ -14,8 +14,8 @@ pytest.importorskip("ruamel.yaml")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from sound import Channel, Segment, Sidecar, load_sidecar, open_sound, write_sidecar
-from soundgui.editor import EditorWindow
-from soundgui.inspector import InspectorWindow
+from soundexplorer.editor import EditorWindow
+from soundexplorer.inspector import InspectorWindow
 
 CEST = timezone(timedelta(hours=2))
 

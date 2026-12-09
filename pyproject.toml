@@ -52,10 +52,11 @@ dev = [
 ]
 
 [project.gui-scripts]
-sound-explorer = "soundgui._launch:explorer"
-sound-inspector = "soundgui._launch:inspector"
-sound-editor = "soundgui._launch:editor"
-sound-browser = "soundgui._launch:browser"
+sound-explorer = "soundexplorer._launch:explorer"
+sound-inspector = "soundexplorer._launch:inspector"
+sound-editor = "soundexplorer._launch:editor"
+sound-browser = "soundexplorer._launch:browser"
+soundlab = "soundlab._launch:lab"
 
 [build-system]
 requires = ["setuptools>=77"]
@@ -93,7 +94,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B", "SIM", "E402"]  # importorskip and looser test style
+"tests/**" = ["B", "SIM", "E402"]  # importorskip and looser test style
 
 [tool.ruff.format]
 quote-style = "double"

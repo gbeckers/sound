@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("PySide6.QtMultimedia")
 
 from sound import AudioFile, SegmentedSound
-from soundgui._player import Feed, band_filter
+from soundexplorer._player import Feed, band_filter
 
 
 def samples(data):

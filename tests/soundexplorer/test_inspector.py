@@ -14,7 +14,7 @@ from PySide6.QtGui import QDropEvent
 from PySide6.QtWidgets import QApplication
 
 from sound import write_sidecar
-from soundgui.inspector import InspectorWindow
+from soundexplorer.inspector import InspectorWindow
 
 
 @pytest.fixture(scope="module")

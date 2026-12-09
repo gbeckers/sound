@@ -3,7 +3,7 @@
 :class:`BrowserPanel` is the widget, :class:`BrowserWindow` that widget as a
 window of its own. Nothing is computed beforehand or kept on disk: each view
 is built from the windows of sound needed for the pixels on screen, coarse at
-first and refined while the view stays the same (see :mod:`soundgui._scan`).
+first and refined while the view stays the same (see :mod:`soundexplorer._scan`).
 That makes a recording of many hours as quick to open as a short one.
 
 Scroll to zoom at the pointer, drag to move, Home for the whole recording.
@@ -25,6 +25,16 @@ clicked in; its name is lit. With Stereo in the settings it and the one below
 it are played, on the left and on the right.
 How the picture is made is set in a panel on the right, which is hidden until
 the Settings button is pressed.
+
+Annotations of the recording are drawn in the spectrogram. What is selected
+is kept as one, with a label and a note, with Ctrl+L; the right mouse button
+on one selects what it marks, changes its label and note, or takes it away.
+Annotations that are parts of others, as other programs make them, are shown
+as they are: the one that others are parts of as a bar over its band, and
+pointing at one says its level, what it is a part of and its flags.
+
+Other programs build on the panel: what they may use of it is under
+"for tools" in :class:`BrowserPanel`.
 """
 
 from __future__ import annotations
@@ -35,7 +45,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -59,6 +69,7 @@ from PySide6.QtGui import (
     QColor,
     QDragEnterEvent,
     QDropEvent,
+    QHelpEvent,
     QImage,
     QKeyEvent,
     QKeySequence,
@@ -95,6 +106,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -111,15 +123,26 @@ from sound import (
     write_annotations,
     write_raven_selections,
 )
-from soundlab import SnapSettings
 
-from ._annotating import Annotator
 from ._measure import measure, measuring_scan
 from ._player import Feed, Player
 from ._qt import application
 from ._scan import Scan, Snapshot
-from ._snapform import SnapForm
 from .inspector import _FILE_FILTER
+
+__all__ = [
+    "BrowserPanel",
+    "BrowserWindow",
+    "Selection",
+    "Source",
+    "SpectrogramView",
+    "ViewSettings",
+    "application",
+    "browse",
+    "colormap_colors",
+    "main",
+    "take_options",
+]
 
 _HINT = "Open an audio file or sidecar with File ▸ Open, or drop one here."
 _LEFT, _RIGHT, _BOTTOM, _TOP = 52, 10, 24, 6
@@ -218,6 +241,15 @@ _COLORMAPS = {
     "grey": _colormap("Grey on white", 0xFFB9CDE0, (255, 255, 255), (0, 0, 0)),
     "grey_r": _colormap("Grey on black", 0xFF2B4257, (0, 0, 0), (255, 255, 255)),
 }
+
+
+def colormap_colors(name: str) -> np.ndarray:
+    """The 256 colours of the colormap ``name``, lowest level first, as
+    ``0xAARRGGBB`` numbers: for a picture drawn as the spectrogram is.
+
+    ``name`` is what :attr:`ViewSettings.colormap` holds.
+    """
+    return _COLORMAPS[name].colors
 
 
 def _duration(seconds: float) -> str:
@@ -465,6 +497,8 @@ class SpectrogramView(QWidget):
         self.selection: Selection | None = None
         #: The annotations that are drawn; see :meth:`set_annotations`.
         self.annotations: tuple[Annotation, ...] = ()
+        # The ids of those that others are parts of.
+        self._wholes: frozenset[str] = frozenset()
         #: The one of them that is drawn as chosen, by its index.
         self.highlighted: int | None = None
         #: A box drawn dashed, such as the one a selection was found in.
@@ -477,7 +511,8 @@ class SpectrogramView(QWidget):
         #: The channel whose lane alone the selection is drawn in; ``None``:
         #: all lanes, as the selection is of all channels.
         self.selection_channel: int | None = None
-        #: How annotations are drawn by their level: those of ``span_levels``
+        #: How annotations are drawn by their level, for a program that knows
+        #: the levels (see :meth:`set_levels`): those of ``span_levels``
         #: as a bar along the top of the spectrogram over a light band, such
         #: as songs; those of ``hatched_levels`` hatched, such as noise; those
         #: of ``hidden_levels`` not at all. A flag is marked in a box by the
@@ -1125,7 +1160,46 @@ class SpectrogramView(QWidget):
     def set_annotations(self, annotations: Sequence[Annotation]) -> None:
         """Draw these annotations in the spectrogram, if the settings say so."""
         self.annotations = tuple(annotations)
+        self._wholes = frozenset(a.parent for a in self.annotations if a.parent)
         self.update()
+
+    def _is_span(self, annotation: Annotation) -> bool:
+        """Whether it is drawn as a bar over its band: it holds others.
+
+        By its level, if :meth:`set_levels` says so, or because other
+        annotations name it as what they are a part of.
+        """
+        return annotation.level in self.span_levels or (
+            bool(annotation.id) and annotation.id in self._wholes
+        )
+
+    def describe_annotation(self, index: int) -> str:
+        """What an annotation is, in words: its level and label, what it is
+        a part of, its flags and its note. ``""`` if there is none such."""
+        if not 0 <= index < len(self.annotations):
+            return ""
+        annotation = self.annotations[index]
+
+        def name(a: Annotation) -> str:
+            label = f"“{a.label}”" if a.label else ""
+            return " ".join(w for w in (a.level or "annotation", label) if w)
+
+        parts = [name(annotation)]
+        if annotation.parent:
+            whole = next(
+                (a for a in self.annotations if a.id == annotation.parent), None
+            )
+            parts.append(
+                f"part of {name(whole)}" if whole else "part of one that is gone"
+            )
+        count = sum(1 for a in self.annotations if a.parent == annotation.id != "")
+        if count:
+            parts.append(f"{count} part{'' if count == 1 else 's'}")
+        if annotation.flags:
+            parts.append(", ".join(sorted(annotation.flags)))
+        if annotation.note:
+            parts.append(annotation.note)
+        return " · ".join(parts)
 
     def _annotation_rect(self, annotation: Annotation, lane: int) -> QRectF | None:
         """Where ``annotation`` is in the spectrogram of a lane, if it is in view.
@@ -1178,7 +1252,11 @@ class SpectrogramView(QWidget):
         hidden: Iterable[str] = (),
         flag_marks: dict[str, str] | None = None,
     ) -> None:
-        """Say how annotations of each level are drawn; see the attributes."""
+        """Say how annotations of each level are drawn; see the attributes.
+
+        Without this, only what the annotations say themselves is shown: one
+        that others are parts of is drawn as a span.
+        """
         self.span_levels = frozenset(span)
         self.hatched_levels = frozenset(hatched)
         self.hidden_levels = frozenset(hidden)
@@ -1198,7 +1276,7 @@ class SpectrogramView(QWidget):
         # Spans first, so that what lies in them is drawn over them.
         order = sorted(
             range(len(self.annotations)),
-            key=lambda i: self.annotations[i].level not in self.span_levels,
+            key=lambda i: not self._is_span(self.annotations[i]),
         )
         for index in order:
             annotation = self.annotations[index]
@@ -1208,7 +1286,7 @@ class SpectrogramView(QWidget):
             if box is None:
                 continue
             chosen = index == self.highlighted
-            if annotation.level in self.span_levels:
+            if self._is_span(annotation):
                 self._paint_span(painter, plot, box, annotation, chosen, colormap)
                 continue
             if annotation.edges == "hand":
@@ -1984,6 +2062,19 @@ class SpectrogramView(QWidget):
                 if at is not None:
                     self.update(int(at) - 2, 0, 5, self.height())
 
+    def event(self, event: QEvent) -> bool:
+        # Pointing at an annotation says what it is.
+        if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
+            index = self.annotation_at(event.pos().x(), event.pos().y())
+            text = "" if index is None else self.describe_annotation(index)
+            if text:
+                QToolTip.showText(event.globalPos(), text, self)
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
+        return super().event(event)
+
     def leaveEvent(self, event: QEvent) -> None:
         self._point_line(None)
 
@@ -2017,25 +2108,31 @@ class SpectrogramView(QWidget):
             super().keyPressEvent(event)
 
 
-class _Source:
+class Source:
     """Where the readers of a panel get the recording from.
 
     The picture, the measurements, the player and the saver each read in a
     thread of their own. Of a file each opens a Sound for itself, and closes
     it. A Sound that was handed over is read by all of them, and is left open:
     it is not the panel's to close.
+
+    A tool that reads the recording itself does the same: :meth:`open` once,
+    and :meth:`close` on this same source when it is done or when the panel
+    shows something else.
     """
 
     def __init__(self, path: Path | None = None, sound: Sound | None = None) -> None:
         self.path, self.sound = path, sound
 
     def open(self) -> Sound:
+        """A Sound to read the recording from, for one reader."""
         if self.sound is not None:
             return self.sound
         assert self.path is not None
         return open_sound(self.path)
 
     def close(self, sound: Sound) -> None:
+        """Let go of a Sound that :meth:`open` gave."""
         if sound is not self.sound:
             sound.close()
 
@@ -2091,7 +2188,7 @@ class SelectionInfo(QLabel):
         )
         self.hide()
         self._key: tuple | None = None
-        self._source: _Source | None = None
+        self._source: Source | None = None
         self._sound: Sound | None = None
         self._worker: _Worker | None = None
         self._scan: Scan | None = None
@@ -2104,7 +2201,7 @@ class SelectionInfo(QLabel):
         self._poll.setInterval(40)
         self._poll.timeout.connect(self._look)
 
-    def show_for(self, source: _Source | None, view: SpectrogramView) -> None:
+    def show_for(self, source: Source | None, view: SpectrogramView) -> None:
         """Describe what is selected in ``view``, which shows ``source``."""
         sound, selection, settings = view.sound, view.selection, view.settings
         key = None
@@ -2226,15 +2323,6 @@ class SelectionInfo(QLabel):
             self.hide()
 
 
-def _snap_settings(values: Mapping[str, Any]) -> SnapSettings:
-    """The settings that an annotations file keeps by name; ValueError if
-    they are not settings of a snap."""
-    try:
-        return SnapSettings.from_dict(values)
-    except TypeError as e:
-        raise ValueError(str(e)) from None
-
-
 class _Stopped(Exception):
     """Saving was stopped by the user."""
 
@@ -2249,7 +2337,7 @@ class _Saver(threading.Thread):
 
     def __init__(
         self,
-        source: _Source,
+        source: Source,
         target: Path,
         start: int,
         stop: int,
@@ -2301,20 +2389,44 @@ class BrowserPanel(QStackedWidget):
     :attr:`saved` with its path when a file has been written. The settings
     of the picture are in a panel on the right that :attr:`settings_action`
     shows and hides; :meth:`restore` makes them last between sessions.
+
+    For tools
+    ---------
+    A program that adds to the panel, as ``soundlab`` adds its annotation
+    mode, uses these and nothing whose name starts with ``_``:
+
+    - what is shown: :attr:`sound`, :attr:`source` (see :class:`Source`),
+      :attr:`view` (the :class:`SpectrogramView`, with what it draws and
+      says), :meth:`show_channels`, and the signal :attr:`changed`;
+    - the annotations: :attr:`annotations`, :attr:`annotations_file`,
+      :attr:`annotations_error`, :meth:`store_annotations`,
+      :meth:`remove_annotation`, :meth:`select_annotation`, :meth:`undo`,
+      :meth:`redo`, and the signal :attr:`annotations_changed`;
+    - settings that an annotations file keeps for the tool, which the panel
+      does not look into: :attr:`annotation_settings`,
+      :meth:`set_annotation_settings`, :meth:`refuse_annotations`, and the
+      signal :attr:`annotation_settings_changed`;
+    - room in the panel: :meth:`add_below_view`, :meth:`add_settings`,
+      :meth:`add_status` and :meth:`refresh_status`;
+    - what lasts between sessions: :attr:`store`, and the signals
+      :attr:`restored` and :attr:`settings_changed`.
     """
 
     changed = Signal()
     saved = Signal(Path)
     #: Emitted when the annotations are other ones: read, written or undone.
     annotations_changed = Signal()
-    #: The settings with which edges are found have changed; see
-    #: :attr:`BrowserPanel.snap_settings`.
-    snap_changed = Signal()
+    #: Emitted when :attr:`annotation_settings` are other ones.
+    annotation_settings_changed = Signal()
+    #: Emitted when the settings of the picture have been changed.
+    settings_changed = Signal()
+    #: Emitted when :meth:`restore` has taken what a store keeps.
+    restored = Signal()
 
     def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.path: Path | None = None  # of a file; not of a Sound that was given
-        self.source: _Source | None = None
+        self.source: Source | None = None
         self.sound: Sound | None = None
         self.title = ""
         self._store: QSettings | None = None
@@ -2376,15 +2488,18 @@ class BrowserPanel(QStackedWidget):
         #: is a recording that has a file; and what they are.
         self.annotations_file: Path | None = None
         self.annotations: list[Annotation] = []
-        #: The settings with which edges are found in the recording, as its
-        #: annotations file keeps them; ``None``: the defaults.
-        self.annotation_snap: SnapSettings | None = None
-        #: The settings with which edges are found in a recording that has
-        #: none of its own; kept between sessions, see :meth:`restore`.
-        self.snap_defaults = SnapSettings()
+        #: The settings that the annotations file keeps of the recording, by
+        #: name (its ``snap``); ``None`` if it keeps none. They are those of
+        #: the program that finds edges in the sound: they are kept as they
+        #: are, and written back with the annotations.
+        self.annotation_settings: Mapping[str, Any] | None = None
         # Other keys of the annotations file, written back as they were.
         self._annotations_extra: Mapping[str, Any] = {}
-        self._annotations_error = ""
+        #: Why the annotations file is not used, or ``""``. It is not written
+        #: then: it is someone's work.
+        self.annotations_error = ""
+        # What tools add to the status line: see :meth:`add_status`.
+        self._status_notes: list[Callable[[], str]] = []
         #: Kept apart from the others: annotations are then read from and
         #: written to ``<stem>.<variant>.annot.json``. See
         #: :func:`sound.annotations_path`; set it before a recording is opened.
@@ -2419,10 +2534,6 @@ class BrowserPanel(QStackedWidget):
         self.raven_action.setEnabled(False)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._show_view_menu)
-        #: Annotation mode: see :mod:`soundgui._annotating`.
-        self.annotator = Annotator(self)
-        self.annotator.changed.connect(self._view_changed)
-        self.annotator.changed.connect(self._show_snap)
 
         self.settings_action = QAction("Settings", self)
         self.settings_action.setCheckable(True)
@@ -2470,7 +2581,10 @@ class BrowserPanel(QStackedWidget):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.addLayout(controls)
         layout.addWidget(self.splitter, 1)
-        layout.addWidget(self.annotator.strip_area)
+        # What tools put below the picture: see :meth:`add_below_view`.
+        self._below_view = QVBoxLayout()
+        self._below_view.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(self._below_view)
         layout.addWidget(self.info)
         layout.addWidget(self.status)
 
@@ -2493,18 +2607,19 @@ class BrowserPanel(QStackedWidget):
             text = f"{self._saved} · {text}"
         if self.player.error:
             text = f"⚠ {self.player.error} · {text}"
-        if self._annotations_error:
-            text = f"⚠ {self._annotations_error} · {text}"
-        said = self.annotator.describe() if hasattr(self, "annotator") else ""
-        if said:
-            text = f"{said} · {text}"
+        if self.annotations_error:
+            text = f"⚠ {self.annotations_error} · {text}"
+        for note in reversed(self._status_notes):
+            said = note()
+            if said:
+                text = f"{said} · {text}"
         self.status.setText(text)
         self.info.show_for(self.source, self.view)
         self.annotate_action.setEnabled(
             self.sound is not None
             and self.view.selection is not None
             and self.annotations_file is not None
-            and not self._annotations_error
+            and not self.annotations_error
         )
         self.raven_action.setEnabled(self.sound is not None and bool(self.annotations))
         self.undo_action.setEnabled(bool(self._undone))
@@ -2562,47 +2677,37 @@ class BrowserPanel(QStackedWidget):
 
     def _load_annotations(self) -> None:
         """Take the annotations of the recording that is shown from their file."""
-        self.annotations, self._annotations_error = [], ""
-        self.annotation_snap, self._annotations_extra = None, {}
+        self.annotations, self.annotations_error = [], ""
+        self.annotation_settings, self._annotations_extra = None, {}
         path = self.source.path if self.source else None
         path = path or getattr(self.sound, "path", None)  # of a Sound that was given
         self.annotations_file = annotations_path(path, self.variant) if path else None
         if self.annotations_file is not None and self.annotations_file.exists():
             try:
                 read = read_annotation_file(self.annotations_file)
-                try:
-                    own = None if read.snap is None else _snap_settings(read.snap)
-                except ValueError as e:
-                    raise ValueError(f"{self.annotations_file}, snap: {e}") from None
                 self.annotations = list(read.annotations)
-                self.annotation_snap, self._annotations_extra = own, read.extra
+                self.annotation_settings = read.snap
+                self._annotations_extra = read.extra
             except (OSError, ValueError) as e:
                 # Not written over then: it is someone's work.
-                self._annotations_error = f"Annotations cannot be read: {e}"
+                self.annotations_error = f"Annotations cannot be read: {e}"
         self._undone, self._redone = [], []
         self.view.set_annotations(self.annotations)
         self.annotations_changed.emit()
-        self._show_snap()  # a box being made is let go of: nothing to look again
+        self.annotation_settings_changed.emit()
 
-    @property
-    def snap_settings(self) -> SnapSettings:
-        """The settings with which edges are found in the recording now.
+    def set_annotation_settings(self, settings: Mapping[str, Any] | None) -> bool:
+        """Keep other settings of the recording in its annotations file.
 
-        Its own, as its annotations file keeps them, or else the defaults.
+        They are the settings by name of the program that finds edges (the
+        ``snap`` of the file), or ``None`` for none. They are written at
+        once, without what can be undone: they say how annotations are to be
+        made, not what they are. Returns whether they were kept; not if the
+        file could not be read, since it is not written over then.
         """
-        return self.annotation_snap or self.snap_defaults
-
-    def set_annotation_snap(self, settings: SnapSettings | None) -> bool:
-        """Give the recording settings of its own, or ``None`` for the defaults.
-
-        They are kept in its annotations file at once, without what can be
-        undone: they say how edges are to be found, not where they are.
-        Returns whether they were kept; not if the file could not be read,
-        since it is not written over then.
-        """
-        if self._annotations_error:
-            self._show_snap()  # back to what is in use
+        if self.annotations_error:
             return False
+        settings = None if settings is None else dict(settings)
         file = self.annotations_file
         if file is not None and (
             settings is not None or self.annotations or file.exists()
@@ -2611,74 +2716,50 @@ class BrowserPanel(QStackedWidget):
                 write_annotations(
                     file,
                     self.annotations,
-                    snap=None if settings is None else settings.as_dict(),
+                    snap=settings,
                     extra=self._annotations_extra,
                 )
             except (OSError, ValueError) as e:
                 QMessageBox.warning(
                     self, "Annotations", f"The settings were not saved.\n\n{e}"
                 )
-                self._show_snap()
                 return False
-        self.annotation_snap = settings
-        self._show_snap()
-        self.snap_changed.emit()
+        self.annotation_settings = settings
+        self.annotation_settings_changed.emit()
         return True
 
-    def _snap_edited(self, settings: SnapSettings) -> None:
-        """Settings were changed in the panel: of the box alone, or else of
-        the recording."""
-        pending = self.annotator.pending
-        if pending is not None and pending.settings is not None:
-            self.annotator.set_box_settings(settings)
-        else:
-            self.set_annotation_snap(settings)
+    def refuse_annotations(self, reason: str) -> None:
+        """Do not use the annotations file of the recording, and say why.
 
-    def _snap_box_only(self, only: bool) -> None:
-        if not self.annotator.set_box_settings(self.snap_settings if only else None):
-            self._show_snap()  # no box: nothing to be only for
+        For a tool that finds in the file what it cannot work with, such as
+        settings that are not its own: the annotations are not shown and the
+        file is not written, as when it cannot be read.
+        """
+        self.annotations = []
+        self.annotation_settings, self._annotations_extra = None, {}
+        self.annotations_error = f"Annotations cannot be read: {reason}"
+        self._undone, self._redone = [], []
+        self.view.set_annotations(self.annotations)
+        self.annotations_changed.emit()
+        self.annotation_settings_changed.emit()
+        self._view_changed()
 
-    def _snap_made_default(self) -> None:
-        self.snap_defaults = self.annotator.box_settings  # as shown
-        if self._store is not None:
-            self._store.setValue("snap/defaults", self.snap_defaults.as_text())
-        self._show_snap()
-        self.snap_changed.emit()
-
-    def _show_snap(self) -> None:
-        """Show the settings in use, and whose they are, in the settings panel."""
-        form = getattr(self, "snap_form", None)
-        if form is None:  # the panel is still being made
-            return
-        pending = self.annotator.pending if self.annotator.active else None
-        form.show_settings(
-            self.annotator.box_settings,
-            own=self.annotation_snap is not None,
-            defaults=self.snap_defaults,
-            box=None if pending is None else pending.settings is not None,
-            background="" if pending is None else pending.background,
-        )
-        form.setEnabled(not self._annotations_error)
-
-    def _store_annotations(
-        self, annotations: list[Annotation], *, undoing: bool = False
+    def store_annotations(
+        self, annotations: Sequence[Annotation], *, undoing: bool = False
     ) -> bool:
         """Write ``annotations`` to the file and show them; returns whether.
 
-        What there was before can be had back with :meth:`undo`, unless this
-        is an undo or redo itself.
+        They replace those there are, in the order given. What there was
+        before can be had back with :meth:`undo`, unless this is an undo or
+        redo itself (``undoing``).
         """
-        if self.annotations_file is None or self._annotations_error:
+        if self.annotations_file is None or self.annotations_error:
             return False
         try:
             write_annotations(
                 self.annotations_file,
                 annotations,
-                snap=(
-                    None
-                    if self.annotation_snap is None
-                    else self.annotation_snap.as_dict()
-                ),
+                snap=self.annotation_settings,
                 extra=self._annotations_extra,
             )
         except (OSError, ValueError) as e:
@@ -2700,7 +2781,7 @@ class BrowserPanel(QStackedWidget):
         if not self._undone:
             return False
         before, now = self._undone[-1], self.annotations
-        if not self._store_annotations(before, undoing=True):
+        if not self.store_annotations(before, undoing=True):
             return False
         self._undone.pop()
         self._redone.append(now)
@@ -2712,7 +2793,7 @@ class BrowserPanel(QStackedWidget):
         if not self._redone:
             return False
         after, now = self._redone[-1], self.annotations
-        if not self._store_annotations(after, undoing=True):
+        if not self.store_annotations(after, undoing=True):
             return False
         self._redone.pop()
         self._undone.append(now)
@@ -2738,14 +2819,14 @@ class BrowserPanel(QStackedWidget):
             note=note,
         )
         kept = sorted([*self.annotations, annotation], key=lambda a: (a.start, a.stop))
-        return self._store_annotations(kept)
+        return self.store_annotations(kept)
 
     def remove_annotation(self, index: int) -> bool:
         """Take an annotation out of the file; returns whether it was."""
         if not 0 <= index < len(self.annotations):
             return False
         kept = self.annotations[:index] + self.annotations[index + 1 :]
-        return self._store_annotations(kept)
+        return self.store_annotations(kept)
 
     def select_annotation(self, index: int) -> None:
         """Select what an annotation marks."""
@@ -2767,7 +2848,7 @@ class BrowserPanel(QStackedWidget):
             return False
         kept = list(self.annotations)
         kept[index] = dataclasses.replace(kept[index], label=label.strip(), note=note)
-        return self._store_annotations(kept)
+        return self.store_annotations(kept)
 
     def _ask_annotation(
         self, title: str, label: str = "", note: str = ""
@@ -2809,7 +2890,7 @@ class BrowserPanel(QStackedWidget):
 
     def choose_edit(self, index: int) -> None:
         """Ask for another label and note for an annotation, and keep them."""
-        if not 0 <= index < len(self.annotations) or self._annotations_error:
+        if not 0 <= index < len(self.annotations) or self.annotations_error:
             return
         annotation = self.annotations[index]
         answer = self._ask_annotation(
@@ -2872,9 +2953,8 @@ class BrowserPanel(QStackedWidget):
             menu.addAction(f"Select {name}", lambda: self.select_annotation(index))
             menu.addAction("Edit label and note…", lambda: self.choose_edit(index))
             menu.addAction(f"Remove {name}", lambda: self.remove_annotation(index))
-            if annotation.note:
-                menu.addSeparator()
-                menu.addAction(annotation.note).setEnabled(False)
+            menu.addSeparator()
+            menu.addAction(self.view.describe_annotation(index)).setEnabled(False)
             menu.addSeparator()
         menu.addAction(self.annotate_action)
         menu.exec(self.view.mapToGlobal(position))
@@ -3239,13 +3319,6 @@ class BrowserPanel(QStackedWidget):
             "glance how much time the view holds."
         )
 
-        #: How edges are found in the recording: see :mod:`soundgui._snapform`.
-        self.snap_form = SnapForm()
-        self.snap_form.edited.connect(self._snap_edited)
-        self.snap_form.box_only.connect(self._snap_box_only)
-        self.snap_form.reset.connect(lambda: self.set_annotation_snap(None))
-        self.snap_form.made_default.connect(self._snap_made_default)
-
         # By the names of the fields of ViewSettings.
         self._widgets: dict[str, QComboBox | QSpinBox | QCheckBox] = {
             # ``annotations`` is what the panel holds of the recording.
@@ -3305,8 +3378,8 @@ class BrowserPanel(QStackedWidget):
                 else:
                     form.addRow(label, widget)
             boxes.addWidget(box)
-        boxes.addWidget(self.snap_form)
         boxes.addStretch(1)
+        self._settings_boxes = boxes  # tools add theirs: see add_settings
         width = inside.sizeHint().width()  # with every row there is
 
         self._show(self.view.settings)
@@ -3358,7 +3431,7 @@ class BrowserPanel(QStackedWidget):
         settings = ViewSettings(**found)
         self._show_level_rows(settings)
         self.view.apply(settings)
-        self.annotator.refresh_strip()  # its colours may be others
+        self.settings_changed.emit()
         self._view_changed()  # the status line may say other things
         feed = self.player.feed
         if feed is not None:  # heard from here on; the speed stays as it is
@@ -3418,12 +3491,6 @@ class BrowserPanel(QStackedWidget):
 
         defaults = vars(ViewSettings())
         self._show(ViewSettings(**{n: stored(n, d) for n, d in defaults.items()}))
-        try:
-            self.snap_defaults = SnapSettings.from_text(stored("snap/defaults", ""))
-        except (TypeError, ValueError):  # not written by us, or by an older us
-            self.snap_defaults = SnapSettings()
-        self._show_snap()
-        self.snap_changed.emit()
         self._settings_width = max(
             int(stored("panel/width", self._settings_width)),
             self.settings_panel.minimumWidth(),
@@ -3431,6 +3498,40 @@ class BrowserPanel(QStackedWidget):
         shown = bool(stored("panel/open", False))
         self.settings_action.setChecked(shown)
         self._store = store
+        self.restored.emit()
+
+    # --- for tools -------------------------------------------------------
+
+    @property
+    def store(self) -> QSettings | None:
+        """Where settings are kept between sessions, if :meth:`restore` was
+        given one: a tool keeps its own there, under names of its own."""
+        return self._store
+
+    def add_below_view(self, widget: QWidget) -> None:
+        """Put ``widget`` under the picture, over the selection details."""
+        self._below_view.addWidget(widget)
+
+    def add_settings(self, widget: QWidget) -> None:
+        """Put ``widget``, a box of settings of a tool, last in the settings
+        panel."""
+        boxes = self._settings_boxes
+        boxes.insertWidget(boxes.count() - 1, widget)  # before the stretch
+        inside = self.settings_panel.widget()
+        self.settings_panel.setMinimumWidth(inside.sizeHint().width())
+        self._settings_width = max(
+            self._settings_width, self.settings_panel.minimumWidth()
+        )
+
+    def add_status(self, note: Callable[[], str]) -> None:
+        """Have the status line begin with what ``note`` returns, when it is
+        not ``""``. Call :meth:`refresh_status` when it would say other things."""
+        self._status_notes.append(note)
+        self._view_changed()
+
+    def refresh_status(self) -> None:
+        """Make the status line and the actions say what is so now."""
+        self._view_changed()
 
     # --- what is shown ---------------------------------------------------
 
@@ -3438,7 +3539,7 @@ class BrowserPanel(QStackedWidget):
         """Show the audio file or sidecar at ``path``; returns whether it could."""
         self._close_sound()
         self.path = Path(path)
-        self.source = _Source(path=self.path)
+        self.source = Source(path=self.path)
         self.title = self.source.name
         try:
             sound = self.source.open()
@@ -3487,7 +3588,7 @@ class BrowserPanel(QStackedWidget):
         """
         self._close_sound()
         self.path = None
-        self.source = _Source(sound=sound)
+        self.source = Source(sound=sound)
         self.title = title or self.source.name
         self._show_sound(sound)
 
@@ -3537,6 +3638,8 @@ class BrowserWindow(QMainWindow):
     """
 
     closed = Signal()
+    #: What the program is called in the title of the window.
+    program_name = "Sound Browser"
 
     def __init__(
         self, source: str | Path | Sound | None = None, title: str | None = None
@@ -3600,18 +3703,13 @@ class BrowserWindow(QMainWindow):
         view_menu.addSeparator()
         view_menu.addAction(self.panel.settings_action)
 
-        annotator = self.panel.annotator
-        annotate_menu = self.menuBar().addMenu("&Annotate")
-        annotate_menu.addAction(annotator.mode_action)
-        annotate_menu.addSeparator()
-        annotate_menu.addActions(annotator.level_actions)
-        annotate_menu.addSeparator()
-        annotate_menu.addAction(annotator.preview_action)
-        annotate_menu.addSeparator()
-        annotate_menu.addActions(annotator.show_actions)
-        annotate_menu.addSeparator()
-        annotate_menu.addAction(self.panel.undo_action)
-        annotate_menu.addAction(self.panel.redo_action)
+        #: The menu of annotating; a tool puts its own actions in it too.
+        self.annotate_menu = self.menuBar().addMenu("&Annotate")
+        self.annotate_menu.addAction(self.panel.annotate_action)
+        self.annotate_menu.addAction(self.panel.raven_action)
+        self.annotate_menu.addSeparator()
+        self.annotate_menu.addAction(self.panel.undo_action)
+        self.annotate_menu.addAction(self.panel.redo_action)
 
         play_menu = self.menuBar().addMenu("&Play")
         play_menu.addAction(self.panel.play_action)
@@ -3621,7 +3719,7 @@ class BrowserWindow(QMainWindow):
         """Make title and menus follow what the panel shows."""
         panel = self.panel
         self.setWindowTitle(
-            f"{panel.title} — Sound Browser" if panel.title else "Sound Browser"
+            f"{panel.title} — {self.program_name}" if panel.title else self.program_name
         )
         for act in self._view_actions:
             act.setEnabled(panel.sound is not None)
@@ -3686,7 +3784,7 @@ def browse(
     title: str | None = None,
     block: bool | None = None,
 ) -> BrowserWindow | None:
-    """Open a browser window on ``source``; see :func:`soundgui.browse`."""
+    """Open a browser window on ``source``; see :func:`soundexplorer.browse`."""
     if QApplication.instance() is None:
         if (
             sys.platform.startswith("linux")
@@ -3718,10 +3816,14 @@ def browse(
     return None
 
 
-def _options(argv: list[str]) -> tuple[list[str], dict[str, str]]:
-    """Take ``--annotator NAME`` and ``--variant NAME`` out of ``argv``."""
-    rest, options = [], {}
-    names = {"--annotator": "annotator", "--variant": "variant"}
+def take_options(
+    argv: Sequence[str], names: Iterable[str] = ("variant",)
+) -> tuple[list[str], dict[str, str]]:
+    """Take ``--NAME VALUE`` and ``--NAME=VALUE`` out of ``argv``, for each
+    of ``names``: what is left of ``argv``, and the values by name."""
+    rest: list[str] = []
+    options: dict[str, str] = {}
+    names = {f"--{name}": name for name in names}
     i = 0
     while i < len(argv):
         word = argv[i]
@@ -3740,18 +3842,14 @@ def _options(argv: list[str]) -> tuple[list[str], dict[str, str]]:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the browser; an optional first argument is the file to show.
 
-    ``--annotator NAME`` writes that name with every annotation made, and
-    starts in annotation mode; ``--variant NAME`` keeps the annotations in
-    ``<stem>.<NAME>.annot.json``, apart from those of others.
+    ``--variant NAME`` keeps the annotations in ``<stem>.<NAME>.annot.json``,
+    apart from those of others.
     """
-    argv, options = _options(list(sys.argv if argv is None else argv))
+    argv, options = take_options(list(sys.argv if argv is None else argv))
     app = application(argv)
     window = BrowserWindow()
     panel = window.panel
     panel.variant = options.get("variant") or None
-    if options.get("annotator"):
-        panel.annotator.annotator = options["annotator"]
-        panel.annotator.set_active(True)
     if len(argv) > 1:
         panel.open(argv[1])
     panel.restore(QSettings("sound", "browser"))

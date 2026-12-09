@@ -164,10 +164,10 @@ what it finds and its settings can change from one version to the next.
 
 ## Looking at a recording
 
-This is imported from `soundgui`, the graphical part, which needs the `gui`
+This is imported from `soundexplorer`, the graphical part, which needs the `gui`
 extra (see [Installing](installing.md)). {meth}`sound.Sound.browse` does the
 same for a recording that is already open.
 
 ```{eval-rst}
-.. autofunction:: soundgui.browse
+.. autofunction:: soundexplorer.browse
 ```

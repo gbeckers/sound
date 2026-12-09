@@ -443,14 +443,14 @@ class Sound(ABC):
 
         This needs the graphical part of the library, which is installed with
         ``pip install "sound[gui]"``, and raises :class:`ImportError` without
-        it. It is :func:`soundgui.browse` for this sound; see there for
+        it. It is :func:`soundexplorer.browse` for this sound; see there for
         ``title`` and ``block``, and for what it returns.
 
         In IPython and Jupyter the window stays open while you go on working.
         Anywhere else this waits until you close it. The window reads from
         this sound as long as it is open, so close the window first.
         """
-        from soundgui import browse
+        from soundexplorer import browse
 
         return browse(self, title=title, block=block)
 

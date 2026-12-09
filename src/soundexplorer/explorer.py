@@ -105,6 +105,9 @@ _BROWSER_TAB, _INFO_TAB, _EDITOR_TAB = 0, 1, 2
 class ExplorerWindow(QMainWindow):
     """Main window: a folder tree, and tabs acting on what is selected in it."""
 
+    #: What the program is called in the title of the window.
+    program_name = "Recordings Explorer"
+
     def __init__(self, path: str | Path | None = None) -> None:
         super().__init__()
         self.root: Path | None = None
@@ -317,10 +320,10 @@ class ExplorerWindow(QMainWindow):
     def _show_root(self) -> None:
         if self.root is None:
             self.location.setText(_NO_FOLDER)
-            self.setWindowTitle("Recordings Explorer")
+            self.setWindowTitle(self.program_name)
         else:
             self.location.setText(str(self.root))
-            self.setWindowTitle(f"{self.root.name or self.root} — Recordings Explorer")
+            self.setWindowTitle(f"{self.root.name or self.root} — {self.program_name}")
 
     def _saved(self, path: Path) -> None:
         """List a file that the browser wrote, if it is in the folder."""

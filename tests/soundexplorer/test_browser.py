@@ -1,5 +1,6 @@
 """The browser window, driven without a display."""
 
+import dataclasses
 import os
 import time
 
@@ -12,14 +13,14 @@ pytest.importorskip("PySide6")
 pytest.importorskip("yaml")
 pytest.importorskip("ruamel.yaml")
 
-from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QTreeWidgetItemIterator
 
 from sound import open_sound
-from soundgui.browser import (
+from soundexplorer.browser import (
     _MIN_SPAN,
     BrowserWindow,
     Selection,
@@ -27,8 +28,10 @@ from soundgui.browser import (
     _clock,
     _duration,
     _round_duration,
+    colormap_colors,
+    take_options,
 )
-from soundgui.explorer import _BROWSER_TAB, _INFO_TAB, ExplorerWindow
+from soundexplorer.explorer import _BROWSER_TAB, _INFO_TAB, ExplorerWindow
 
 
 @pytest.fixture(scope="module")
@@ -866,11 +869,11 @@ def test_a_sound_of_several_files_is_browsed(app, make_wav):
 def test_browse_returns_the_window_or_waits_for_it(app, wav):
     from PySide6.QtCore import QTimer
 
-    import soundgui
-    from soundgui import browser
+    import soundexplorer
+    from soundexplorer import browser
 
     with open_sound(wav) as sound:
-        window = soundgui.browse(sound, block=False)
+        window = soundexplorer.browse(sound, block=False)
         assert window in browser._open_windows and window.isVisible()
         assert sound.browse(block=False).panel.sound is sound  # the method too
         for other in list(browser._open_windows):
@@ -879,15 +882,15 @@ def test_browse_returns_the_window_or_waits_for_it(app, wav):
 
         # Waiting ends when the window is closed.
         QTimer.singleShot(50, lambda: next(iter(browser._open_windows)).close())
-        assert soundgui.browse(wav, block=True) is None
+        assert soundexplorer.browse(wav, block=True) is None
         assert not browser._open_windows
 
     with pytest.raises(FileNotFoundError):
-        soundgui.browse(wav.with_name("absent.wav"), block=False)
+        soundexplorer.browse(wav.with_name("absent.wav"), block=False)
 
 
 def test_browse_says_so_without_a_display(wav, monkeypatch):
-    from soundgui import browser
+    from soundexplorer import browser
 
     monkeypatch.setattr(browser.QApplication, "instance", lambda: None)
     monkeypatch.setattr(browser.sys, "platform", "linux")
@@ -1047,7 +1050,7 @@ def test_calibration_is_relative_to_one_of_any_other_unit(app, wav):
 
 def top_colour(view, channel):
     """Which of the 256 colours is the highest in the picture of ``channel``."""
-    from soundgui.browser import _COLORMAPS
+    from soundexplorer.browser import _COLORMAPS
 
     colors = _COLORMAPS[view.settings.colormap].colors
     index = {int(c): i for i, c in enumerate(colors)}
@@ -1241,7 +1244,7 @@ def test_annotations_that_cannot_be_read_are_not_written_over(app, wav):
 
 
 def test_the_dialog_offers_the_labels_used_before(window, app, monkeypatch):
-    from soundgui import browser
+    from soundexplorer import browser
 
     panel, view = window.panel, window.panel.view
     view.select(1000, 2000)
@@ -1264,7 +1267,7 @@ def test_the_dialog_offers_the_labels_used_before(window, app, monkeypatch):
 
 def test_label_and_note_of_an_annotation_are_edited(app, wav, monkeypatch):
     from sound import Annotation, read_annotations, write_annotations
-    from soundgui import browser
+    from soundexplorer import browser
 
     file = wav.with_name("rec.annot.json")
     write_annotations(
@@ -1311,7 +1314,7 @@ def test_label_and_note_of_an_annotation_are_edited(app, wav, monkeypatch):
 
 
 def test_annotations_are_exported_for_raven(window, wav, monkeypatch):
-    from soundgui import browser
+    from soundexplorer import browser
 
     panel, view = window.panel, window.panel.view
     assert not panel.raven_action.isEnabled()  # there are none yet
@@ -1342,3 +1345,200 @@ def test_annotations_are_exported_for_raven(window, wav, monkeypatch):
         "a note",
     ]
     assert "Exported 1 annotation to rec.Table.1.selections.txt" in panel.status.text()
+
+
+# --- annotations made elsewhere, and what tools get of the panel -------------
+
+
+def _structured(wav):
+    """A song with two syllables, as a program that knows levels writes them."""
+    from sound import Annotation, write_annotations
+
+    settings = {"threshold_db": 9.0, "hop": 32}
+    annotations = [
+        Annotation(10000, 30000, 0.04, 0.1, id="s1", level="song", label="1"),
+        Annotation(
+            12000,
+            15000,
+            0.05,
+            0.08,
+            id="y1",
+            level="syllable",
+            parent="s1",
+            label="A",
+            flags="shifted overlapped",
+            edges="snap",
+            snap=settings,
+            note="clear",
+        ),
+        Annotation(20000, 23000, 0.05, 0.08, id="y2", level="syllable", parent="s1"),
+        Annotation(40000, 42000, id="n1", level="noise"),
+    ]
+    file = wav.with_name("rec.annot.json")
+    write_annotations(file, annotations, snap=settings, extra={"made_by": "lab"})
+    return file, annotations, settings
+
+
+def test_levels_and_parts_are_shown_as_the_annotations_say(app, wav):
+    file, annotations, _ = _structured(wav)
+    window = BrowserWindow(wav)
+    window.show()
+    view = window.panel.view
+    # What others are parts of is a span, whatever its level is called.
+    assert [view._is_span(a) for a in view.annotations] == [True, False, False, False]
+    assert view.describe_annotation(0) == "song “1” · 2 parts"
+    assert view.describe_annotation(1) == (
+        "syllable “A” · part of song “1” · overlapped, shifted · clear"
+    )
+    assert view.describe_annotation(2) == "syllable · part of song “1”"
+    assert view.describe_annotation(3) == "noise"
+    assert view.describe_annotation(9) == ""
+    # One whose whole has been taken away says so, and is drawn as before.
+    window.panel.remove_annotation(0)
+    assert "part of one that is gone" in view.describe_annotation(0)
+    assert not any(view._is_span(a) for a in view.annotations)
+    # Pointing at one says what it is.
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QToolTip
+
+    at = QPoint(round(view._x_of(21000)), round(view._y_of(3000)))
+    help_event = QHelpEvent(QEvent.Type.ToolTip, at, view.mapToGlobal(at))
+    assert view.event(help_event) and help_event.isAccepted()
+    assert QToolTip.text() == view.describe_annotation(1)
+    nowhere = QPoint(round(view._x_of(46000)), round(view._y_of(3000)))
+    help_event = QHelpEvent(QEvent.Type.ToolTip, nowhere, view.mapToGlobal(nowhere))
+    assert view.event(help_event) and not help_event.isAccepted()
+    # A program that knows the levels can say how they are drawn.
+    assert window.panel.undo()
+    view.set_levels(span={"noise"})
+    assert [view._is_span(a) for a in view.annotations] == [True, False, False, True]
+    window.close()
+
+
+def test_what_another_program_keeps_in_the_file_stays_there(app, wav):
+    """Annotating in the browser leaves settings and structure as they were."""
+    import json
+
+    from sound import read_annotation_file
+
+    file, annotations, settings = _structured(wav)
+    window = BrowserWindow(wav)
+    panel = window.panel
+    assert panel.annotation_settings == settings
+    panel.view.select(1000, 2000)
+    assert panel.annotate("tick")
+    assert panel.edit_annotation(2, "B", "relabelled")
+    read = read_annotation_file(file)
+    assert read.snap == settings and read.extra == {"made_by": "lab"}
+    assert json.loads(file.read_text())["snap"] == settings
+    kept = {a.id: a for a in read.annotations}
+    assert kept["y1"] == dataclasses.replace(
+        annotations[1], label="B", note="relabelled"
+    )
+    assert kept["y1"].snap == settings and kept["y1"].parent == "s1"
+    assert kept["s1"] == annotations[0] and kept[""].label == "tick"
+    window.close()
+
+
+def test_settings_of_a_tool_are_kept_in_the_annotations_file(app, wav, monkeypatch):
+    from sound import Annotation, read_annotation_file, write_annotations
+
+    file = wav.with_name("rec.annot.json")
+    window = BrowserWindow(wav)
+    panel = window.panel
+    told = []
+    panel.annotation_settings_changed.connect(lambda: told.append(1))
+    assert panel.annotation_settings is None
+    given = {"hop": 32}
+    assert panel.set_annotation_settings(given)
+    given["hop"] = 64  # what was given is not what is kept
+    assert panel.annotation_settings == {"hop": 32} and told == [1]
+    assert read_annotation_file(file).snap == {"hop": 32}
+    # Not a change that is undone; written back with the annotations.
+    assert not panel.undo()
+    assert panel.store_annotations([Annotation(0, 10)])
+    assert read_annotation_file(file).snap == {"hop": 32}
+    assert panel.set_annotation_settings(None)
+    assert read_annotation_file(file).snap is None
+    # What JSON does not hold is not written, and not kept.
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: warned.append(a[2]))
+    assert not panel.set_annotation_settings({"hop": {1, 2}})
+    assert warned and panel.annotation_settings is None
+    window.close()
+
+    # A tool that cannot work with a file has it left alone.
+    write_annotations(file, [Annotation(0, 10)], snap={"loud": 3})
+    text = file.read_text()
+    window = BrowserWindow(wav)
+    panel = window.panel
+    assert len(panel.annotations) == 1 and not panel.annotations_error
+    panel.refuse_annotations("not mine")
+    assert panel.annotations == [] and panel.view.annotations == ()
+    assert "Annotations cannot be read: not mine" in panel.status.text()
+    assert not panel.store_annotations([Annotation(0, 5)])
+    assert not panel.set_annotation_settings({"hop": 32})
+    panel.view.select(1000, 2000)
+    assert not panel.annotate_action.isEnabled()
+    assert file.read_text() == text
+    window.close()
+
+
+def test_a_tool_has_room_in_the_panel(app, wav, tmp_path):
+    from PySide6.QtWidgets import QGroupBox, QLabel
+
+    window = BrowserWindow(wav)
+    window.show()
+    panel = window.panel
+    said = ["marking"]
+    panel.add_status(lambda: said[0])
+    assert panel.status.text().startswith("marking · ")
+    said[0] = ""
+    panel.refresh_status()
+    assert not panel.status.text().startswith("marking") and "·  ·" not in (
+        panel.status.text()
+    )
+    strip, box = QLabel("exemplars"), QGroupBox("A tool with a rather long name")
+    box.setMinimumWidth(panel.settings_panel.minimumWidth() + 80)
+    panel.add_below_view(strip)
+    panel.add_settings(box)
+    panel.settings_action.setChecked(True)
+    app.processEvents()
+    assert strip.isVisible() and box.isVisible()
+    assert panel.splitter.geometry().bottom() < strip.geometry().top()
+    assert strip.geometry().bottom() <= panel.status.geometry().top()
+    assert panel.settings_panel.minimumWidth() >= box.minimumWidth()
+    # What lasts between sessions is the tool's to use, and it is told when.
+    told = []
+    panel.restored.connect(lambda: told.append(panel.store))
+    panel.settings_changed.connect(lambda: told.append("settings"))
+    assert panel.store is None
+    store = QSettings(str(tmp_path / "browser.ini"), QSettings.Format.IniFormat)
+    panel.restore(store)
+    assert told[-1] is store and panel.store is store
+    panel.db_range.setValue(panel.db_range.value() + 5)
+    assert told[-1] == "settings"
+    assert colormap_colors(panel.view.settings.colormap).shape == (256,)
+    window.close()
+
+
+def test_options_are_taken_out_of_the_command(app):
+    assert take_options(["b", "--variant", "hanna", "rec.wav"]) == (
+        ["b", "rec.wav"],
+        {"variant": "hanna"},
+    )
+    assert take_options(["b", "--variant=x", "--other", "y"]) == (
+        ["b", "--other", "y"],
+        {"variant": "x"},
+    )
+    assert take_options(["b", "--variant"]) == (["b", "--variant"], {})
+    # The browser alone has no annotation mode: that is the lab's.
+    window = BrowserWindow()
+    assert not hasattr(window.panel, "annotator")
+    assert [a.text() for a in window.annotate_menu.actions() if a.text()] == [
+        "&Annotate selection…",
+        "Export annotations for &Raven…",
+        "&Undo",
+        "&Redo",
+    ]
+    window.close()

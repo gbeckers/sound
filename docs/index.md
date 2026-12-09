@@ -40,6 +40,7 @@ explorer
 browser
 editor
 inspector
+lab
 library
 ```
 

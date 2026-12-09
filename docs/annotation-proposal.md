@@ -1,8 +1,8 @@
 # Proposal: structured annotation of song
 
 Status: draft, 2026-11-23. Steps 1–4 of §7 are implemented: §2 and §3 in
-`sound/_annotations.py` and `sound/_edges.py`, §4.1–4.3 in
-`soundgui/_annotating.py`, §4.4 in `soundgui/_exemplars.py`, §4.5 in the
+`sound/_annotations.py` and `soundlab/_edges.py`, §4.1–4.3 in
+`soundlab/_annotating.py`, §4.4 in `soundlab/_exemplars.py`, §4.5 in the
 view. Where they differ from this text, the code is right. §4.6–4.7 are not
 implemented.
 
@@ -245,7 +245,7 @@ with sound. This keeps the library free of birdsong vocabulary.
 
 For working through a worklist:
 
-- `soundgui browse --queue list.txt` opens recordings from a text/CSV file of
+- `soundlab --queue list.txt` opens recordings from a text/CSV file of
   paths in order, with `PageDown`/`PageUp` for next/previous.
 - A `done` mark per recording (`Ctrl+D`), kept as a one-row annotation with
   level `status` (so it travels with the file, no extra state). The queue view

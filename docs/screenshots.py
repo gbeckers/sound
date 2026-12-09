@@ -37,11 +37,11 @@ from PySide6.QtWidgets import (
 )
 
 from sound import dump_sidecar, load_sidecar
-from soundgui._qt import application
-from soundgui.browser import BrowserWindow
-from soundgui.editor import EditorWindow
-from soundgui.explorer import ExplorerWindow
-from soundgui.inspector import InspectorWindow
+from soundexplorer._qt import application
+from soundexplorer.browser import BrowserWindow
+from soundexplorer.editor import EditorWindow
+from soundexplorer.explorer import ExplorerWindow
+from soundexplorer.inspector import InspectorWindow
 
 # An hour of two channels, for the pictures of the browser.
 RECORDING = "costarica_2013/rara_avis_morpho/20131215/hour01.wav"

@@ -1,6 +1,8 @@
 """Annotation mode: marking the parts of a sound quickly, from the keyboard.
 
-In annotation mode a box drawn in the spectrogram (Shift and drag) is a
+It works in a :class:`~soundexplorer.browser.BrowserPanel` of the explorer,
+through what that panel offers to tools; :class:`~soundlab.tools.LabTools`
+puts it there. In annotation mode a box drawn in the spectrogram (Shift and drag) is a
 *rough* box around a sound. Its edges are found in the sound at once (see
 :func:`soundlab.snap`): the box drawn stays dotted, and the selection shows the
 edges found. They can be dragged where they should be; Enter keeps the
@@ -34,14 +36,16 @@ Delete                 Take the annotation chosen away.
 
 A click on an annotation chooses it: its box is selected, so that its edges
 can be dragged, and a label or flag is given to it. Ctrl+Z takes back any
-change (see :meth:`BrowserPanel.undo`).
+change (see :meth:`BrowserPanel.undo
+<soundexplorer.browser.BrowserPanel.undo>`).
 
 Where Ctrl+R would split the box being made, or the annotation chosen, is
 shown in the picture as it is changed, in a colour of its own, when it would
 make more than one: so that the settings can be tried before it is split.
 
 Edges are found with the settings of the recording
-(:attr:`BrowserPanel.snap_settings`), or with settings of the box being made
+(:attr:`LabTools.settings <soundlab.tools.LabTools.settings>`), or with
+settings of the box being made
 alone (:meth:`Annotator.set_box_settings`), as the Annotation section of the
 settings panel sets them. The background they are measured against is the
 level of the nearest noise marked, or else of the margins of the box; what
@@ -62,16 +66,9 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 
 from sound import Annotation, Box, Sound, find_parent, new_annotation_id
-from soundlab import (
-    Edges,
-    SnapSettings,
-    floor_of,
-    overlapping,
-    snap,
-    split,
-    split_into,
-)
+from soundexplorer.browser import BrowserPanel, Selection, Source, colormap_colors
 
+from ._edges import Edges, floor_of, overlapping, snap, split, split_into
 from ._exemplars import (
     NARROWEST,
     WIDEST,
@@ -81,9 +78,10 @@ from ._exemplars import (
     thumbnail_image,
     thumbnail_levels,
 )
+from ._snapsettings import SnapSettings
 
 if TYPE_CHECKING:
-    from .browser import BrowserPanel, Selection
+    from .tools import LabTools
 
 #: The levels, in the order of Ctrl+1, Ctrl+2, ...
 LEVELS: Final = ("song", "syllable", "noise")
@@ -144,17 +142,20 @@ class _Pending:
 
 
 class Annotator(QObject):
-    """Annotation mode of a :class:`~soundgui.browser.BrowserPanel`.
+    """Annotation mode of a :class:`~soundexplorer.browser.BrowserPanel`.
 
-    :attr:`changed` is emitted whenever what it would say in the status line
-    changes; see :meth:`describe`.
+    ``tools`` says with which settings edges are found in the recording
+    (:attr:`LabTools.settings <soundlab.tools.LabTools.settings>`), and when
+    they are other ones. :attr:`changed` is emitted whenever what it would
+    say in the status line changes; see :meth:`describe`.
     """
 
     changed = Signal()
 
-    def __init__(self, panel: BrowserPanel) -> None:
+    def __init__(self, panel: BrowserPanel, tools: LabTools) -> None:
         super().__init__(panel)
         self.panel = panel
+        self.tools = tools
         self.active = False
         #: The level of what is marked; one of :data:`LEVELS`.
         self.level = "syllable"
@@ -171,6 +172,7 @@ class Annotator(QObject):
         self.message = ""
         self._sound: Sound | None = None
         self._sound_of: Sound | None = None  # the panel's sound it is a copy of
+        self._source: Source | None = None  # where it was opened, to close it
 
         self.mode_action = QAction("Annotation &mode", self)
         self.mode_action.setCheckable(True)
@@ -222,7 +224,7 @@ class Annotator(QObject):
         self._sync_actions()
 
         #: The first annotation of each label, to compare with: see
-        #: :mod:`soundgui._exemplars`. Shown below the picture while annotating.
+        #: :mod:`soundexplorer._exemplars`. Shown below the picture while annotating.
         self.strip = ExemplarStrip()
         self.strip.chosen.connect(lambda index: self.choose(index))
         self.strip_area = strip_area(self.strip)
@@ -240,14 +242,14 @@ class Annotator(QObject):
         view.clicked.connect(self._clicked)
         view.installEventFilter(self)
         panel.annotations_changed.connect(self._annotations_changed)
-        panel.snap_changed.connect(self._snap_changed)
+        tools.snap_changed.connect(self._snap_changed)
         panel.changed.connect(self._panel_changed)
         self.changed.connect(self._sync_channel)
         self.changed.connect(self.refresh_strip)
         for signal in (
             self.changed,
             self.preview_action.toggled,
-            panel.snap_changed,
+            tools.snap_changed,
             panel.changed,
         ):
             signal.connect(self._preview_timer.start)
@@ -257,7 +259,7 @@ class Annotator(QObject):
     @property
     def settings(self) -> SnapSettings:
         """The settings with which edges are found: those of the recording."""
-        return self.panel.snap_settings
+        return self.tools.settings
 
     @property
     def box_settings(self) -> SnapSettings:
@@ -392,8 +394,6 @@ class Annotator(QObject):
 
     def _exemplars(self, of_level: list[tuple[int, Annotation]]) -> list[Exemplar]:
         """The first annotation of each label, drawn to one scale."""
-        from .browser import _COLORMAPS
-
         sound = self._own_sound()
         assert sound is not None
         rate, nyquist = sound.samplerate, sound.samplerate / 2
@@ -411,7 +411,7 @@ class Annotator(QObject):
         longest = max(a.stop - a.start for _, a in first.values())
         margin = round(0.1 * longest)
         per_frame = WIDEST / (longest + 2 * margin)
-        colors = _COLORMAPS[settings.colormap].colors
+        colors = colormap_colors(settings.colormap)
         exemplars = []
         for label, (index, annotation) in first.items():
             start = max(annotation.start - margin, 0)
@@ -486,13 +486,12 @@ class Annotator(QObject):
             self.refresh_strip()
 
     def _close(self) -> None:
-        source = self.panel.source
         if self._sound is not None:
             try:
-                if source is not None:
-                    source.close(self._sound)
+                if self._source is not None:
+                    self._source.close(self._sound)
             finally:
-                self._sound = self._sound_of = None
+                self._sound = self._sound_of = self._source = None
 
     def _own_sound(self) -> Sound | None:
         """A sound of its own to look in; the view's is read by its thread."""
@@ -501,6 +500,7 @@ class Annotator(QObject):
             return None
         if self._sound_of is not panel.sound:
             self._close()
+            self._source = panel.source
             self._sound = panel.source.open()
             self._sound_of = panel.sound
         return self._sound
@@ -736,8 +736,6 @@ class Annotator(QObject):
         if stop <= start:
             self._say("The end of the recording")
             return False
-        from .browser import Selection
-
         guess = Selection(start, stop, rough.low, rough.high)
         self.chosen = None
         view.set_highlighted(None)
@@ -860,8 +858,6 @@ class Annotator(QObject):
         self.preview = parts
         if sound is not None and parts:
             rate = sound.samplerate
-            from .browser import Selection
-
             panel.view.set_preview(
                 [
                     Selection(
@@ -923,8 +919,6 @@ class Annotator(QObject):
         if annotation.level in UNSNAPPED:
             self._say(f"A {annotation.level} is kept as drawn: nothing to look for")
             return False
-        from .browser import Selection
-
         rate = sound.samplerate
         room = max(0.5 * (annotation.stop - annotation.start), 0.025 * rate)
         low = 0.0 if annotation.low is None else annotation.low * rate
@@ -959,7 +953,7 @@ class Annotator(QObject):
             self._say("This recording has no file to keep annotations beside")
             return False
         ordered = sorted(annotations, key=lambda a: (a.start, a.stop))
-        return self.panel._store_annotations(ordered)
+        return self.panel.store_annotations(ordered)
 
     # --- the annotation chosen -------------------------------------------
 

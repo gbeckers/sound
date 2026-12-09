@@ -1,13 +1,14 @@
-"""The Annotation section of the browser's settings: how edges are found.
+"""The Annotation section of the settings panel: how edges are found.
 
 Every recording has its own noise and background, so the settings with which
 :func:`soundlab.snap` and :func:`soundlab.split` find edges are those of the
 recording: they are kept in its annotations file. A recording that has none
-of its own uses the defaults, which the browser keeps between sessions.
+of its own uses the defaults, which are kept between sessions.
 
 :class:`SnapForm` shows the settings in use and says whose they are. It does
-not keep them: it says what was chosen with :attr:`SnapForm.edited`, and the
-panel decides, so that it is the one place they are kept.
+not keep them: it says what was chosen with :attr:`SnapForm.edited`, and
+:class:`~soundlab.tools.LabTools` decides, so that it is the one place they
+are kept.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from soundlab import SnapSettings
+from ._snapsettings import SnapSettings
 
 _WINDOWS = (64, 128, 256, 512, 1024, 2048)
 _HOPS = (4, 8, 16, 32, 64, 128)

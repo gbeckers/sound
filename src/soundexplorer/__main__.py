@@ -1,4 +1,4 @@
-"""``python -m soundgui [explore|inspect|edit|browse] [PATH]`` opens a window.
+"""``python -m soundexplorer [explore|inspect|edit|browse] [PATH]`` opens a window.
 
 Without a command the inspector is opened for a file and the explorer for a
 folder or for nothing.

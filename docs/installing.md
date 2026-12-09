@@ -43,6 +43,7 @@ After installing with the `all` or `gui` extra these commands are available:
 | `sound-browser [FILE]` | One recording as oscillogram and spectrogram; see [Using the sound browser](browser.md) |
 | `sound-inspector [FILE]` | Everything that is known about one file; see [Using the inspector](inspector.md) |
 | `sound-editor [FILE]` | The description (sidecar) of a recording; see [Describing a recording](editor.md) |
+| `soundlab [FOLDER or FILE]` | The explorer with tools for bioacoustics, in development: marking sounds whose edges are found in the sound; see [Using the sound lab](lab.md) |
 
 And in a terminal, without a window:
 

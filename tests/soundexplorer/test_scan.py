@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from sound import AudioFile, SegmentedSound
-from soundgui._measure import measure, measuring_scan
-from soundgui._scan import Scan, _spread
+from soundexplorer._measure import measure, measuring_scan
+from soundexplorer._scan import Scan, _spread
 
 
 def tone(nframes, frequency, samplerate=48000, amplitude=0.5):
