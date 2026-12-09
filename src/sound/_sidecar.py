@@ -473,7 +473,7 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     A new file is written like :func:`dump_sidecar` does. An existing sidecar
     is updated in place: only the entries whose value changed are rewritten,
     so comments, key order and layout elsewhere in the file are kept. This
-    needs the ``ruamel.yaml`` package (installed with ``sound[gui]``); without
+    needs the ``ruamel.yaml`` package (``pip install ruamel.yaml``); without
     it the file is rewritten from scratch, with a warning.
     """
     path = Path(path)
@@ -491,7 +491,7 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     except ImportError:
         warnings.warn(
             f"rewriting {path} without its comments; install ruamel.yaml "
-            "(pip install sound[gui]) to keep them",
+            "(pip install ruamel.yaml) to keep them",
             stacklevel=2,
         )
         dump_sidecar(sidecar, path)

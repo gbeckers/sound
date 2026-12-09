@@ -441,17 +441,25 @@ class Sound(ABC):
     def browse(self, *, title: str | None = None, block: bool | None = None) -> Any:
         """Open a window that shows this sound as oscillogram and spectrogram.
 
-        This needs the graphical part of the library, which is installed with
-        ``pip install "sound[gui]"``, and raises :class:`ImportError` without
-        it. It is :func:`soundexplorer.browse` for this sound; see there for
-        ``title`` and ``block``, and for what it returns.
+        This needs the ``soundexplorer`` package, the graphical programs
+        built on this library, which is installed separately; without it
+        this raises :class:`ImportError`. It is ``soundexplorer.browse`` for
+        this sound; see there for ``title`` and ``block``, and for what it
+        returns.
 
         In IPython and Jupyter the window stays open while you go on working.
         Anywhere else this waits until you close it. The window reads from
         this sound as long as it is open, so close the window first.
         """
-        from soundexplorer import browse
-
+        try:
+            from soundexplorer import browse
+        except ModuleNotFoundError as e:
+            if e.name != "soundexplorer":
+                raise
+            raise ImportError(
+                "browse() needs the soundexplorer package (the graphical "
+                "programs built on sound), which is not installed"
+            ) from e
         return browse(self, title=title, block=block)
 
     # --- lifecycle ------------------------------------------------------

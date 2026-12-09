@@ -108,16 +108,17 @@ write_sidecar(segments)                # card/….sound.yaml
 
 Files are taken to be recorded at the same time when they are in the same
 folder and say that they start at the same moment with the same length. Files
-that do not say when they start are kept apart. In the explorer, **New
-recording from selection** in the menu of the right mouse button does the
-same for the files and folders that are selected, and shows the result in the
-Sidecar tab before anything is saved.
+that do not say when they start are kept apart. In the explorer of
+[soundexplorer](https://github.com/gbeckers/soundexplorer), **New recording from selection** in the menu of the
+right mouse button does the same for the files and folders that are selected,
+and shows the result in the Sidecar tab before anything is saved.
 
 ## Annotations
 
-Stretches of a recording that were marked in the browser, or that you mark
-from Python, are kept in a file beside it; see
-[Annotations](browser.md#annotations) for what is in it.
+Stretches of a recording that were marked in the browser of
+[soundexplorer](https://github.com/gbeckers/soundexplorer), or that you mark from Python, are kept in a file beside
+it, `night.annot.json` for `night.wav`. It is plain text (JSON) with one
+annotation per line; [the reference](api.md#annotations) says what is in it.
 
 ```python
 from sound import (
@@ -135,53 +136,32 @@ with open_sound("night.wav") as snd:
     write_annotations(path, found)
 ```
 
-Annotations can be parts of others, such as the syllables of a song: give
-them an `id`, a `level` and the `id` of their `parent`, and say how their
-edges were placed. Finding edges in the sound is done by `soundlab`, which
-builds on this library: {func}`~soundlab.snap` finds where a sound starts and
-stops in a rough box, from the power in the box's band and channel, and
-{func}`~soundlab.split` finds each element of a run, such as a trill:
+Annotations can be parts of others, such as the syllables of a song. Each
+can have an `id`, a `level` (free text, such as `song` or `syllable`), the
+`id` of its `parent`, and `flags`; {func}`~sound.find_parent` finds the
+annotation of a level that another lies in, and
+{func}`~sound.new_annotation_id` gives an `id` that is not taken:
 
 ```python
 import dataclasses
 from sound import find_parent, new_annotation_id
-from soundlab import SnapSettings, snapped, split_into
 
 with open_sound("night.wav") as snd:
     found = read_annotations(path)
-    rough = Annotation.of(snd, 12.45, 12.70, 3000, 6000, seconds=True,
-                          channel=1, level="syllable", label="A")
-    song = find_parent(rough, found, "song")
-    syllable = snapped(snd, rough)              # None: nothing in the box
-    if syllable is not None:
-        found.append(dataclasses.replace(
-            syllable, id=new_annotation_id(a.id for a in found),
-            parent=song.id if song else ""))
-    trill = split_into(snd, rough, SnapSettings(min_gap=0.004))
-    # Elements whose gaps are filled with echo: split where the level dips
-    # 6 dB below the elements on both sides.
-    echoed = split_into(snd, rough, SnapSettings(dip_db=6))
+    syllable = Annotation.of(snd, 12.45, 12.70, 3000, 6000, seconds=True,
+                             channel=1, level="syllable", label="A")
+    song = find_parent(syllable, found, "song")
+    found.append(dataclasses.replace(
+        syllable, id=new_annotation_id(a.id for a in found),
+        parent=song.id if song else ""))
 ```
 
-The file also keeps the settings with which edges are found in that
-recording, chosen for its noise and background. Each annotation whose edges
-were found in the sound keeps all that found them: the settings, all of
-them, by name (`snap`, which this library keeps as it is; `soundlab` knows
-what they mean); the level of the background they were found against
-(`floor_db`, and `floor_from`: `margins` or the `id` of the noise it was
-measured in); and the rough box they were found in (`rough`). So
-{func}`~soundlab.find_again` finds them again, whatever has changed in the
-annotations since, and whatever the defaults are now:
-
-```python
-from soundlab import find_again
-
-with open_sound("night.wav") as snd:
-    for a in read_annotations(path):
-        if a.edges in ("snap", "split"):
-            again = find_again(snd, a)
-            assert (again.start, again.stop) == (a.start, a.stop)
-```
+An annotation can also say how its start and stop were placed (`edges`), and
+keep what a program found them with: its settings by name (`snap`), the level
+of the background (`floor_db`, `floor_from`) and the rough box it looked in
+(`rough`). This library keeps these as they are and does not look into the
+settings. Finding edges in the sound is done by
+[soundlab](https://github.com/gbeckers/soundexplorer), which builds on this library.
 
 The settings of the recording are kept in the file too:
 

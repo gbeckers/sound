@@ -76,6 +76,9 @@ Everything here is imported from `sound`, for example
 ## Annotations
 
 ```{eval-rst}
+.. automodule:: sound._annotations
+   :no-members:
+
 .. autoclass:: sound.Annotation
    :members:
 
@@ -126,48 +129,4 @@ What `python -m sound info` prints, as values.
 .. autofunction:: sound.format_rate
 
 .. autofunction:: sound.format_bytes
-```
-
-## Finding edges
-
-This is imported from `soundlab`, not from `sound`: it is in development, and
-what it finds and its settings can change from one version to the next.
-
-```{eval-rst}
-.. automodule:: soundlab._edges
-   :no-members:
-
-.. autofunction:: soundlab.snap
-
-.. autofunction:: soundlab.split
-
-.. autofunction:: soundlab.snapped
-
-.. autofunction:: soundlab.split_into
-
-.. autofunction:: soundlab.find_again
-
-.. autofunction:: soundlab.overlapping
-
-.. autofunction:: soundlab.floor_of
-
-.. autoclass:: soundlab.SnapSettings
-   :members:
-
-.. autoclass:: soundlab.Edges
-   :members:
-
-.. autofunction:: soundlab.band_level
-
-.. autofunction:: soundlab.find_sounds
-```
-
-## Looking at a recording
-
-This is imported from `soundexplorer`, the graphical part, which needs the `gui`
-extra (see [Installing](installing.md)). {meth}`sound.Sound.browse` does the
-same for a recording that is already open.
-
-```{eval-rst}
-.. autofunction:: soundexplorer.browse
 ```

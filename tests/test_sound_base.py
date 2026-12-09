@@ -166,3 +166,12 @@ def test_context_manager_closes(data):
     with Closing(data) as snd:
         assert isinstance(snd, Closing)
     assert closed == [True]
+
+
+def test_browse_says_what_is_missing_without_the_programs(monkeypatch):
+    import sys
+
+    # A ``None`` entry makes the import fail as if the package were absent.
+    monkeypatch.setitem(sys.modules, "soundexplorer", None)
+    with pytest.raises(ImportError, match="needs the soundexplorer package"):
+        ArraySound(np.zeros((4, 1)), 48000.0).browse()
