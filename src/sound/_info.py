@@ -76,7 +76,8 @@ def format_bytes(n: int) -> str:
     return f"{size:.1f} {unit} ({n:,} bytes)"
 
 
-def _format_rate(rate: float) -> str:
+def format_rate(rate: float) -> str:
+    """``48000.0`` → ``"48,000 Hz"``."""
     return f"{rate:,.10g} Hz"
 
 
@@ -177,10 +178,10 @@ def _describe_riff(riff: RIFFWAVEMetaData) -> Info:
 
 
 def _describe_shape(sound: Sound) -> list[Info]:
-    rate = _format_rate(sound.samplerate)
+    rate = format_rate(sound.samplerate)
     if isinstance(sound, AudioFile):
         if sound.samplerate != sound.nominal_samplerate:
-            rate += f" (file header says {_format_rate(sound.nominal_samplerate)})"
+            rate += f" (file header says {format_rate(sound.nominal_samplerate)})"
         elif sound.sources.get("samplerate") == "override":
             rate += " (override)"
     items = [

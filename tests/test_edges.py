@@ -1,14 +1,15 @@
 """Edges: where a sound in a rough box starts and stops."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
-from sound import (
-    Annotation,
+from sound import Annotation, annotation_table, open_sound
+from soundlab import (
     SnapSettings,
     band_level,
     floor_of,
-    open_sound,
     snap,
     snapped,
     split,
@@ -126,7 +127,7 @@ def test_a_trill_is_split_into_its_elements(wav):
         assert abs(edges.start - a) < SLACK and abs(edges.stop - b) < SLACK
     assert (whole.start, whole.stop) == (found[0].start, found[-1].stop)
     assert all(p.label == "A" and p.edges == "split" and p.id == "" for p in parts)
-    assert parts[0].snap == SnapSettings()
+    assert parts[0].snap == SnapSettings().as_dict()
     # With a gap that the elements do not reach, they are one.
     with open_sound(wav(signal)) as sound:
         assert len(split(sound, box, SnapSettings(min_gap=0.02))) == 1
@@ -171,7 +172,7 @@ def test_a_trill_filled_with_echo_is_split_at_its_dips(wav):
     assert np.allclose(onsets[1:], 0.012, atol=0.0001)
     assert abs(onsets[0] - 0.012) < 0.001
     assert (whole.start, whole.stop) == (found[0].start, found[-1].stop)
-    assert parts[0].snap.dip_db == 6
+    assert parts[0].snap["dip_db"] == 6
 
 
 def test_a_gap_that_min_gap_joins_is_split_at_the_threshold(wav):
@@ -261,7 +262,7 @@ def test_snapped_keeps_all_but_the_edges(wav):
         frozenset({"shifted"}),
     )
     assert found.edges == "snap"
-    assert found.snap == SnapSettings(threshold_db=10)
+    assert found.snap == SnapSettings(threshold_db=10).as_dict()
 
 
 def test_the_level_of_a_band():
@@ -296,6 +297,21 @@ def test_settings_that_make_no_sense(kwargs):
         SnapSettings(**kwargs)
 
 
+def test_settings_by_name_as_an_annotation_keeps_them():
+    settings = SnapSettings(threshold_db=9.5, decay_db=20, window=512)
+    # All of them, so that the edges can be found again when defaults change.
+    assert settings.as_dict()["dip_db"] is None and len(settings.as_dict()) == 9
+    assert SnapSettings.from_dict(settings.as_dict()) == settings
+    # Settings left out are the defaults.
+    assert SnapSettings.from_dict({"hop": 32}) == SnapSettings(hop=32)
+    for wrong, said in (
+        ({"loud": 3}, "not settings of a snap: loud"),
+        ({"window": 100.5}, "`window` must be whole frames"),
+    ):
+        with pytest.raises(ValueError, match=said):
+            SnapSettings.from_dict(wrong)
+
+
 def test_settings_as_text():
     settings = SnapSettings(threshold_db=9.5, decay_db=20, window=512)
     assert SnapSettings.from_text(settings.as_text()) == settings
@@ -327,7 +343,8 @@ def test_the_background_found_against_is_kept_and_finds_the_same_again(wav):
 
 
 def test_an_annotation_is_found_again_from_what_it_keeps(wav):
-    from sound import Box, find_again
+    from sound import Box
+    from soundlab import find_again
 
     signal = noise(1.0)
     burst(signal, 0.40, 0.55, 4000)
@@ -340,6 +357,9 @@ def test_an_annotation_is_found_again_from_what_it_keeps(wav):
         assert found.rough == Box(box.start, box.stop, box.low, box.high)
         again = find_again(sound, found)
         assert (again.start, again.stop) == (found.start, found.stop)
+        # As a table of annotations has the settings, they are read back too.
+        said = annotation_table([found], sound)[0]["snap"]
+        assert SnapSettings.from_text(said).as_dict() == found.snap
         # Each part of a split is that part again, not the whole run.
         run = Annotation(round(0.68 * RATE), round(0.79 * RATE), *band(4000, 6000))
         parts = split_into(sound, run)
@@ -350,7 +370,10 @@ def test_an_annotation_is_found_again_from_what_it_keeps(wav):
         # Without what it needs, it cannot be.
         for wrong in (
             Annotation(0, 10, edges="hand"),
-            Annotation(0, 10, edges="snap", snap=SnapSettings()),
+            Annotation(0, 10, edges="snap", snap=SnapSettings().as_dict()),
+            # What it keeps as settings are not those of a snap.
+            dataclasses.replace(found, snap={"loud": 3}),
+            dataclasses.replace(found, snap={"window": 100.5}),
         ):
             with pytest.raises(ValueError):
                 find_again(sound, wrong)

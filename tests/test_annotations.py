@@ -9,7 +9,6 @@ from conftest import bext_chunk, ramp
 from sound import (
     Annotation,
     AudioFile,
-    SnapSettings,
     annotation_table,
     annotations_path,
     open_sound,
@@ -55,7 +54,8 @@ def test_annotations_are_written_and_read_back(tmp_path):
 
 def test_the_settings_of_the_recording_are_kept_in_its_file(tmp_path):
     path = tmp_path / "rec.annot.json"
-    settings = SnapSettings(threshold_db=8, decay_db=20)
+    # By name, as the program that finds edges gives them; not looked into.
+    settings = {"threshold_db": 8.0, "decay_db": 20.0, "dip_db": None}
     write_annotations(path, [], snap=settings)
     assert ' "annotations": []' in path.read_text(encoding="utf-8")
     read = read_annotation_file(path)
@@ -64,11 +64,36 @@ def test_the_settings_of_the_recording_are_kept_in_its_file(tmp_path):
     write_annotations(path, [Annotation(0, 1)])
     assert '"snap"' not in path.read_text(encoding="utf-8")
     assert read_annotation_file(path).snap is None
-    # Settings left out of a file are the defaults.
+    # They are kept as they are: nothing is filled in or left out.
     path.write_text(
         '{"format": "sound-annotations", "version": 1, "snap": {"hop": 32}}'
     )
-    assert read_annotation_file(path).snap == SnapSettings(hop=32)
+    read = read_annotation_file(path)
+    assert read.snap == {"hop": 32}
+    write_annotations(path, read)
+    assert read_annotation_file(path).snap == {"hop": 32}
+
+
+def test_settings_are_names_with_values_and_a_copy():
+    given = {"threshold_db": 12.0}
+    annotation = Annotation(0, 10, edges="snap", snap=given)
+    given["threshold_db"] = 3.0  # what was given is not what is kept
+    assert annotation.snap == {"threshold_db": 12.0}
+    assert annotation == Annotation(0, 10, edges="snap", snap={"threshold_db": 12.0})
+    assert annotation != Annotation(0, 10, edges="snap", snap={"threshold_db": 3.0})
+    assert hash(annotation) == hash(Annotation(0, 10, edges="snap", snap=dict(given)))
+    for wrong in (3, "hop=32", [("hop", 32)], {1: 2}):
+        with pytest.raises(ValueError, match="snap"):
+            Annotation(0, 10, snap=wrong)
+
+
+def test_settings_that_json_does_not_hold_are_not_written(tmp_path):
+    path = tmp_path / "rec.annot.json"
+    with pytest.raises(ValueError, match="JSON"):
+        write_annotations(path, [Annotation(0, 10, snap={"window": {1, 2}})])
+    with pytest.raises(ValueError, match="JSON"):
+        write_annotations(path, [], snap={"window": object()})
+    assert not path.exists()
 
 
 def test_other_keys_are_kept(tmp_path):
@@ -166,10 +191,10 @@ def _file(*annotations, **top):
             "0 <= start < stop",
         ),
         (
-            _file({"start_frame": 1, "stop_frame": 3, "snap": {"loud": 3}}),
-            "annotation 1: not settings of a snap: loud",
+            _file({"start_frame": 1, "stop_frame": 3, "snap": [3]}),
+            "annotation 1: `snap` must be settings by name",
         ),
-        (_file(snap={"window": 100.5}), "snap: `window` must be whole frames"),
+        (_file(snap="hop=32"), "`snap` must be settings by name"),
         (
             '{"format": "sound-annotations", "version": 1, "annotations": {}}',
             "must be a list",
@@ -221,6 +246,13 @@ def test_the_table_follows_the_sample_rate_of_the_recording(make_wav, tmp_path):
     assert (song["channel"], song["label"], song["note"]) == ("ch1", "song", "a note")
     assert (everything["low_hz"], everything["high_hz"]) == (0, 24000)
     assert everything["channel"] is None
+    assert song["snap"] == ""
+
+    # Settings are words of a name and a value; one that is not used is none.
+    kept = Annotation(0, 10, snap={"threshold_db": 12.0, "hop": 32, "decay_db": None})
+    with open_sound(wav) as sound:
+        row = annotation_table([kept], sound)[0]
+    assert row["snap"] == "threshold_db=12.0 hop=32 decay_db=none"
 
     # The same file, of a recording that was really ten times as fast.
     write_sidecar(wav, samplerate=480000, channels=["left", Channel("right")])
@@ -355,7 +387,7 @@ def test_structure_is_written_and_read_back(tmp_path):
         parent="s1",
         flags="shifted overlapped",
         edges="snap",
-        snap=SnapSettings(threshold_db=12, hop=32),
+        snap={"threshold_db": 12.0, "hop": 32, "decay_db": None},
         floor_db=-61.25,
         floor_from="n1",
         rough=(5, 30, 0.04, 0.11),
@@ -379,9 +411,8 @@ def test_structure_is_written_and_read_back(tmp_path):
         "low": 0.04,
         "high": 0.11,
     }
-    # All settings, so that the edges can be found again when defaults change.
-    assert second["snap"] == SnapSettings(hop=32).as_dict()
-    assert second["snap"]["decay_db"] is None
+    # The settings as they were given, also one that is not used.
+    assert second["snap"] == {"threshold_db": 12.0, "hop": 32, "decay_db": None}
     back = read_annotations(path)
     assert back == [song, syllable]
     assert back[1].flags == frozenset({"shifted", "overlapped"})
@@ -394,7 +425,7 @@ def test_structure_is_written_and_read_back(tmp_path):
         "stop_frame": 20,
     }
     assert read_annotations(path)[0].rough == (0, 20, None, None)
-    assert back[1].snap == SnapSettings(hop=32)
+    assert back[1].snap == {"threshold_db": 12.0, "hop": 32, "decay_db": None}
     assert back[0].extra == {"x": "1"}
 
 
@@ -405,7 +436,7 @@ def test_structure_is_written_and_read_back(tmp_path):
         ({"edges": "guessed"}, "edges"),
         ({"level": " song"}, "level"),
         ({"id": "a", "parent": "a"}, "itself"),
-        ({"snap": "threshold_db=12"}, "SnapSettings"),
+        ({"snap": "threshold_db=12"}, "settings by name"),
         ({"floor_db": float("nan")}, "floor_db"),
         ({"floor_from": "n1\n"}, "floor_from"),
         ({"rough": (5, 2)}, "start < stop"),

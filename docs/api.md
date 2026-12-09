@@ -62,7 +62,15 @@ Everything here is imported from `sound`, for example
 
 .. autofunction:: sound.arrange_files
 
+.. autofunction:: sound.expand_files
+
+.. autofunction:: sound.default_sidecar_path
+
+.. autofunction:: sound.relative_file_name
+
 .. autofunction:: sound.sound_from_sidecar
+
+.. autofunction:: sound.strict_yaml_loader
 ```
 
 ## Annotations
@@ -99,35 +107,59 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.find_parent
 ```
 
-## Finding edges
+## Describing a recording
+
+What `python -m sound info` prints, as values.
 
 ```{eval-rst}
-.. automodule:: sound._edges
+.. autofunction:: sound.describe
+
+.. autofunction:: sound.describe_path
+
+.. autoclass:: sound.Info
+   :members:
+
+.. autofunction:: sound.format_info
+
+.. autofunction:: sound.format_duration
+
+.. autofunction:: sound.format_rate
+
+.. autofunction:: sound.format_bytes
+```
+
+## Finding edges
+
+This is imported from `soundlab`, not from `sound`: it is in development, and
+what it finds and its settings can change from one version to the next.
+
+```{eval-rst}
+.. automodule:: soundlab._edges
    :no-members:
 
-.. autofunction:: sound.snap
+.. autofunction:: soundlab.snap
 
-.. autofunction:: sound.split
+.. autofunction:: soundlab.split
 
-.. autofunction:: sound.snapped
+.. autofunction:: soundlab.snapped
 
-.. autofunction:: sound.split_into
+.. autofunction:: soundlab.split_into
 
-.. autofunction:: sound.find_again
+.. autofunction:: soundlab.find_again
 
-.. autofunction:: sound.overlapping
+.. autofunction:: soundlab.overlapping
 
-.. autofunction:: sound.floor_of
+.. autofunction:: soundlab.floor_of
 
-.. autoclass:: sound.SnapSettings
+.. autoclass:: soundlab.SnapSettings
    :members:
 
-.. autoclass:: sound.Edges
+.. autoclass:: soundlab.Edges
    :members:
 
-.. autofunction:: sound.band_level
+.. autofunction:: soundlab.band_level
 
-.. autofunction:: sound.find_sounds
+.. autofunction:: soundlab.find_sounds
 ```
 
 ## Looking at a recording

@@ -62,9 +62,9 @@ from typing import Final
 
 import numpy as np
 
-from ._annotations import Annotation, Box
+from sound import Annotation, Box, Sound
+
 from ._snapsettings import SnapSettings
-from ._sound import Sound
 
 _TINY: Final = 1e-30  # power below which the level is taken as nothing
 
@@ -458,7 +458,8 @@ def snapped(
 ) -> Annotation | None:
     """The annotation ``box`` with the edges that :func:`snap` finds.
 
-    Its ``edges`` is ``"snap"``, its ``snap`` the settings used, its
+    Its ``edges`` is ``"snap"``, its ``snap`` the settings used (by name, as
+    :meth:`SnapSettings.as_dict` gives them), its
     ``floor_db`` the level of the background, its ``floor_from`` where that
     was taken from (``"margins"`` when no ``floor_db`` is given, else
     ``floor_from``, such as the ``id`` of the noise it was measured in), and
@@ -474,7 +475,7 @@ def snapped(
         start=edges.start,
         stop=edges.stop,
         edges="snap",
-        snap=settings,
+        snap=settings.as_dict(),
         floor_db=edges.floor_db,
         floor_from="margins" if floor_db is None else floor_from,
         rough=Box(box.start, box.stop, box.low, box.high),
@@ -504,7 +505,7 @@ def split_into(
             stop=e.stop,
             id="",
             edges="split",
-            snap=settings,
+            snap=settings.as_dict(),
             floor_db=e.floor_db,
             floor_from="margins" if floor_db is None else floor_from,
             rough=Box(box.start, box.stop, box.low, box.high),
@@ -547,8 +548,9 @@ def find_again(sound: Sound, annotation: Annotation) -> Edges | None:
     Raises
     ------
     ValueError
-        Its edges were not found in the sound, or it does not keep the
-        rough box or the settings (it was made before they were kept).
+        Its edges were not found in the sound, it does not keep the rough
+        box or the settings (it was made before they were kept), or what it
+        keeps as settings are not settings of a snap.
     """
     if annotation.edges not in ("snap", "split"):
         raise ValueError(
@@ -560,5 +562,6 @@ def find_again(sound: Sound, annotation: Annotation) -> Edges | None:
         )
     rough = annotation.rough
     box = Annotation(rough.start, rough.stop, rough.low, rough.high, annotation.channel)
-    found = split(sound, box, annotation.snap, floor_db=annotation.floor_db)
+    settings = SnapSettings.from_dict(annotation.snap)
+    found = split(sound, box, settings, floor_db=annotation.floor_db)
     return overlapping(found, annotation.start, annotation.stop)

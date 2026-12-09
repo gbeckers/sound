@@ -633,7 +633,7 @@ def test_arrange_files_keeps_apart_what_is_not_simultaneous(make_wav, tmp_path):
 
 
 def test_default_sidecar_path_is_where_all_files_are(tmp_path):
-    from sound._sidecar import default_sidecar_path
+    from sound import default_sidecar_path
 
     a, b = tmp_path / "a" / "x.wav", tmp_path / "b" / "y.wav"
     assert default_sidecar_path([[a]]) == tmp_path / "a" / "x.sound.yaml"

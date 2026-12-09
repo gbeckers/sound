@@ -14,13 +14,9 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from sound import (
-    SnapSettings,
-    read_annotation_file,
-    read_annotations,
-    write_annotations,
-)
+from sound import read_annotation_file, read_annotations, write_annotations
 from soundgui.browser import BrowserWindow, _options
+from soundlab import SnapSettings
 
 RATE = 48000
 SLACK = 0.004 * RATE  # the window, the smoothing and a pixel or two
@@ -103,7 +99,7 @@ def test_a_box_is_looked_in_and_kept_with_its_label(window, wav):
         1,
         "snap",
     )
-    assert kept.snap == SnapSettings()
+    assert kept.snap == SnapSettings().as_dict()
     assert len(kept.id) == 8 and kept.parent == ""
     assert kept.low * RATE == pytest.approx(3000, rel=0.05)
     assert near(kept.start, 0.30) and near(kept.stop, 0.34)
@@ -433,13 +429,14 @@ def test_settings_of_a_recording_are_kept_in_its_file(window, wav):
     assert near(view.selection.start, 0.30) and near(view.selection.stop, 0.34)
     assert form.use_defaults.isEnabled() and "own" in form.whose.text()
     # Kept at once, though nothing is annotated yet.
-    assert read_annotation_file(file_of(wav)).snap == chosen
+    assert read_annotation_file(file_of(wav)).snap == chosen.as_dict()
     key(view, Qt.Key.Key_Return)
     kept = read_annotation_file(file_of(wav))
-    assert kept.snap == chosen and kept.annotations[0].snap == chosen
+    assert kept.snap == chosen.as_dict() == kept.annotations[0].snap
 
     # Setting them is not a change that is undone.
-    assert panel.undo() and read_annotation_file(file_of(wav)).snap == chosen
+    assert panel.undo()
+    assert read_annotation_file(file_of(wav)).snap == chosen.as_dict()
 
     # Back to the defaults: none are kept.
     form.use_defaults.click()
@@ -450,7 +447,7 @@ def test_settings_of_a_recording_are_kept_in_its_file(window, wav):
 
 def test_a_recording_is_opened_with_its_own_settings(app, wav):
     own = SnapSettings(threshold_db=9, dip_db=6, window=256, hop=32)
-    write_annotations(file_of(wav), [], snap=own)
+    write_annotations(file_of(wav), [], snap=own.as_dict())
     window = BrowserWindow(wav)
     panel, form = window.panel, window.panel.snap_form
     assert panel.snap_settings == own == panel.annotator.settings
@@ -458,6 +455,20 @@ def test_a_recording_is_opened_with_its_own_settings(app, wav):
     assert (form.threshold_db.value(), form.dip_db.value()) == (9, 6)
     assert form.window_size.currentData() == 256 and form.hop.currentData() == 32
     assert form.decay_db.text() == "Off"
+    window.close()
+
+
+def test_settings_in_a_file_that_are_not_those_of_a_snap(app, wav):
+    """The file is not read then, and so not written over."""
+    text = '{"format": "sound-annotations", "version": 1, "snap": {"loud": 3}}'
+    file_of(wav).write_text(text)
+    window = BrowserWindow(wav)
+    panel = window.panel
+    assert "Annotations cannot be read" in panel.status.text()
+    assert "not settings of a snap: loud" in panel.status.text()
+    assert panel.annotation_snap is None and panel.snap_settings == SnapSettings()
+    assert not panel.set_annotation_snap(SnapSettings(threshold_db=20))
+    assert file_of(wav).read_text() == text
     window.close()
 
 
@@ -501,7 +512,7 @@ def test_dips_set_in_the_panel_split_what_gaps_do_not(window, wav):
     assert len(parts) == len(TRILL)
     for part, (start, _, _) in zip(parts, TRILL, strict=True):
         assert near(part.start, start)
-    assert all(p.edges == "split" and p.snap.dip_db == 6 for p in parts)
+    assert all(p.edges == "split" and p.snap["dip_db"] == 6 for p in parts)
 
 
 def test_the_window_and_its_step_stay_possible(app):
@@ -559,7 +570,7 @@ def test_settings_for_one_box_leave_the_recording_alone(window, wav):
     key(view, Qt.Key.Key_R, CONTROL)
     parts = read_annotation_file(file_of(wav))
     assert parts.snap is None and len(parts.annotations) == len(TRILL)
-    assert all(p.snap == box_only for p in parts.annotations)
+    assert all(p.snap == box_only.as_dict() for p in parts.annotations)
     # The next box has the recording's settings again.
     assert not form.only_box.isChecked() and form.dip_db.text() == "Off"
     draw(view, 0.27, 0.37, 3000, 5000)
@@ -627,7 +638,9 @@ def test_an_annotation_is_looked_in_again(window, wav):
         frozenset({"other-bird?"}),
         "a note",
     )
-    assert again.edges == "snap" and again.snap == SnapSettings(threshold_db=15)
+    assert (
+        again.edges == "snap" and again.snap == SnapSettings(threshold_db=15).as_dict()
+    )
     assert near(again.start, 0.30) and near(again.stop, 0.34)
     assert "found again" in panel.status.text()
     # One change, to be undone as one.
@@ -680,7 +693,8 @@ def test_looking_again_takes_no_neighbour_into_an_annotation(window, wav):
 
 
 def test_the_background_is_kept_with_each_annotation(window, wav):
-    from sound import Annotation, floor_of, snap
+    from sound import Annotation
+    from soundlab import floor_of, snap
 
     panel = window.panel
     view, annotator = panel.view, panel.annotator
@@ -707,10 +721,17 @@ def test_the_background_is_kept_with_each_annotation(window, wav):
             sound, rough.start, rough.stop, rough.low, rough.high, channel=1
         )
         stretch = Annotation(noise.start, noise.stop, box.low, box.high, 1)
-        assert measured.floor_db == floor_of(sound, stretch, measured.snap)
+        assert measured.floor_db == floor_of(
+            sound, stretch, SnapSettings.from_dict(measured.snap)
+        )
         # With the noise gone, the level kept still finds the same edges.
         panel.remove_annotation(panel.annotations.index(noise))
-        again = snap(sound, box, measured.snap, floor_db=measured.floor_db)
+        again = snap(
+            sound,
+            box,
+            SnapSettings.from_dict(measured.snap),
+            floor_db=measured.floor_db,
+        )
     assert (again.start, again.stop) == (measured.start, measured.stop)
 
     # Moved by hand: no longer found against any background.
@@ -736,7 +757,7 @@ def test_split_parts_keep_the_background(window, wav):
 
 
 def test_every_annotation_is_found_again_from_what_it_keeps(window, wav):
-    from sound import find_again
+    from soundlab import find_again
 
     panel = window.panel
     view, annotator, form = panel.view, panel.annotator, panel.snap_form

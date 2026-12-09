@@ -137,13 +137,15 @@ with open_sound("night.wav") as snd:
 
 Annotations can be parts of others, such as the syllables of a song: give
 them an `id`, a `level` and the `id` of their `parent`, and say how their
-edges were placed. {func}`~sound.snap` finds where a sound starts and stops in
-a rough box, from the power in the box's band and channel, and
-{func}`~sound.split` finds each element of a run, such as a trill:
+edges were placed. Finding edges in the sound is done by `soundlab`, which
+builds on this library: {func}`~soundlab.snap` finds where a sound starts and
+stops in a rough box, from the power in the box's band and channel, and
+{func}`~soundlab.split` finds each element of a run, such as a trill:
 
 ```python
 import dataclasses
-from sound import SnapSettings, find_parent, new_annotation_id, snapped, split_into
+from sound import find_parent, new_annotation_id
+from soundlab import SnapSettings, snapped, split_into
 
 with open_sound("night.wav") as snd:
     found = read_annotations(path)
@@ -164,14 +166,15 @@ with open_sound("night.wav") as snd:
 The file also keeps the settings with which edges are found in that
 recording, chosen for its noise and background. Each annotation whose edges
 were found in the sound keeps all that found them: the settings, all of
-them (`snap`); the level of the background they were found against
+them, by name (`snap`, which this library keeps as it is; `soundlab` knows
+what they mean); the level of the background they were found against
 (`floor_db`, and `floor_from`: `margins` or the `id` of the noise it was
 measured in); and the rough box they were found in (`rough`). So
-{func}`~sound.find_again` finds them again, whatever has changed in the
+{func}`~soundlab.find_again` finds them again, whatever has changed in the
 annotations since, and whatever the defaults are now:
 
 ```python
-from sound import find_again
+from soundlab import find_again
 
 with open_sound("night.wav") as snd:
     for a in read_annotations(path):

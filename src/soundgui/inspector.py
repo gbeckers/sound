@@ -28,8 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from sound._info import Info, describe_path, format_info
-from sound._sidecar import SIDECAR_SUFFIX
+from sound import SIDECAR_SUFFIX, Info, describe_path, format_info
 
 from ._qt import application
 

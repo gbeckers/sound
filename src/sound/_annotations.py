@@ -21,9 +21,11 @@ one line where git or diff compares two versions::
     Say what the file is. A file of a later version than this library knows
     is not read, rather than read wrongly.
 ``snap``
-    The settings with which edges are found in this recording, as
-    :meth:`SnapSettings.as_dict <sound.SnapSettings.as_dict>` gives them: what
-    the annotator chose for its noise and background. Absent: the defaults.
+    The settings with which edges are found in this recording: what the
+    annotator chose for its noise and background. An object of names and
+    values that belongs to the program that finds the edges; this library
+    keeps it as it is and does not say what is in it. Absent: the defaults
+    of that program.
 ``annotations``
     The annotations, in order. Each has these keys, of which only
     ``start_frame`` and ``stop_frame`` are always there; the others are left
@@ -51,12 +53,12 @@ one line where git or diff compares two versions::
         A list of words that say something of it, such as
         ``["overlapped", "shifted"]``.
     ``edges``
-        How its start and stop were placed: ``snap`` (found in the sound, see
-        :func:`sound.snap`), ``split`` (found in the sound as one of a run,
-        see :func:`sound.split`) or ``hand``.
+        How its start and stop were placed: ``snap`` (found in the sound),
+        ``split`` (found in the sound as one of a run) or ``hand``.
     ``snap``
         The settings with which its edges were found, all of them, so that
         they can be found again even when the defaults have changed since.
+        An object of names and values, kept as it is, like that of the file.
     ``floor_db`` and ``floor_from``
         The level of the background, in dB, that its edges were found
         against, and where it was taken from: ``margins`` (of the box drawn)
@@ -64,14 +66,15 @@ one line where git or diff compares two versions::
     ``rough``
         The rough box its edges were found in, as drawn: an object with
         ``start_frame``, ``stop_frame`` and, if it had a band, ``low`` and
-        ``high``. With ``snap`` and ``floor_db`` it finds the same edges
-        again, even when the noise has been moved or taken away since; see
-        :func:`sound.find_again`.
+        ``high``. With ``snap`` and ``floor_db`` the same edges can be found
+        again, even when the noise has been moved or taken away since.
     ``annotator``
         Who made it.
 
 Other keys, of the file or of an annotation, are kept when it is written
-again. For a table, in seconds and hertz, see :func:`annotation_table`; for
+again. Finding edges in a sound is not part of this library: the ``soundlab``
+package does that, and the settings under ``snap`` are its
+``soundlab.SnapSettings``, as its ``as_dict`` gives them. For a table, in seconds and hertz, see :func:`annotation_table`; for
 Raven, :func:`write_raven_selections`.
 
 Several people can annotate one recording each in a file of their own,
@@ -104,7 +107,6 @@ from pathlib import Path
 from typing import Any, Final, NamedTuple
 
 from ._sidecar import SIDECAR_SUFFIX
-from ._snapsettings import SnapSettings
 from ._sound import Sound
 
 ANNOTATIONS_SUFFIX: Final = ".annot.json"
@@ -160,6 +162,36 @@ class Box(NamedTuple):
     high: float | None = None
 
 
+def _settings(where: str, value: Any) -> dict[str, Any] | None:
+    """A copy of the settings ``value``; ValueError if they are not settings.
+
+    Settings are names with values, and what they mean is not looked at.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError(
+            f"{where} must be settings by name (a mapping) or None; got {value!r}"
+        )
+    if any(not isinstance(name, str) for name in value):
+        raise ValueError(f"{where}: the names of settings must be text")
+    return dict(value)
+
+
+def _settings_text(settings: Mapping[str, Any]) -> str:
+    """Settings as ``key=value`` words, for a cell of a table."""
+    words = []
+    for name, value in settings.items():
+        if value is None:
+            said = "none"
+        elif _real(value):
+            said = repr(value)
+        else:
+            said = json.dumps(value, ensure_ascii=False)
+        words.append(f"{name}={said}")
+    return " ".join(words)
+
+
 def _check_place(start: Any, stop: Any, low: Any, high: Any) -> None:
     """ValueError if these are not frames and a band of an annotation."""
     if start < 0 or stop <= start:
@@ -204,14 +236,15 @@ class Annotation:
         How its start and stop were placed: ``""``, ``"snap"``,
         ``"split"`` or ``"hand"``.
     snap :
-        The settings with which its edges were found; ``None`` when they were
-        not found in the sound.
+        The settings with which its edges were found, by name; ``None`` when
+        they were not found in the sound. They belong to the program that
+        found the edges and are kept as they are: a copy of the mapping
+        given, whose values must be ones that JSON holds to be written.
     annotator :
         Who made it.
     floor_db :
         The level of the background, in dB, that its edges were found
-        against (see :attr:`Edges.floor_db <sound.Edges.floor_db>`); ``None``
-        when they were not found in the sound.
+        against; ``None`` when they were not found in the sound.
     floor_from :
         Where that level was taken from: ``"margins"``, or the ``id`` of the
         noise annotation it was measured in.
@@ -233,7 +266,8 @@ class Annotation:
     parent: str = ""
     flags: frozenset[str] = frozenset()
     edges: str = ""
-    snap: SnapSettings | None = None
+    # Not hashed: a mapping is not hashable. Equal annotations still hash alike.
+    snap: Mapping[str, Any] | None = field(default=None, hash=False)
     annotator: str = ""
     floor_db: float | None = None
     floor_from: str = ""
@@ -271,8 +305,7 @@ class Annotation:
                 )
         if self.edges not in EDGES:
             raise ValueError(f"`edges` is one of {sorted(EDGES)}; got {self.edges!r}")
-        if self.snap is not None and not isinstance(self.snap, SnapSettings):
-            raise ValueError(f"`snap` must be SnapSettings or None; got {self.snap!r}")
+        object.__setattr__(self, "snap", _settings("`snap`", self.snap))
         if self.id and self.id == self.parent:
             raise ValueError(f"an annotation is not a part of itself: {self.id!r}")
         _check_place(self.start, self.stop, self.low, self.high)
@@ -297,7 +330,7 @@ class Annotation:
         parent: str = "",
         flags: Iterable[str] = (),
         edges: str = "",
-        snap: SnapSettings | None = None,
+        snap: Mapping[str, Any] | None = None,
         annotator: str = "",
     ) -> Annotation:
         """An annotation of ``sound`` from frames, or seconds, and hertz.
@@ -343,15 +376,19 @@ class AnnotationFile:
     annotations :
         The annotations, in the order of the file.
     snap :
-        The settings with which edges are found in the recording; ``None``:
-        the defaults.
+        The settings with which edges are found in the recording, by name,
+        kept as they are (see :class:`Annotation`); ``None``: the defaults of
+        the program that finds them.
     extra :
         Other keys of the file, kept as they were.
     """
 
     annotations: tuple[Annotation, ...] = ()
-    snap: SnapSettings | None = None
+    snap: Mapping[str, Any] | None = field(default=None, hash=False)
     extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "snap", _settings("`snap`", self.snap))
 
 
 def annotations_path(recording: str | Path, variant: str | None = None) -> Path:
@@ -477,7 +514,6 @@ def _from_json(item: Any) -> Annotation:
     flags = item.get("flags") or []
     if not isinstance(flags, list):
         raise ValueError(f"`flags` must be a list of words; got {flags!r}")
-    snap = item.get("snap")
     return Annotation(
         item["start_frame"],
         item["stop_frame"],
@@ -486,7 +522,7 @@ def _from_json(item: Any) -> Annotation:
         item.get("channel"),
         extra={k: v for k, v in item.items() if k not in _KEYS},
         flags=frozenset(flags),
-        snap=None if snap is None else SnapSettings.from_dict(snap),
+        snap=item.get("snap"),
         floor_db=None if item.get("floor_db") is None else float(item["floor_db"]),
         rough=rough,
         **{name: item.get(name) or "" for name in _STRINGS},
@@ -508,7 +544,7 @@ def _to_json(a: Annotation) -> dict[str, Any]:
     if a.edges:
         item["edges"] = a.edges
     if a.snap is not None:
-        item["snap"] = a.snap.as_dict()
+        item["snap"] = dict(a.snap)
     if a.floor_db is not None:
         item["floor_db"] = float(a.floor_db)
     if a.floor_from:
@@ -564,11 +600,9 @@ def read_annotation_file(path: str | Path) -> AnnotationFile:
     if not isinstance(items, list):
         raise ValueError(f"{path}: `annotations` must be a list")
     try:
-        snap = (
-            None if data.get("snap") is None else SnapSettings.from_dict(data["snap"])
-        )
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"{path}, snap: {e}") from None
+        snap = _settings("`snap`", data.get("snap"))
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
     annotations: list[Annotation] = []
     ids: set[str] = set()
     for number, item in enumerate(items, 1):
@@ -608,7 +642,7 @@ def write_annotations(
     path: str | Path,
     annotations: Iterable[Annotation] | AnnotationFile,
     *,
-    snap: SnapSettings | None = None,
+    snap: Mapping[str, Any] | None = None,
     extra: Mapping[str, Any] | None = None,
 ) -> Path:
     """Write ``annotations`` to the file at ``path``, replacing what is there.
@@ -626,7 +660,7 @@ def write_annotations(
         The annotations, or an :class:`AnnotationFile`, whose ``snap`` and
         ``extra`` are then written unless they are given here too.
     snap :
-        The settings with which edges are found in the recording.
+        The settings with which edges are found in the recording, by name.
     extra :
         Other keys of the file.
 
@@ -638,8 +672,8 @@ def write_annotations(
     Raises
     ------
     ValueError
-        Two annotations have the same ``id``, or a value of ``extra`` is not
-        one that JSON holds. Nothing is written.
+        Two annotations have the same ``id``, or a value of ``extra`` or of
+        settings is not one that JSON holds. Nothing is written.
     """
     path = Path(path)
     if isinstance(annotations, AnnotationFile):
@@ -647,6 +681,7 @@ def write_annotations(
         extra = annotations.extra if extra is None else extra
         annotations = annotations.annotations
     annotations = list(annotations)
+    snap = _settings("`snap`", snap)
     ids = [a.id for a in annotations if a.id]
     if len(ids) != len(set(ids)):
         double = sorted({i for i in ids if ids.count(i) > 1})
@@ -657,7 +692,7 @@ def write_annotations(
         f' "version": {VERSION},',
     ]
     if snap is not None:
-        lines.append(f' "snap": {_dumps(snap.as_dict())},')
+        lines.append(f' "snap": {_dumps(snap)},')
     for name, value in (extra or {}).items():
         if name not in _FILE_KEYS:
             lines.append(f" {_dumps(name)}: {_dumps(value)},")
@@ -697,9 +732,9 @@ def annotation_table(
         recording does not say when it starts), ``channel`` (the name, or
         ``None`` for all), ``label`` and ``note``, and the structure of
         the annotation as it is in the file: ``id``, ``level``, ``parent``,
-        ``flags`` (a sorted tuple), ``edges``, ``snap`` (as
-        :meth:`SnapSettings.as_text <sound.SnapSettings.as_text>` writes it,
-        or ``""``), ``floor_db``, ``floor_from``, ``rough_start_s`` and
+        ``flags`` (a sorted tuple), ``edges``, ``snap`` (the settings as
+        ``name=value`` words, ``none`` for a setting that is not used, or
+        ``""`` without settings), ``floor_db``, ``floor_from``, ``rough_start_s`` and
         ``rough_stop_s`` (the rough box in seconds, or ``None``) and
         ``annotator``. It is what ``pandas.DataFrame`` takes
         as it is.
@@ -730,7 +765,7 @@ def annotation_table(
                 "parent": a.parent,
                 "flags": tuple(sorted(a.flags)),
                 "edges": a.edges,
-                "snap": "" if a.snap is None else a.snap.as_text(),
+                "snap": "" if a.snap is None else _settings_text(a.snap),
                 "floor_db": a.floor_db,
                 "floor_from": a.floor_from,
                 "rough_start_s": None if a.rough is None else a.rough.start / rate,

@@ -52,9 +52,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from sound import arrange_files, load_sidecar, open_sound
-from sound._info import _format_rate, format_duration
-from sound._sidecar import AUDIO_SUFFIXES, expand_files
+from sound import (
+    AUDIO_SUFFIXES,
+    arrange_files,
+    expand_files,
+    format_duration,
+    format_rate,
+    load_sidecar,
+    open_sound,
+)
 
 from ._qt import application
 from .browser import BrowserPanel
@@ -478,7 +484,7 @@ class ExplorerWindow(QMainWindow):
                     cells = [
                         format_duration(sound.nframes / sound.samplerate),
                         str(sound.nchannels),
-                        _format_rate(sound.samplerate),
+                        format_rate(sound.samplerate),
                         start.strftime("%Y-%m-%d %H:%M:%S") if start else "",
                     ]
         except Exception as e:  # anything a broken file can throw

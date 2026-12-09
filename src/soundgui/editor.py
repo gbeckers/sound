@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
@@ -47,16 +48,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from sound import AudioFile, Channel, Segment, Sidecar, load_sidecar, save_sidecar
-from sound._info import describe, format_duration
-from sound._sidecar import (
+from sound import (
     TIMING_CONTIGUOUS,
     TIMING_EMBEDDED,
-    _import_yaml,
-    _strict_loader,
+    AudioFile,
+    Channel,
+    Segment,
+    Sidecar,
     default_sidecar_path,
+    describe,
+    format_duration,
+    load_sidecar,
     relative_file_name,
+    save_sidecar,
     sound_from_sidecar,
+    strict_yaml_loader,
 )
 
 from ._qt import application
@@ -690,9 +696,8 @@ class EditorPanel(QWidget):
         text = self.usermetadata.toPlainText()
         if not text.strip():
             return {}
-        yaml = _import_yaml()
         try:
-            data = yaml.load(text, Loader=_strict_loader())
+            data = yaml.load(text, Loader=strict_yaml_loader())
         except yaml.YAMLError as e:
             raise ValueError(f"Your own fields are not valid YAML: {e}") from None
         if not isinstance(data, dict):
@@ -842,7 +847,6 @@ class EditorPanel(QWidget):
             value = location.get(key, "")
             edit.setText(value if isinstance(value, str) else f"{value:g}")
         if sidecar.usermetadata:
-            yaml = _import_yaml()
             text = yaml.safe_dump(
                 dict(sidecar.usermetadata), sort_keys=False, allow_unicode=True
             )

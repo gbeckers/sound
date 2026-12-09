@@ -100,7 +100,7 @@ quote-style = "double"
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src/sound"]
+files = ["src/sound", "src/soundlab"]
 strict_optional = true
 warn_unused_ignores = true
 warn_redundant_casts = true

@@ -1,7 +1,7 @@
 """The Annotation section of the browser's settings: how edges are found.
 
 Every recording has its own noise and background, so the settings with which
-:func:`sound.snap` and :func:`sound.split` find edges are those of the
+:func:`soundlab.snap` and :func:`soundlab.split` find edges are those of the
 recording: they are kept in its annotations file. A recording that has none
 of its own uses the defaults, which the browser keeps between sessions.
 
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from sound import SnapSettings
+from soundlab import SnapSettings
 
 _WINDOWS = (64, 128, 256, 512, 1024, 2048)
 _HOPS = (4, 8, 16, 32, 64, 128)
@@ -73,7 +73,7 @@ def _choose(combo: QComboBox, value: int) -> None:
 
 
 class SnapForm(QGroupBox):
-    """Widgets for :class:`~sound.SnapSettings`, with whose they are.
+    """Widgets for :class:`~soundlab.SnapSettings`, with whose they are.
 
     :attr:`edited` is emitted with the settings when one is changed,
     :attr:`reset` when the recording is to use the defaults again,

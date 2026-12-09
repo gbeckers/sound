@@ -2,7 +2,7 @@
 
 In annotation mode a box drawn in the spectrogram (Shift and drag) is a
 *rough* box around a sound. Its edges are found in the sound at once (see
-:func:`sound.snap`): the box drawn stays dotted, and the selection shows the
+:func:`soundlab.snap`): the box drawn stays dotted, and the selection shows the
 edges found. They can be dragged where they should be; Enter keeps the
 annotation, with the label, level, flags and channel that are current.
 
@@ -61,15 +61,11 @@ from typing import TYPE_CHECKING, Final
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 
-from sound import (
-    Annotation,
-    Box,
+from sound import Annotation, Box, Sound, find_parent, new_annotation_id
+from soundlab import (
     Edges,
     SnapSettings,
-    Sound,
-    find_parent,
     floor_of,
-    new_annotation_id,
     overlapping,
     snap,
     split,
@@ -659,7 +655,8 @@ class Annotator(QObject):
         floor: tuple[float | None, str] = (None, "")
         rough = None
         if found is not None and (box.start, box.stop) == (found.start, found.stop):
-            edges, settings = "snap", pending.snap
+            edges = "snap"
+            settings = None if pending.snap is None else pending.snap.as_dict()
             floor, rough = (found.floor_db, pending.floor_from), pending.box
         else:
             edges, settings = "hand", None

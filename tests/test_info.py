@@ -5,16 +5,18 @@ import struct
 import pytest
 from conftest import bext_chunk, chunk, ramp, wav_bytes
 
-from sound import AudioFile, SegmentedSound, write_sidecar
-from sound.__main__ import main
-from sound._info import (
+from sound import (
+    AudioFile,
     Info,
+    SegmentedSound,
     describe,
     describe_path,
     format_bytes,
     format_duration,
     format_info,
+    write_sidecar,
 )
+from sound.__main__ import main
 
 pytest.importorskip("yaml")
 

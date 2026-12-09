@@ -1,8 +1,10 @@
-"""The settings with which edges are found in a sound; see :mod:`sound._edges`.
+"""The settings with which edges are found in a sound; see :mod:`soundlab._edges`.
 
-Apart from the finding itself, because annotations hold them too: each says
-with which settings its edges were found, and an annotations file says with
-which the annotator is finding them in that recording.
+Annotations hold them too: each says with which settings its edges were
+found, and an annotations file says with which the annotator is finding them
+in that recording. The ``sound`` library keeps them there by name, as
+:meth:`SnapSettings.as_dict` gives them, without knowing what they mean;
+:meth:`SnapSettings.from_dict` makes them settings again.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ _OPTIONAL: Final = ("decay_db", "dip_db")
 
 @dataclass(frozen=True)
 class SnapSettings:
-    """How :func:`~sound.snap` and :func:`~sound.split` find edges.
+    """How :func:`~soundlab.snap` and :func:`~soundlab.split` find edges.
 
     Parameters
     ----------

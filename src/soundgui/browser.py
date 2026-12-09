@@ -101,17 +101,17 @@ from PySide6.QtWidgets import (
 
 from sound import (
     Annotation,
-    SnapSettings,
     Sound,
     annotations_path,
     file_samplerate,
+    format_duration,
     open_sound,
     raven_selections_path,
     read_annotation_file,
     write_annotations,
     write_raven_selections,
 )
-from sound._info import format_duration
+from soundlab import SnapSettings
 
 from ._annotating import Annotator
 from ._measure import measure, measuring_scan
@@ -2226,6 +2226,15 @@ class SelectionInfo(QLabel):
             self.hide()
 
 
+def _snap_settings(values: Mapping[str, Any]) -> SnapSettings:
+    """The settings that an annotations file keeps by name; ValueError if
+    they are not settings of a snap."""
+    try:
+        return SnapSettings.from_dict(values)
+    except TypeError as e:
+        raise ValueError(str(e)) from None
+
+
 class _Stopped(Exception):
     """Saving was stopped by the user."""
 
@@ -2561,8 +2570,12 @@ class BrowserPanel(QStackedWidget):
         if self.annotations_file is not None and self.annotations_file.exists():
             try:
                 read = read_annotation_file(self.annotations_file)
+                try:
+                    own = None if read.snap is None else _snap_settings(read.snap)
+                except ValueError as e:
+                    raise ValueError(f"{self.annotations_file}, snap: {e}") from None
                 self.annotations = list(read.annotations)
-                self.annotation_snap, self._annotations_extra = read.snap, read.extra
+                self.annotation_snap, self._annotations_extra = own, read.extra
             except (OSError, ValueError) as e:
                 # Not written over then: it is someone's work.
                 self._annotations_error = f"Annotations cannot be read: {e}"
@@ -2598,7 +2611,7 @@ class BrowserPanel(QStackedWidget):
                 write_annotations(
                     file,
                     self.annotations,
-                    snap=settings,
+                    snap=None if settings is None else settings.as_dict(),
                     extra=self._annotations_extra,
                 )
             except (OSError, ValueError) as e:
@@ -2661,7 +2674,11 @@ class BrowserPanel(QStackedWidget):
             write_annotations(
                 self.annotations_file,
                 annotations,
-                snap=self.annotation_snap,
+                snap=(
+                    None
+                    if self.annotation_snap is None
+                    else self.annotation_snap.as_dict()
+                ),
                 extra=self._annotations_extra,
             )
         except (OSError, ValueError) as e:

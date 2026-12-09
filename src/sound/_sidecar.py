@@ -356,7 +356,7 @@ def _import_yaml() -> Any:
     return yaml
 
 
-def _strict_loader() -> Any:
+def strict_yaml_loader() -> Any:
     """A YAML loader without the implicit conversions that corrupt sidecars.
 
     PyYAML follows YAML 1.1, which turns ``14:12:10`` into the integer 51130,
@@ -416,7 +416,7 @@ def load_sidecar(path: str | Path) -> Sidecar:
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     try:
-        data = yaml.load(text, Loader=_strict_loader())
+        data = yaml.load(text, Loader=strict_yaml_loader())
     except yaml.YAMLError as e:
         raise ValueError(f"sidecar {path} is not valid YAML: {e}") from e
     if data is None:
