@@ -2,15 +2,16 @@
 
 A Python library for scientists and nature recordists working with audio recordings.
 
-Field or lab recording sessions can easily be hours or days long and are often cut into multiple audio files by 
+Field or lab recording sessions can easily be hours or days long and are often saved as multiple audio files by 
 recording hardware. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading 
 of potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support 
 but that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated 
 sound levels, location data, and arbitrary notes.
 
-`sound` is a library: it has no windows, and needs only NumPy. Programs that let you look at recordings, listen to 
-them, browse folders of them and describe them without writing Python are in 
-[soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on this library.
+`sound` is designed as a pure Python library and has only minimal dependencies. It provides a Python API and is intended 
+for programmatic use, e.g. in other Python programs, from a Python command line interpreter, or a Jupyter notebook. It 
+contains no graphical user interface (GUI) functionality. Looking for a program that lets you visually explore 
+recordings and describe them without writing Python? Have a look at [soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on this library.
 
 
 > **Status: alpha.** `sound` is in daily use by the author, but names, file formats and behavior can still change 
@@ -145,12 +146,16 @@ python -m sound info recording.wav
 The same pages, with a reference of the Python library, are built as a website
 with Sphinx from the `docs` folder.
 
+## Use of AI in development
+The sound library is developed by Gabriël Beckers. This development often involves the assistance of AI, in which case 
+this is stated in the commit message. Changes to code are only introduced at the request of the human maintainer and 
+commited after inspection of the diffs, manual testing, and approval. The project includes an [AGENTS.md](AGENTS.md) 
+file stating rules for AI assistance.
+
 ## Contributing and feedback
 
-Reports of files that do not open, of things that are unclear, and of what you
-miss are welcome in the
-[issue tracker](https://github.com/gbeckers/sound/issues). It helps to say
-which recorder made the file.
+Reports of files that do not open, of things that are unclear, and of what you miss are welcome in the 
+[issue tracker](https://github.com/gbeckers/sound/issues). It helps to say which recorder made the file.
 
 To work on the code:
 

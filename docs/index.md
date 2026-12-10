@@ -1,16 +1,18 @@
 # sound
 
-A Python library for scientists and nature recordists who work with audio
-recordings: one standard way to read them and what is known about them,
-however long they are and however they are stored.
+A Python library for scientists and nature recordists working with audio recordings.
 
-A night in the forest is easily ten hours and ten gigabytes, often cut into
-several files by the recorder. `sound` treats such a recording as one thing.
-It reads only the part you ask for, so a recording of a night opens as quickly
-as one of a second, and nothing is converted, copied or cached on the way.
-What the audio files leave out or get wrong (the true sample rate, when the
-recording started, what each channel measured) is said in a small text file
-next to them, a sidecar.
+Field or lab recording sessions can easily be hours or days long and are often saved as multiple audio files by 
+recording hardware. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading 
+of potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support 
+but that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated 
+sound levels, location data, and arbitrary notes.
+
+`sound` is designed as a pure Python library and has only minimal dependencies. It provides a Python API and is intended 
+for programmatic use, e.g. in other Python programs, from a Python command line interpreter, or a Jupyter notebook. It 
+contains no graphical user interface (GUI) functionality. Looking for a program that lets you visually explore 
+recordings and describe them without writing Python? Have a look at 
+[soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on this library.
 
 :::{note}
 `sound` is in an early stage. It is in daily use by the author, but names,
@@ -19,9 +21,6 @@ never modified: everything `sound` writes goes into small text files next to
 them.
 :::
 
-`sound` has no windows. To look at recordings and listen to them, to browse
-folders of them, and to describe them without writing Python, there is
-[soundexplorer](https://github.com/gbeckers/soundexplorer), a set of programs built on this library.
 
 ## Where to go
 
