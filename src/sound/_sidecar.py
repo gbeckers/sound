@@ -21,7 +21,8 @@ Schema (version 1)::
 
     samplerate: 47998.7           # Hz; replaces the rate in the file headers
     start: 2025-05-03T04:12:10.250+02:00    # time of frame 0
-    timezone: Europe/Amsterdam    # applied to timestamps without an offset
+    timezone: Europe/Amsterdam    # applied to timestamps without an offset;
+                                  # or a fixed offset such as "+01:00"
     channels:                     # one entry per channel
       - name: left
         scale: 0.0012             # normalized sample × scale = value in unit
@@ -51,7 +52,13 @@ first of these that applies:
 
 Top-level ``start`` is the start of the first segment. A ``start`` is an ISO
 8601 date and time; without an offset it is in ``timezone``. A date alone,
-without a time of day, is refused. Unknown keys raise, so a typo such as
+without a time of day, is refused.
+
+``timezone`` is an IANA name, whose clock follows that zone's changes for
+daylight saving time, or a fixed offset from UTC written ``±HH:MM``, east
+positive (``"+01:00"`` is UTC+1; note that ``Etc/GMT-1`` means the same).
+A fixed offset suits a recorder that keeps its clock unchanged all year. Quote
+it: some YAML readers take an unquoted ``+10:00`` for the number 600. Unknown keys raise, so a typo such as
 ``samplerates`` is not silently ignored.
 """
 
@@ -312,7 +319,10 @@ class Sidecar:
             channels = tuple(_parse_channel(i, c) for i, c in enumerate(channels))
         timezone = data.get("timezone")
         if timezone is not None and not isinstance(timezone, str):
-            raise ValueError(f"`timezone` must be an IANA name; got {timezone!r}")
+            raise ValueError(
+                "`timezone` must be an IANA name or a fixed offset such as "
+                f"'+01:00'; got {timezone!r}"
+            )
         start = data.get("start")
         return cls(
             segments=tuple(
@@ -679,7 +689,8 @@ def write_sidecar(
         The sidecar's fields; see the module documentation. Anything left out
         is not written, so the files' own values apply. ``start`` is a
         ``datetime``, ISO 8601 text or ``numpy.datetime64`` (see
-        :data:`DateTimeLike`); without an offset it is in ``timezone``.
+        :data:`DateTimeLike`); without an offset it is in ``timezone``,
+        which is an IANA name or a fixed offset such as ``"+01:00"``.
 
     Returns
     -------

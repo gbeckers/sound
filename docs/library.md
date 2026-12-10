@@ -98,10 +98,12 @@ The time zone only decides how a time is written: with `timezone:
 Europe/Amsterdam`, the frame an hour after 02:30 CEST on the night the clocks go
 back is 02:30 CET. Times that a recorder embeds in its files are read the same
 way, as on a clock that follows the zone's changes. Many recorders do not change
-their clock for daylight saving time. For a recording made with one of those
-across a change, do not give a `timezone` that has the changes. Leave
-`timezone` out, so that the recorder's times are read as UTC, or give the
-starts with an explicit offset.
+their clock for daylight saving time. For a recording made with one of those,
+give the sidecar the offset that the recorder's clock keeps instead of a zone
+name, for example `timezone: "+01:00"` for a clock set to Central European
+winter time all year. An offset is written as in ISO 8601, east of Greenwich
+positive, and is best quoted in YAML.
+
 {meth}`~sound.Sound.read_strided_frames` reads windows at regular distances,
 which is what a spectrogram of a long recording needs.
 

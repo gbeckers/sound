@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -45,19 +46,35 @@ _DESCRIPTIVE_FIELDS = (
 )
 
 
+_FIXED_OFFSET = re.compile(r"([+-])(\d{2}):(\d{2})")
+
+
 def as_tzinfo(timezone: dt.tzinfo | str | None) -> dt.tzinfo:
-    """Turn an IANA name or ``None`` (UTC) into a ``tzinfo``."""
+    """Turn a time zone as text, or ``None`` (UTC), into a ``tzinfo``.
+
+    Text is an IANA name such as ``"Europe/Amsterdam"``, which follows that
+    zone's changes of the clocks, or a fixed offset from UTC written
+    ``±HH:MM`` as in ISO 8601, east positive: ``"+01:00"`` is one hour ahead
+    of UTC all year. Any offset under 24 hours is accepted.
+    """
     if timezone is None:
         return dt.UTC
     if isinstance(timezone, dt.tzinfo):
         return timezone
-    try:
-        return ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError) as e:
-        raise ValueError(
-            f"unknown timezone {timezone!r}; expected an IANA name "
-            f"like 'Europe/Amsterdam' or 'UTC'"
-        ) from e
+    if isinstance(timezone, str) and (match := _FIXED_OFFSET.fullmatch(timezone)):
+        sign, hours, minutes = match.groups()
+        if int(hours) < 24 and int(minutes) < 60:
+            offset = dt.timedelta(hours=int(hours), minutes=int(minutes))
+            return dt.timezone(-offset if sign == "-" else offset)
+    else:
+        try:
+            return ZoneInfo(timezone)
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            pass
+    raise ValueError(
+        f"unknown timezone {timezone!r}; expected an IANA name like "
+        f"'Europe/Amsterdam' or 'UTC', or a fixed offset from UTC like '+01:00'"
+    )
 
 
 def _embedded_start(
@@ -108,8 +125,11 @@ class AudioFile(Sound):
         8601 text or ``numpy.datetime64`` (see :data:`~sound.DateTimeLike`).
         A value without an offset or zone is interpreted in ``timezone``.
     timezone :
-        ``tzinfo`` or IANA name applied to naive timestamps, which is what
-        audio files contain. Defaults to UTC.
+        Applied to naive timestamps, which is what audio files contain: a
+        ``tzinfo``, an IANA name such as ``"Europe/Amsterdam"``, or a fixed
+        offset from UTC such as ``"+01:00"`` (east positive). Defaults to
+        UTC. Use a fixed offset for a recorder whose clock does not change
+        for daylight saving time.
     channels :
         One :class:`~sound.Channel` or name per channel. By default the
         names of the tracks in the file's iXML chunk, if it names as many

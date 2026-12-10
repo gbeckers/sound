@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import numpy as np
 import pytest
+import yaml
 from conftest import bext_chunk, ramp
 
 from sound import (
@@ -21,6 +22,7 @@ from sound import (
     save_sidecar,
     write_sidecar,
 )
+from sound.audiofile._audioreader import as_tzinfo
 
 CEST = timezone(timedelta(hours=2))
 
@@ -442,6 +444,61 @@ def test_embedded_times_across_a_change_of_the_clocks_count_elapsed_time(
             2025, 10, 26, 2, 30, tzinfo=UTC
         )
         assert b.sources["start_datetime"] == "bext"  # placed where it says
+
+
+@pytest.mark.parametrize(
+    ("text", "offset"),
+    [
+        ("+01:00", timedelta(hours=1)),
+        ("-05:30", -timedelta(hours=5, minutes=30)),
+        ("+05:45", timedelta(hours=5, minutes=45)),
+        ("+00:00", timedelta(0)),
+        ("-00:00", timedelta(0)),
+        ("+23:59", timedelta(hours=23, minutes=59)),
+    ],
+)
+def test_a_fixed_offset_is_a_timezone(text, offset):
+    tz = as_tzinfo(text)
+    assert tz.utcoffset(datetime(2025, 1, 1)) == offset
+    assert tz.utcoffset(datetime(2025, 7, 1)) == offset  # the same all year
+
+
+@pytest.mark.parametrize(
+    "text", ["UTC+1", "GMT+01:00", "+0100", "+01", "+1:00", "01:00", "+24:00", "+01:60"]
+)
+def test_other_forms_of_offset_are_refused(text):
+    with pytest.raises(ValueError, match=r"IANA name .* fixed offset"):
+        as_tzinfo(text)
+    with pytest.raises(ValueError, match="unknown timezone"):
+        Sidecar((Segment(("a.wav",)),), timezone=text)
+
+
+def test_a_fixed_offset_places_files_by_the_recorders_clock(make_wav, tmp_path):
+    # The same files as across the change of 2025-10-26, from a recorder that
+    # keeps CET all year: 01:30 and 03:30 on its clock are two hours apart.
+    make_wav("a.wav", ramp(1000), 1000, extra=bext_chunk("2025-10-26", "01:30:00"))
+    make_wav("b.wav", ramp(1000), 1000, extra=bext_chunk("2025-10-26", "03:30:00"))
+    path = write(
+        tmp_path,
+        "sound: 1\nsegments: [a.wav, b.wav]\ntiming: embedded\nfill: 0\n"
+        "timezone: +01:00\n",  # unquoted, as people will write it
+    )
+    with open_sound(path) as snd:
+        assert snd.offsets == (0, 2 * 3600 * 1000)
+        assert snd.start_datetime == datetime(2025, 10, 26, 0, 30, tzinfo=UTC)
+        # A time without an offset is read at the fixed offset too.
+        assert snd.frame_at("2025-10-26T03:30:00") == 2 * 3600 * 1000
+
+
+@pytest.mark.parametrize("offset", ["+01:00", "+10:00", "-12:00"])
+def test_a_fixed_offset_survives_writing_and_reading(make_wav, offset):
+    wav = make_wav("rec.wav", ramp(100))
+    path = write_sidecar(wav, start="2025-06-01T12:00:00", timezone=offset)
+    assert load_sidecar(path).timezone == offset
+    assert yaml.safe_load(path.read_text())["timezone"] == offset  # quoted if need be
+    assert open_sound(wav).start_datetime.utcoffset() == as_tzinfo(offset).utcoffset(
+        None
+    )
 
 
 def test_write_sidecar_does_not_overwrite_unless_asked(make_wav):
