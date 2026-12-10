@@ -117,6 +117,20 @@ def test_start_override(make_wav):
     assert naive.start_datetime == when
 
 
+def test_start_override_in_other_forms(make_wav):
+    path = make_wav("a.wav", ramp(10))
+    when = datetime(2025, 6, 1, 10, tzinfo=UTC)
+    for start, timezone in (
+        ("2025-06-01T12:00:00+02:00", None),
+        ("2025-06-01T12:00:00", "Europe/Amsterdam"),
+        (np.datetime64("2025-06-01T10:00:00"), None),
+    ):
+        af = AudioFile(path, start_datetime=start, timezone=timezone)
+        assert af.start_datetime == when and type(af.start_datetime) is datetime
+    with pytest.raises(ValueError, match="time of day"):
+        AudioFile(path, start_datetime="2025-06-01")
+
+
 def test_no_embedded_time_means_no_start(make_wav):
     listinfo = chunk(b"LIST", b"INFO" + chunk(b"ICRD", b"2025-05-03\x00"))
     af = AudioFile(make_wav("a.wav", ramp(10), extra=listinfo))

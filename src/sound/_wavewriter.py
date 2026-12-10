@@ -31,6 +31,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 
 from ._channels import ChannelSelector, normalize_channels
+from ._datetimes import seconds_between
 from ._sidecar import (
     _METADATA_TYPES,
     SIDECAR_SUFFIX,
@@ -366,7 +367,7 @@ def _what_is_lost(
         same = (
             got is not None
             and got.utcoffset() == start.utcoffset()
-            and abs((got - start).total_seconds()) <= 1 / written.samplerate
+            and abs(seconds_between(start, got)) <= 1 / written.samplerate
         )
         if not same:
             lost["start"] = start

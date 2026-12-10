@@ -360,6 +360,90 @@ def test_write_sidecar_overrides_samplerate(make_wav):
     assert snd.samplerate == 47998.7 and snd.nominal_samplerate == 48000.0
 
 
+@pytest.mark.parametrize(
+    "start",
+    [
+        datetime(2026, 12, 10, 19, 49),
+        "2026-12-10T19:49:00",
+        "2026-12-10 19:49",
+        np.datetime64("2026-12-10T19:49:00"),
+        np.datetime64("2026-12-10T19:49:00.000000000", "ns"),
+    ],
+)
+def test_write_sidecar_takes_start_in_every_form(make_wav, start):
+    wav = make_wav("rec.wav", ramp(100))
+    path = write_sidecar(wav, start=start, timezone="Europe/Amsterdam")
+    assert "start: '2026-12-10T19:49:00'" in path.read_text()
+    assert load_sidecar(path).start == datetime(2026, 12, 10, 19, 49)
+    # Without an offset it is in the sidecar's timezone, CET in December.
+    snd = open_sound(wav)
+    assert snd.start_datetime == datetime(2026, 12, 10, 18, 49, tzinfo=UTC)
+
+
+def test_write_sidecar_keeps_the_offset_of_a_start_text(make_wav):
+    wav = make_wav("rec.wav", ramp(100))
+    path = write_sidecar(wav, start="2026-12-10T19:49:00.250+01:00")
+    assert "start: '2026-12-10T19:49:00.250000+01:00'" in path.read_text()
+    assert open_sound(wav).start_datetime == datetime(
+        2026, 12, 10, 18, 49, 0, 250000, tzinfo=UTC
+    )
+
+
+def test_segment_and_sidecar_turn_start_into_a_datetime():
+    segment = Segment(("a.wav",), "2026-12-10T19:49:00+01:00")
+    assert segment.start == datetime(2026, 12, 10, 18, 49, tzinfo=UTC)
+    assert type(segment.start) is datetime
+    sidecar = Sidecar((Segment(("a.wav",)),), start=np.datetime64("2026-12-10T19:49"))
+    assert sidecar.start == datetime(2026, 12, 10, 19, 49)
+
+
+@pytest.mark.parametrize("start", ["2026-12-10", np.datetime64("2026-12-10")])
+def test_write_sidecar_refuses_a_date_without_a_time(make_wav, start):
+    wav = make_wav("rec.wav", ramp(100))
+    with pytest.raises(ValueError, match="time of day"):
+        write_sidecar(wav, start=start)
+    assert not wav.with_name("rec.sound.yaml").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sound: 1\nsegments: [rec.wav]\nstart: 2026-12-10\n",
+        "sound: 1\nsegments: [{files: rec.wav, start: '2026-12-10'}]\n",
+    ],
+)
+def test_a_sidecar_with_a_date_alone_as_start_is_refused(tmp_path, text):
+    with pytest.raises(ValueError, match="time of day"):
+        load_sidecar(write(tmp_path, text))
+
+
+def test_a_sidecar_with_a_start_that_is_no_time_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="ISO 8601"):
+        load_sidecar(write(tmp_path, "sound: 1\nsegments: [rec.wav]\nstart: 12\n"))
+
+
+def test_embedded_times_across_a_change_of_the_clocks_count_elapsed_time(
+    make_wav, tmp_path
+):
+    # Amsterdam, 2025-10-26: the clocks go back from 03:00 CEST to 02:00 CET.
+    # 01:30 CEST is 23:30 UTC and 03:30 CET is 02:30 UTC: three hours apart,
+    # though the clocks say two.
+    make_wav("a.wav", ramp(1000), 1000, extra=bext_chunk("2025-10-26", "01:30:00"))
+    make_wav("b.wav", ramp(1000), 1000, extra=bext_chunk("2025-10-26", "03:30:00"))
+    path = write(
+        tmp_path,
+        "sound: 1\nsegments: [a.wav, b.wav]\ntiming: embedded\nfill: 0\n"
+        "timezone: Europe/Amsterdam\n",
+    )
+    with open_sound(path) as snd:
+        assert snd.offsets == (0, 3 * 3600 * 1000)
+        b = snd.children[1]
+        assert b.start_datetime.astimezone(UTC) == datetime(
+            2025, 10, 26, 2, 30, tzinfo=UTC
+        )
+        assert b.sources["start_datetime"] == "bext"  # placed where it says
+
+
 def test_write_sidecar_does_not_overwrite_unless_asked(make_wav):
     wav = make_wav("rec.wav", ramp(100))
     path = write_sidecar(wav, samplerate=47998.7)

@@ -10,7 +10,9 @@ frame index, and seconds or datetimes are converted at the API edge.
 the nominal one from a file header. ``start_datetime`` is a tz-aware
 :class:`~datetime.datetime` or ``None``; its microsecond resolution limits only
 how precisely the anchor is stated, because no internal arithmetic goes through
-datetimes.
+datetimes. Between a frame and a time, elapsed time is counted in UTC: the zone
+of ``start_datetime`` only decides how a time is written, so a change of the
+clocks for daylight saving time during a recording does not shift its frames.
 
 A subclass passes its invariants to :meth:`Sound.__init__` and implements one
 method, :meth:`Sound._read`. Everything else is written once here, so bounds
@@ -32,6 +34,13 @@ from typing import Any, Self
 import numpy as np
 
 from ._channels import ChannelSelector, normalize_channels
+from ._datetimes import (
+    DateTimeLike,
+    add_seconds,
+    as_datetime,
+    as_seconds,
+    seconds_between,
+)
 
 _ONE_SECOND = timedelta(seconds=1)
 
@@ -82,7 +91,9 @@ class Sound(ABC):
     dtype :
         Dtype of the arrays that reads return.
     start_datetime :
-        Wall-clock time of frame 0. Must be tz-aware when given.
+        Wall-clock time of frame 0, as a ``datetime``, ISO 8601 text or
+        ``numpy.datetime64`` (see :data:`DateTimeLike`). It must say its time
+        zone or offset, e.g. ``"2025-05-03T04:12:10+02:00"``.
     channels :
         One :class:`Channel` (or just a name) per channel. Defaults to
         ``ch0``, ``ch1``, ….
@@ -97,7 +108,7 @@ class Sound(ABC):
         nframes: int,
         nchannels: int,
         dtype: np.dtype | str,
-        start_datetime: datetime | None = None,
+        start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:
@@ -124,7 +135,7 @@ class Sound(ABC):
     def _set_description(
         self,
         *,
-        start_datetime: datetime | None = None,
+        start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:
@@ -135,9 +146,13 @@ class Sound(ABC):
         only after the files have been opened.
         """
         if start_datetime is not None:
-            if start_datetime.tzinfo is None:
-                raise ValueError("start_datetime must be tz-aware")
-            self._start_datetime = start_datetime
+            start = as_datetime(start_datetime, "start_datetime")
+            if start.tzinfo is None:
+                raise ValueError(
+                    "start_datetime must be tz-aware: give its offset or zone, "
+                    f"e.g. '{start.isoformat()}+00:00'; got {start_datetime!r}"
+                )
+            self._start_datetime = start
         if channels is not None:
             self._channels = _as_channels(channels, self._nchannels)
         if metadata is not None:
@@ -218,15 +233,46 @@ class Sound(ABC):
             return None
         return self.datetime_at(self._nframes)
 
-    def frame_at(self, when: datetime) -> int:
-        """Index of the frame nearest to ``when``; may lie outside the Sound."""
-        if when.tzinfo is None:
-            raise ValueError("`when` must be tz-aware")
-        return round((when - self._anchor()) / _ONE_SECOND * self._samplerate)
+    def frame_at(self, when: DateTimeLike) -> int:
+        """Index of the frame nearest to ``when``; may lie outside the Sound.
+
+        ``when`` is a ``datetime`` (``pandas.Timestamp`` included), ISO 8601
+        text such as ``"2025-05-03T04:12:10"``, or a ``numpy.datetime64``.
+        Finer than a microsecond is rounded to the nearest microsecond.
+
+        Elapsed time is counted in UTC, so a change of the clocks between
+        :attr:`start_datetime` and ``when`` does not shift the result. A time
+        without an offset or zone is taken to be on the clock of
+        :attr:`start_datetime`, i.e. in its ``tzinfo``. Where that is a zone
+        with daylight saving time, a time in the hour that occurs twice when
+        the clocks go back is the first of the two (``fold=0``), and a time in
+        the hour that is skipped when they go forward is placed with the
+        offset from before the change. Beware: pandas turns a column of times
+        with a zone into ``datetime64`` values in UTC without a zone
+        (``.values``, ``.to_numpy()``); give those with their zone, e.g. as
+        ``Timestamp`` objects, or the result is off by the UTC offset.
+
+        Raises
+        ------
+        ValueError
+            The Sound has no :attr:`start_datetime`, or ``when`` is not a
+            valid time.
+        TypeError
+            ``when`` is none of the accepted forms.
+        """
+        anchor = self._anchor()
+        moment = as_datetime(when, "when")
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=anchor.tzinfo)
+        return round(seconds_between(anchor, moment) * self._samplerate)
 
     def datetime_at(self, frame: int) -> datetime:
-        """Wall-clock time of ``frame``, to microsecond resolution."""
-        return self._anchor() + timedelta(seconds=frame / self._samplerate)
+        """Wall-clock time of ``frame``, to microsecond resolution.
+
+        It is in the zone of :attr:`start_datetime`: across a change of the
+        clocks for daylight saving time it is written with the new offset.
+        """
+        return add_seconds(self._anchor(), frame / self._samplerate)
 
     def _anchor(self) -> datetime:
         if self._start_datetime is None:
@@ -269,18 +315,26 @@ class Sound(ABC):
 
     def read_at(
         self,
-        when: datetime,
-        duration: float | timedelta,
+        when: DateTimeLike,
+        duration: float | timedelta | np.timedelta64,
         channels: ChannelSelector = None,
     ) -> np.ndarray:
-        """Read ``duration`` (seconds or timedelta) starting at ``when``.
+        """Read ``duration`` starting at ``when``.
 
-        Both are rounded to the nearest frame. Raises ``ValueError`` if the
-        Sound has no ``start_datetime``, ``when`` is naive, or the window is
-        not inside the Sound.
+        ``when`` is taken as by :meth:`frame_at`: a time without an offset or
+        zone is on the clock of :attr:`start_datetime`. ``duration`` is in
+        seconds, or a ``timedelta`` (``pandas.Timedelta`` included) or
+        ``numpy.timedelta64``. Both are rounded to the nearest frame.
+
+        Raises
+        ------
+        ValueError
+            The Sound has no ``start_datetime``, ``when`` or ``duration`` is
+            not valid, or the window is not inside the Sound.
+        TypeError
+            ``when`` or ``duration`` is none of the accepted forms.
         """
-        if isinstance(duration, timedelta):
-            duration = duration / _ONE_SECOND
+        duration = as_seconds(duration, "duration")
         if duration < 0:
             raise ValueError(f"duration must be non-negative; got {duration}")
         return self.read_frames(

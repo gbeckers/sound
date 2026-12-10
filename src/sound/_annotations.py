@@ -102,10 +102,10 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
+from ._datetimes import add_seconds
 from ._sidecar import SIDECAR_SUFFIX
 from ._sound import Sound
 
@@ -755,8 +755,8 @@ def annotation_table(
                 "duration_s": stop - start,
                 "low_hz": 0.0 if a.low is None else a.low * rate,
                 "high_hz": rate / 2 if a.high is None else a.high * rate,
-                "start_datetime": when and when + timedelta(seconds=start),
-                "stop_datetime": when and when + timedelta(seconds=stop),
+                "start_datetime": when and add_seconds(when, start),
+                "stop_datetime": when and add_seconds(when, stop),
                 "channel": channel,
                 "label": a.label,
                 "note": a.note,

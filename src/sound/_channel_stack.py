@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import bisect
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from typing import Any
 
 import numpy as np
 
+from ._datetimes import DateTimeLike
 from ._sound import Channel, Sound
 
 
@@ -26,7 +26,8 @@ class ChannelStackSound(Sound):
         Sounds that cover the same time span. All must share ``samplerate``,
         ``nframes`` and ``dtype``.
     start_datetime :
-        Time of frame 0. By default the first child's. The other children's
+        Time of frame 0, with its zone or offset; as for :class:`Sound`. By
+        default the first child's. The other children's
         timestamps are not compared with it: recorders that write one file per
         channel often stamp them a moment apart.
     channels :
@@ -44,7 +45,7 @@ class ChannelStackSound(Sound):
         self,
         children: Sequence[Sound],
         *,
-        start_datetime: datetime | None = None,
+        start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:

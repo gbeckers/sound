@@ -49,8 +49,10 @@ first of these that applies:
 2. with ``timing: embedded``, the timestamp embedded in its first file;
 3. otherwise it directly follows the previous segment.
 
-Top-level ``start`` is the start of the first segment. Unknown keys raise, so
-a typo such as ``samplerates`` is not silently ignored.
+Top-level ``start`` is the start of the first segment. A ``start`` is an ISO
+8601 date and time; without an offset it is in ``timezone``. A date alone,
+without a time of day, is refused. Unknown keys raise, so a typo such as
+``samplerates`` is not silently ignored.
 """
 
 from __future__ import annotations
@@ -68,6 +70,13 @@ from typing import Any, Final
 import yaml
 
 from ._channel_stack import ChannelStackSound
+from ._datetimes import (
+    DateTimeLike,
+    add_seconds,
+    as_datetime,
+    in_utc,
+    seconds_between,
+)
 from ._segmented import SegmentedSound
 from ._sound import Channel, Sound
 from .audiofile._audioreader import AudioFile, as_tzinfo
@@ -128,23 +137,31 @@ def _check_keys(where: str, data: Mapping[str, Any], allowed: Sequence[str]) -> 
 
 
 def _parse_datetime(where: str, value: Any) -> dt.datetime:
-    if isinstance(value, dt.datetime):
-        return value
-    if isinstance(value, str):
-        with suppress(ValueError):
-            return dt.datetime.fromisoformat(value)
-    raise ValueError(
-        f"`{where}` must be an ISO 8601 date and time such as "
-        f"2025-05-03T04:12:10+02:00; got {value!r}"
-    )
+    """A start time from a sidecar's data, with :class:`ValueError` for any fault."""
+    try:
+        return as_datetime(value, where)
+    except TypeError:
+        raise ValueError(
+            f"`{where}` must be an ISO 8601 date and time such as "
+            f"2025-05-03T04:12:10+02:00; got {value!r}"
+        ) from None
 
 
 @dataclass(frozen=True)
 class Segment:
-    """Simultaneous files and, optionally, when they start."""
+    """Simultaneous files and, optionally, when they start.
+
+    ``start`` may also be given as ISO 8601 text or a ``numpy.datetime64``
+    (see :data:`~sound.DateTimeLike`); it is kept as a ``datetime``, naive if
+    it has no offset or zone.
+    """
 
     files: tuple[str, ...]
     start: dt.datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.start is not None:
+            object.__setattr__(self, "start", as_datetime(self.start, "start"))
 
     @classmethod
     def _from_item(cls, i: int, item: Any) -> Segment:
@@ -211,9 +228,10 @@ class Sidecar:
     """A parsed and validated sidecar.
 
     Build one from YAML with :func:`load_sidecar`, from a plain mapping with
-    :meth:`from_dict`, or directly. Timestamps without a UTC offset are
-    interpreted in ``timezone`` (UTC if that is ``None``) when the recording
-    is opened.
+    :meth:`from_dict`, or directly. ``start`` may also be given as ISO 8601
+    text or a ``numpy.datetime64`` (see :data:`~sound.DateTimeLike`), and is
+    kept as a ``datetime``. Timestamps without a UTC offset are interpreted in
+    ``timezone`` (UTC if that is ``None``) when the recording is opened.
     """
 
     segments: tuple[Segment, ...]
@@ -227,6 +245,8 @@ class Sidecar:
     usermetadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if self.start is not None:
+            object.__setattr__(self, "start", as_datetime(self.start, "start"))
         if not self.segments:
             raise ValueError("a sidecar needs at least one segment")
         if self.timing not in (TIMING_CONTIGUOUS, TIMING_EMBEDDED):
@@ -625,7 +645,7 @@ def write_sidecar(
     timing: str = TIMING_CONTIGUOUS,
     fill: float | None = None,
     samplerate: float | None = None,
-    start: dt.datetime | None = None,
+    start: DateTimeLike | None = None,
     timezone: str | None = None,
     channels: Sequence[Channel | str] | None = None,
     metadata: Mapping[str, Any] | None = None,
@@ -657,7 +677,9 @@ def write_sidecar(
         any comments and hand edits in the existing file.
     timing, fill, samplerate, start, timezone, channels, metadata, usermetadata :
         The sidecar's fields; see the module documentation. Anything left out
-        is not written, so the files' own values apply.
+        is not written, so the files' own values apply. ``start`` is a
+        ``datetime``, ISO 8601 text or ``numpy.datetime64`` (see
+        :data:`DateTimeLike`); without an offset it is in ``timezone``.
 
     Returns
     -------
@@ -699,7 +721,7 @@ def write_sidecar(
         timing=timing,
         fill=fill,
         samplerate=samplerate,
-        start=start,
+        start=None if start is None else as_datetime(start, "start"),
         timezone=timezone,
         channels=(
             None
@@ -809,7 +831,7 @@ def sound_from_sidecar(
                     f"segments[{i}] has a start time but the recording has "
                     f"none; add a top-level `start`"
                 )
-            offset = round((start - anchor) / dt.timedelta(seconds=1) * samplerate)
+            offset = round(seconds_between(anchor, start) * samplerate)
             if offset < previous_end:
                 raise ValueError(
                     f"segments[{i}] ({sidecar.segments[i].files[0]}) starts "
@@ -840,13 +862,13 @@ def sound_from_sidecar(
         # which is not necessarily what its file says.
         for segment_sound, offset in zip(segments, offsets, strict=True):
             placed = (
-                None
-                if anchor is None
-                else anchor + dt.timedelta(seconds=offset / samplerate)
+                None if anchor is None else add_seconds(anchor, offset / samplerate)
             )
-            if isinstance(segment_sound, AudioFile) and (
-                placed != segment_sound.start_datetime
-            ):
+            own = segment_sound.start_datetime
+            moved = (placed is None) != (own is None) or (
+                placed is not None and own is not None and in_utc(placed) != in_utc(own)
+            )
+            if isinstance(segment_sound, AudioFile) and moved:
                 segment_sound.sources = {
                     **segment_sound.sources,
                     "start_datetime": "sidecar",

@@ -145,8 +145,10 @@ def test_read_at(snd, data):
     )
     with pytest.raises(ValueError, match="outside"):
         snd.read_at(T0 - timedelta(seconds=1), 0.0001)
-    with pytest.raises(ValueError, match="tz-aware"):
-        snd.read_at(datetime(2025, 5, 3, 4), 0.0001)
+    # A time without a zone is on the recording's clock, here UTC.
+    np.testing.assert_array_equal(
+        snd.read_at(when.replace(tzinfo=None), 3 / 47998.7), data[5:8]
+    )
 
 
 def test_time_methods_need_an_anchor(data):

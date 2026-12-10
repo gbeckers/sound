@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 
+from .._datetimes import DateTimeLike, as_datetime
 from .._sound import Channel, Sound
 from ._audioreaderpcm import (
     NativePCMReader,
@@ -103,8 +104,9 @@ class AudioFile(Sound):
     samplerate :
         Overrides the rate in the file header, e.g. with a measured value.
     start_datetime :
-        Overrides the embedded time of the first frame. A naive value is
-        interpreted in ``timezone``.
+        Overrides the embedded time of the first frame: a ``datetime``, ISO
+        8601 text or ``numpy.datetime64`` (see :data:`~sound.DateTimeLike`).
+        A value without an offset or zone is interpreted in ``timezone``.
     timezone :
         ``tzinfo`` or IANA name applied to naive timestamps, which is what
         audio files contain. Defaults to UTC.
@@ -132,7 +134,7 @@ class AudioFile(Sound):
         *,
         dtype: str = "float32",
         samplerate: float | None = None,
-        start_datetime: dt.datetime | None = None,
+        start_datetime: DateTimeLike | None = None,
         timezone: dt.tzinfo | str | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
@@ -191,16 +193,16 @@ class AudioFile(Sound):
         sources = {"samplerate": samplerate_source}
         if samplerate is not None:
             sources["samplerate"] = "override"
+        start: dt.datetime | None
         if start_datetime is not None:
+            start = as_datetime(start_datetime, "start_datetime")
             sources["start_datetime"] = "override"
         else:
-            start_datetime, source = _embedded_start(
-                self._embedded, self._nominal_samplerate
-            )
+            start, source = _embedded_start(self._embedded, self._nominal_samplerate)
             if source is not None:
                 sources["start_datetime"] = source
-        if start_datetime is not None and start_datetime.tzinfo is None:
-            start_datetime = start_datetime.replace(tzinfo=tz)
+        if start is not None and start.tzinfo is None:
+            start = start.replace(tzinfo=tz)
         names = self._embedded.track_names
         if channels is not None:
             sources["channels"] = "override"
@@ -226,7 +228,7 @@ class AudioFile(Sound):
             nframes=reader.nframes,
             nchannels=reader.nchannels,
             dtype=reader.dtype,
-            start_datetime=start_datetime,
+            start_datetime=start,
             channels=channels,
             metadata=descriptive,
         )

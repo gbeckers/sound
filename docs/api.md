@@ -28,6 +28,8 @@ Everything here is imported from `sound`, for example
 .. autoclass:: sound.ChannelStackSound
    :members:
    :show-inheritance:
+
+.. autodata:: sound.DateTimeLike
 ```
 
 ## What a recording is made of

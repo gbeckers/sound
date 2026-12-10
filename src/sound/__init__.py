@@ -19,6 +19,7 @@ from ._annotations import (
     write_raven_selections,
 )
 from ._channel_stack import ChannelStackSound
+from ._datetimes import DateTimeLike
 from ._info import (
     Info,
     describe,
@@ -68,6 +69,7 @@ __all__ = [
     "Box",
     "Channel",
     "ChannelStackSound",
+    "DateTimeLike",
     "Extent",
     "Info",
     "Segment",

@@ -71,7 +71,37 @@ and `sound` does not cut it off.
 
 A recording that knows when it started can be read by the clock with
 {meth}`~sound.Sound.read_at`, and {meth}`~sound.Sound.frame_at` and
-{meth}`~sound.Sound.datetime_at` translate between frames and times.
+{meth}`~sound.Sound.datetime_at` translate between frames and times:
+
+```python
+with open_sound("night.sound.yaml") as snd:
+    dawn = snd.read_at("2025-05-03T05:41:00", 30)  # 30 seconds from 05:41
+    # With `timezone: Europe/Amsterdam` in the sidecar, this is the same moment:
+    frame = snd.frame_at("2025-05-03T03:41:00Z")
+```
+
+A time can be a `datetime`, a `pandas.Timestamp`, ISO 8601 text or a
+`numpy.datetime64`, and the same goes for the start times you give a
+recording or a sidecar. A time without an offset, such as `"05:41"` above, is
+on the clock of the recording: in the time zone of its `start_datetime`. A
+date alone, without a time of day, is refused.
+
+Pandas gives the times of a column with a time zone as `datetime64` values in
+UTC without a zone when you turn it into NumPy (`.values`, `.to_numpy()`).
+Read by the clock of a recording elsewhere, those are off by the UTC offset.
+Give such times as `Timestamp` objects, which keep their zone, or with an
+explicit offset.
+
+Between frames and times, `sound` counts elapsed time, so a change of the
+clocks for daylight saving time during a recording does not move its frames.
+The time zone only decides how a time is written: with `timezone:
+Europe/Amsterdam`, the frame an hour after 02:30 CEST on the night the clocks go
+back is 02:30 CET. Times that a recorder embeds in its files are read the same
+way, as on a clock that follows the zone's changes. Many recorders do not change
+their clock for daylight saving time. For a recording made with one of those
+across a change, do not give a `timezone` that has the changes. Leave
+`timezone` out, so that the recorder's times are read as UTC, or give the
+starts with an explicit offset.
 {meth}`~sound.Sound.read_strided_frames` reads windows at regular distances,
 which is what a spectrogram of a long recording needs.
 

@@ -18,11 +18,11 @@ from __future__ import annotations
 
 import bisect
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from typing import Any
 
 import numpy as np
 
+from ._datetimes import DateTimeLike, in_utc
 from ._sound import Channel, Extent, Sound
 
 
@@ -42,7 +42,8 @@ class SegmentedSound(Sound):
         Value for frames that fall in a gap, e.g. ``0`` or ``float("nan")``.
         ``None`` (default) makes any read that touches a gap raise.
     start_datetime :
-        Time of frame 0. By default the first child's.
+        Time of frame 0, with its zone or offset; as for :class:`Sound`. By
+        default the first child's.
     channels :
         Channel descriptions. By default the first child's.
     metadata :
@@ -61,7 +62,7 @@ class SegmentedSound(Sound):
         offsets: Sequence[int] | None = None,
         *,
         fill: float | None = None,
-        start_datetime: datetime | None = None,
+        start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
     ) -> None:
@@ -128,7 +129,7 @@ class SegmentedSound(Sound):
             raise ValueError("every child needs a start_datetime")
         if not children:
             raise ValueError("SegmentedSound requires at least one child")
-        ordered = sorted(children, key=lambda c: c.start_datetime)  # type: ignore[arg-type, return-value]
+        ordered = sorted(children, key=lambda c: in_utc(c.start_datetime))  # type: ignore[arg-type]
         first = ordered[0]
         offsets = [first.frame_at(c.start_datetime) for c in ordered]  # type: ignore[arg-type]
         return cls(ordered, offsets, fill=fill, **kwargs)
