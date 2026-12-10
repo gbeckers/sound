@@ -27,8 +27,9 @@ class UnreadableAudioError(ValueError):
 
     It is not audio at all, it is empty, or it is in a format that neither
     ``sound`` nor libsndfile reads. A file that is missing, or that cannot be
-    opened, raises :class:`OSError` instead, and a format that needs the
-    ``sndfile`` extra when it is not installed raises :class:`ImportError`.
+    opened, raises :class:`OSError` instead, and a format that needs
+    libsndfile when ``soundfile`` cannot be imported raises
+    :class:`ImportError`.
     It is a :class:`ValueError`, which is what was raised before it existed.
     """
 
@@ -85,8 +86,8 @@ class AudioFile(Sound):
     """One audio file, read on demand.
 
     Uncompressed WAVE (RIFF, RF64, BW64; PCM or IEEE float) is decoded
-    natively. Anything else is handed to libsndfile through the optional
-    ``soundfile`` package.
+    natively. Anything else is handed to libsndfile through the ``soundfile``
+    package.
 
     Parameters
     ----------

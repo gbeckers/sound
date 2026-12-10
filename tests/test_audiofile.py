@@ -6,12 +6,11 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
+import soundfile as sf
 from conftest import bext_chunk, chunk, ramp, wav_bytes
 
 from sound import AudioFile, Sound
 from sound.audiofile import _mp3 as mp3
-
-sf = pytest.importorskip("soundfile")
 
 
 def test_is_a_sound(make_wav):

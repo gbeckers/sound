@@ -18,8 +18,6 @@ from sound import (
 )
 from sound.__main__ import main
 
-pytest.importorskip("yaml")
-
 
 @pytest.fixture
 def rich_wav(make_wav):

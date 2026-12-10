@@ -86,8 +86,8 @@ with open_sound("night.sound.yaml") as snd:    # or a single audio file
 ### File formats
 
 Uncompressed WAVE files are read directly, including the large variants (RF64, BW64) and the metadata that field 
-recorders embed (`bext`, `iXML`, and others). Other formats, such as FLAC, are read through [libsndfile](http://www.mega-nerd.com/libsndfile/) if the 
-optional `soundfile` package is installed.
+recorders embed (`bext`, `iXML`, and others). Other formats, such as FLAC, are read through [libsndfile](http://www.mega-nerd.com/libsndfile/), by way of the
+`soundfile` package.
 
 ## Installing
 
@@ -95,25 +95,12 @@ optional `soundfile` package is installed.
 GitHub:
 
 ```
-pip install "sound[all] @ git+https://github.com/gbeckers/sound"
-```
-
-That installs the library with support for sidecars and for all file
-formats. Without `[all]` you get the library for WAVE files, which needs only
-NumPy:
-
-```
 pip install "sound @ git+https://github.com/gbeckers/sound"
 ```
 
-You can also pick the optional parts one by one, for example
-`sound[sndfile]`:
-
-| Extra | Gives you | Installs |
-|---|---|---|
-| `sidecar` | reading and writing sidecars | PyYAML |
-| `sndfile` | formats other than uncompressed WAVE | soundfile |
-| `all` | both | |
+That also installs NumPy, PyYAML (for sidecars) and
+[soundfile](https://python-soundfile.readthedocs.io) (for formats other than
+uncompressed WAVE, through libsndfile).
 
 ## Getting started
 

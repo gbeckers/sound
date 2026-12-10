@@ -5,6 +5,7 @@ import struct
 
 import numpy as np
 import pytest
+import soundfile
 from conftest import bext_chunk, ramp
 
 from sound import AudioFile, Channel, SegmentedSound, load_sidecar, open_sound
@@ -115,7 +116,6 @@ def test_channels_can_be_chosen(make_wav, tmp_path):
 
 
 def test_more_than_two_channels_and_other_readers(make_wav, tmp_path):
-    soundfile = pytest.importorskip("soundfile")
     for bits, floating, subtype in (
         (16, False, "PCM_16"),
         (24, False, "PCM_24"),
@@ -173,7 +173,6 @@ def test_gaps_are_filled_only_if_asked(make_wav, tmp_path):
 
 
 def test_what_the_file_cannot_say_goes_into_a_sidecar(make_wav, tmp_path):
-    pytest.importorskip("yaml")
     from sound import write_sidecar
 
     source = make_wav("rec.wav", ramp(48000, 2))
@@ -256,10 +255,8 @@ def test_names_place_and_notes_are_in_the_file_in_any_script(make_wav, tmp_path)
             xml = copy.riff.get_metadatachunk("iXML")
             assert xml.get("TRACK_LIST/TRACK_COUNT") == "2"
             assert xml.get("LOCATION/LOCATION_GPS") == "52.45, -5.36"
-    soundfile = pytest.importorskip("soundfile")
     assert soundfile.info(str(out)).frames == 10
     # A recordist in a script that the file has no place for: a sidecar.
-    pytest.importorskip("yaml")
     with AudioFile(source, metadata={"recordist": "Χρήστος"}) as sound:
         out = sound.write(tmp_path / "greek.wav")
     assert (tmp_path / "greek.sound.yaml").exists()
@@ -304,7 +301,6 @@ def test_track_names_of_a_recorder_are_channel_names(make_wav):
 
 
 def test_nothing_is_replaced_unasked_and_no_source_ever(make_wav, tmp_path):
-    pytest.importorskip("yaml")
     source = make_wav("rec.wav", ramp(100))
     other = make_wav("other.wav", ramp(5))
     with AudioFile(source, channels=[Channel("hydrophone", 0.5, "Pa")]) as sound:
@@ -365,7 +361,6 @@ def test_what_does_not_fit_in_4_gb_is_rf64(make_wav, tmp_path):
     with AudioFile(out, dtype="int16") as copy:
         assert (copy.read_frames() == ramp(1001, 3)[:, :1]).all()
         assert f"{copy.start_datetime:%H:%M:%S}" == "04:12:10"
-    soundfile = pytest.importorskip("soundfile")
     for path, count in ((out, 1001), (floats, 11)):
         with soundfile.SoundFile(path) as f:
             assert f.format == "RF64" and len(f) == count

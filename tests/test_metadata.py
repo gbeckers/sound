@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from sound import AudioFile
 from sound.audiofile._metadata import (
@@ -477,11 +478,8 @@ class TestCaching:
 
 
 # ---------------------------------------------------------------------------
-# sndfile path (non-WAVE container) — gated on soundfile availability
+# sndfile path (non-WAVE container)
 # ---------------------------------------------------------------------------
-
-
-sf = pytest.importorskip("soundfile")
 
 
 class TestHarvestFromSndfile:

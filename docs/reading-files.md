@@ -24,14 +24,13 @@ A file that was not closed properly, for instance because the recorder lost
 power, has a header that says something else than what is in the file. `sound`
 then goes by what is in the file, and reads the frames that are there.
 
-Nothing else is needed for these files: the `sndfile` extra does not have to
-be installed.
+libsndfile is not used for these files.
 
 ## Other formats
 
 Any file that is not uncompressed WAVE is handed to libsndfile, through the
-[`soundfile`](https://python-soundfile.readthedocs.io) package. That is the
-`sndfile` extra; see [Installing](installing.md). It covers FLAC, Ogg, AIFF,
+[`soundfile`](https://python-soundfile.readthedocs.io) package, which is
+installed with `sound`. It covers FLAC, Ogg, AIFF,
 WAVE files with compressed samples, and, with libsndfile 1.1 or newer, MP3.
 Which formats there are exactly depends on the libsndfile that `soundfile`
 finds on your computer.

@@ -43,9 +43,7 @@ for path in sorted(folder.iterdir()):
         continue
 ```
 
-A missing file raises `FileNotFoundError`, as usual. A format that needs the
-`sndfile` extra (see [Installing](installing.md)) raises `ImportError` when it
-is not installed.
+A missing file raises `FileNotFoundError`, as usual.
 
 ## Reading
 

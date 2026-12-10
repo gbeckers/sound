@@ -22,8 +22,6 @@ from sound import (
     write_sidecar,
 )
 
-pytest.importorskip("yaml")
-
 CEST = timezone(timedelta(hours=2))
 
 

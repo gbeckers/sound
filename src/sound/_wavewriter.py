@@ -36,7 +36,6 @@ from ._sidecar import (
     SIDECAR_SUFFIX,
     Segment,
     Sidecar,
-    _import_yaml,
     dump_sidecar,
 )
 from ._sound import Channel, Sound
@@ -521,7 +520,6 @@ def write_wave(
         wanted = bool(lost) if sidecar is None else sidecar
         new_sidecar = None
         if wanted:
-            _import_yaml()  # before anything is put in place
             try:
                 description = Sidecar(segments=(Segment((path.name,)),), **lost)
             except ValueError as e:

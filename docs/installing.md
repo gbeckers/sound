@@ -4,25 +4,12 @@
 GitHub:
 
 ```
-pip install "sound[all] @ git+https://github.com/gbeckers/sound"
-```
-
-That installs the library with support for sidecars and for all file
-formats. Without `[all]` you get the library for WAVE files, which needs only
-NumPy:
-
-```
 pip install "sound @ git+https://github.com/gbeckers/sound"
 ```
 
-You can also pick the optional parts one by one, for example
-`sound[sndfile]`:
-
-| Extra | Gives you | Installs |
-|---|---|---|
-| `sidecar` | reading and writing sidecars | PyYAML |
-| `sndfile` | formats other than uncompressed WAVE | soundfile |
-| `all` | both | |
+That also installs NumPy, PyYAML (for sidecars) and
+[soundfile](https://python-soundfile.readthedocs.io) (for formats other than
+uncompressed WAVE, through libsndfile).
 
 Saving a changed sidecar over an existing one keeps the comments in it if the
 `ruamel.yaml` package is installed as well (`pip install ruamel.yaml`).
@@ -31,8 +18,8 @@ Saving a changed sidecar over an existing one keeps the comments in it if the
 
 Uncompressed WAVE files are read directly, including the large variants
 (RF64, BW64) and the metadata that field recorders embed (`bext`, `iXML`, and
-others). Other formats, such as FLAC and MP3, are read through libsndfile if
-the `sndfile` extra is installed. [How audio files are read](reading-files.md)
+others). Other formats, such as FLAC and MP3, are read through libsndfile, by
+way of the `soundfile` package. [How audio files are read](reading-files.md)
 has the details.
 
 ## In a terminal

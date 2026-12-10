@@ -23,16 +23,13 @@ classifiers = [
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.20",
+    "pyyaml>=6.0",       # sidecar files
+    "soundfile>=0.12",   # formats other than uncompressed WAVE, via libsndfile
 ]
 
 [project.optional-dependencies]
-sndfile = ["soundfile>=0.12"]
-sidecar = ["pyyaml>=6.0"]
-all = ["sound[sidecar,sndfile]"]
 test = [
     "pytest-cov>=3.0",
-    "soundfile>=0.12",
-    "pyyaml>=6.0",
 ]
 docs = [
     "sphinx>=8",
@@ -45,8 +42,6 @@ dev = [
     "pre-commit>=3.7",
     "ruamel.yaml>=0.18",
     "pytest-cov>=3.0",
-    "soundfile>=0.12",
-    "pyyaml>=6.0",
 ]
 
 [build-system]

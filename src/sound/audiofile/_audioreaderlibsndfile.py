@@ -1,11 +1,12 @@
-"""Reader backed by libsndfile via the optional ``soundfile`` package.
+"""Reader backed by libsndfile via the ``soundfile`` package.
 
 This is the fallback path used by :class:`~sound.AudioFile` for audio files
 that :mod:`._audioreaderpcm` cannot decode — either non-WAVE containers (FLAC,
 OGG, MP3, …) or WAVE files using a codec other than PCM / IEEE float.
 
-The ``soundfile`` package is an optional dependency. Install it with
-``pip install sound[sndfile]`` to enable this reader.
+``soundfile`` is a dependency of ``sound``, but it is imported only when this
+reader is first used: importing it loads the libsndfile library, which reading
+uncompressed WAVE does not need.
 """
 
 from __future__ import annotations
@@ -21,8 +22,8 @@ from ._audioreaderpcm import validate_dtype
 from ._mp3 import SplicedFile, scan
 
 _INSTALL_MSG = (
-    "Reading this file requires the optional 'soundfile' library. "
-    "Install with: pip install sound[sndfile]"
+    "Reading this file requires the 'soundfile' package, a dependency of "
+    "sound that cannot be imported. Reinstall it with: pip install soundfile"
 )
 
 # When dtype="native", map the file's libsndfile subtype to one of the four
@@ -43,10 +44,9 @@ _NATIVE_SUBTYPE_MAP = {
 class SoundFileReader:
     """Seekable wrapper over :class:`soundfile.SoundFile`.
 
-    ``soundfile`` is imported lazily so that simply importing this module
-    does not require the optional dependency. The actual import happens in
-    ``__init__``; missing the library raises an :class:`ImportError` with
-    an installation hint.
+    ``soundfile`` is imported lazily, in ``__init__``, so that importing this
+    module does not load libsndfile. If it cannot be imported, an
+    :class:`ImportError` with a hint to reinstall it is raised.
 
     Sample data is decoded to ``dtype`` on every read. ``dtype`` may be
     ``"float32"`` (default), ``"float64"``, ``"int16"``, ``"int32"``, or

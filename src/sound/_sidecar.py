@@ -65,6 +65,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import yaml
+
 from ._channel_stack import ChannelStackSound
 from ._segmented import SegmentedSound
 from ._sound import Channel, Sound
@@ -345,17 +347,6 @@ class Sidecar:
 # ---------------------------------------------------------------------------
 
 
-def _import_yaml() -> Any:
-    try:
-        import yaml
-    except ImportError as e:
-        raise ImportError(
-            "PyYAML is required to read or write sidecar files. "
-            "Install with: pip install sound[sidecar]"
-        ) from e
-    return yaml
-
-
 def strict_yaml_loader() -> Any:
     """A YAML loader without the implicit conversions that corrupt sidecars.
 
@@ -365,9 +356,8 @@ def strict_yaml_loader() -> Any:
     converted; everything else stays text, and timestamps are parsed by
     :class:`Sidecar`.
     """
-    yaml = _import_yaml()
 
-    class StrictLoader(yaml.SafeLoader):  # type: ignore[name-defined]
+    class StrictLoader(yaml.SafeLoader):
         pass
 
     replaced = {
@@ -407,12 +397,9 @@ def load_sidecar(path: str | Path) -> Sidecar:
     ------
     FileNotFoundError
         ``path`` does not exist.
-    ImportError
-        PyYAML is not installed.
     ValueError
         The file is not valid YAML or does not follow the schema.
     """
-    yaml = _import_yaml()
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     try:
@@ -433,7 +420,6 @@ def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     Meant for generating a new sidecar. PyYAML does not keep comments, so
     loading a hand-edited sidecar and dumping it again loses them.
     """
-    yaml = _import_yaml()
     Path(path).write_text(
         yaml.safe_dump(
             sidecar.to_dict(),
