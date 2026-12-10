@@ -43,12 +43,10 @@ Everything that is known about a file, without writing Python:
 python -m sound info recording.wav
 ```
 
-## Programs with windows
+## Looking for a graphical user interface?
 
-The browser, the explorer, the inspector and the sidecar editor are not part
-of this library: they are in [soundexplorer](https://github.com/gbeckers/soundexplorer), which installs `sound`
-with it. With it installed, `snd.browse()` opens a recording that is open in
-Python in the browser.
+GUI elements are not part of this library. If you need that, have a look at [soundexplorer](https://github.com/gbeckers/soundexplorer). If `soundexplorer` 
+is installed, `snd.browse()` opens a GUI sound browser.
 
 ## For development
 

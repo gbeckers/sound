@@ -2,48 +2,51 @@
 
 A Python library for scientists and nature recordists working with audio recordings.
 
-Field or lab recording sessions can easily be hours or days long and are often saved as multiple audio files by 
-recording hardware. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading 
-of potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support 
-but that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated 
-sound levels, location data, and arbitrary notes.
+Field or lab recording sessions can easily be hours or days long and recording devices often save them as multiple audio 
+files. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading of 
+potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support but 
+that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated sound 
+levels, location data, and arbitrary notes.  `sound` never changes your original recordings, as it only adds information 
+in separate files that provide context that audio files can't provide. With scientific use in mind, metadata information 
+is always written in text-based sidecar files that can easily be inspected by hand without specialized tools or 
+knowledge about formats that go beyond what is obvious from the files themselves. This helps keeping data future-proof 
+and allows for easy tracking of changes and versions in tools such as git.
 
 `sound` is designed as a pure Python library and has only minimal dependencies. It provides a Python API and is intended 
 for programmatic use, e.g. in other Python programs, from a Python command line interpreter, or a Jupyter notebook. It 
-contains no graphical user interface (GUI) functionality. Looking for a program that lets you visually explore 
-recordings and describe them without writing Python? Have a look at [soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on this library.
+contains no graphical user interface (GUI) functionality. 
+
+Looking for a program that lets you visually explore recordings and describe them without writing Python? Check out 
+[soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on `sound`.
 
 
 > **Status: alpha.** `sound` is in daily use by the author, but names, file formats and behavior can still change 
-> between versions. Audio files are never modified: everything `sound` writes goes into small text files next to them.
+> between versions.
 
 
-## What is in it
+## Features
 
-**One way to read recordings, however they are stored**
+### One way to read recordings, however they are stored
 
-- A single audio file, a recording that the recorder split into many files, channels that were written to separate 
-  files, sessions with silence in between: each is a `Sound`, read in the same way.
-- Samples are read from disk when you ask for them, as NumPy arrays. A recording of a night opens as quickly as one 
-  of a second; nothing is converted, copied or cached.
-- Recordings that know when they started can be read by time of day.
-- What field recorders embed in WAVE files (`bext`, `iXML` and others) is read and can be shown in full.
-- Parts of recordings are written to new files with their time and description.
-- Annotations, stretches of a recording with a label and a note, are kept in a JSON text file beside it, read as a 
-  table, and exported as selection tables for Raven.
+- A single audio file, a recording split into many files, channels that were written to separate files, intermittent 
+  recordings of detected events: each is a `Sound` that is read in the same way from a user's point of view.
+- Only the samples you ask for are read from disk; no waiting for whole recordings being converted, copied or cached.
+- Recordings can be read by time of day.
+- WAVE file metadata, saved by recorders (`bext`, `iXML` and others), can be inspected in full.
+- Parts of recordings can be written to new files with their time and description.
+- Annotations, events in a recording with a label and a note, are kept in a JSON text file beside it.
 
-**Descriptions that live next to the audio: sidecars**
+### Metadata: sidecars files
 
 A sidecar is a small, readable text file (YAML) next to your audio files. It
-says:
+defines:
 
-- which files together are one recording: a long recording that the recorder
-  split into parts, channels that were written to separate files, or sessions
-  with silence in between;
-- what the files themselves get wrong or leave out: the true sample rate, when
-  the recording started and in which time zone, what each channel is, and how
-  sample values translate to physical units such as pascal;
-- who recorded what, where and with which equipment.
+- which files together are one recording: a long recording that the recorder split into parts, channels that were 
+  written to separate files, or intermittently recorded events with silence in between;
+- metadata that the audio files themselves leave out or that need improvement: a more precise sample rate (floating 
+  point, when recording start date time (including time zone) and location, channel names, and how sample values 
+  translate to physical units such as pascal;
+- recordist and equipment information.
 
 ```yaml
 sound: 1
@@ -80,17 +83,11 @@ with open_sound("night.sound.yaml") as snd:    # or a single audio file
     snd.write("first_minute.wav", 0, int(60 * snd.samplerate))
 ```
 
-A recording that knows when it started can also be read by time of day
-(`snd.read_at(when, duration)`), and a recording of many files behaves exactly
-like one of a single file.
+### File formats
 
-## File formats
-
-Uncompressed WAVE files are read directly, including the large variants
-(RF64, BW64) and the metadata that field recorders embed (`bext`, `iXML`, and
-others). Other formats, such as FLAC, are read through
-[libsndfile](http://www.mega-nerd.com/libsndfile/) if the optional
-`soundfile` package is installed.
+Uncompressed WAVE files are read directly, including the large variants (RF64, BW64) and the metadata that field 
+recorders embed (`bext`, `iXML`, and others). Other formats, such as FLAC, are read through [libsndfile](http://www.mega-nerd.com/libsndfile/) if the 
+optional `soundfile` package is installed.
 
 ## Installing
 
