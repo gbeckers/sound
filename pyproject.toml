@@ -56,6 +56,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+sound = ["py.typed"]  # says that the package has type hints
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 
