@@ -45,6 +45,48 @@ for path in sorted(folder.iterdir()):
 
 A missing file raises `FileNotFoundError`, as usual.
 
+### Everything about a recording at a glance
+
+{meth}`~sound.Sound.describe` gives an overview of a recording: its timing,
+channels, metadata, and the files it is made of. At the prompt it shows as
+indented text:
+
+```python
+>>> snd = open_sound("night.wav")
+>>> snd.describe()
+night.wav
+  Recording: one audio file
+    duration: 0:00:00.100 (0.100000 s)
+    frames: 4,800
+    channels: 2
+    sample rate: 48,000 Hz
+    sample type: float32 (as read)
+    start: unknown
+  Channels: 2
+    0: ch0
+    1: ch1
+  File
+    path: /data/night.wav
+    file size: 18.8 kB (19,244 bytes)
+    encoding: WAVE/PCM_16
+```
+
+Pass `chunks=True` to also list every chunk of a RIFF/WAVE file and what it
+contains. The result is an {class}`~sound.Info` tree, so one value can be
+picked out:
+
+```python
+>>> snd.describe().find("Recording", "sample rate").value
+'48,000 Hz'
+```
+
+These values are text meant for reading. For numbers to compute with, use the
+properties shown above, such as `snd.samplerate`.
+
+On the command line, `python -m sound info night.wav` prints the same
+overview, chunks included. It also names the sidecar that was applied and any
+warnings raised while opening the file, which `describe()` cannot know about.
+
 ## Reading
 
 ```python

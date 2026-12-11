@@ -30,13 +30,23 @@ _MAX_PARSED_CHUNK_BYTES = 16 * 1024 * 1024
 _BYTES_PREVIEW = 32
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Info:
-    """One labelled value, possibly with more detail underneath it."""
+    """One labelled value, possibly with more detail underneath it.
+
+    Its ``repr`` and ``str`` are the tree as indented text, as
+    :func:`format_info` renders it, so that it reads well at the prompt.
+    """
 
     label: str
     value: str = ""
     children: tuple[Info, ...] = ()
+
+    def __repr__(self) -> str:
+        return format_info(self)
+
+    def __str__(self) -> str:
+        return format_info(self)
 
     def find(self, *labels: str) -> Info:
         """The descendant reached by following ``labels``; ``KeyError`` if none."""

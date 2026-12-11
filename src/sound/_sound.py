@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
@@ -41,6 +41,9 @@ from ._datetimes import (
     as_seconds,
     seconds_between,
 )
+
+if TYPE_CHECKING:
+    from ._info import Info
 
 _ONE_SECOND = timedelta(seconds=1)
 
@@ -491,6 +494,28 @@ class Sound(ABC):
         )
 
     # --- looking --------------------------------------------------------
+
+    def describe(self, *, chunks: bool = False) -> Info:
+        """Describe this sound in detail, as a tree of labelled values.
+
+        This is :func:`sound.describe` for this sound. At the prompt the
+        result shows as indented text; use :meth:`Info.find` to pick out one
+        value. Values are formatted text for reading; for numbers to compute
+        with, use this sound's properties.
+
+        A sound does not remember how it was opened, so unlike
+        :func:`sound.describe_path` this says nothing of a sidecar it was
+        opened through, nor of warnings raised while opening it.
+
+        Parameters
+        ----------
+        chunks :
+            Include the chunk-by-chunk contents of RIFF/WAVE files. Off by
+            default, as the listing can be long.
+        """
+        from ._info import describe
+
+        return describe(self, chunks=chunks)
 
     def browse(self, *, title: str | None = None, block: bool | None = None) -> Any:
         """Open a window that shows this sound as oscillogram and spectrogram.

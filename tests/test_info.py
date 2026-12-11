@@ -188,3 +188,30 @@ def test_command_line_reports_failures_and_carries_on(rich_wav, tmp_path, capsys
     captured = capsys.readouterr()
     assert "missing.wav" in captured.err
     assert captured.out.startswith("rec.wav\n")
+
+
+def test_info_repr_is_the_text_tree():
+    info = Info("top", "", (Info("a", "1"),))
+    assert repr(info) == str(info) == format_info(info) == "top\n  a: 1"
+
+
+def test_sound_describe_method(rich_wav):
+    with AudioFile(rich_wav) as af:
+        info = af.describe()
+        assert info == describe(af, chunks=False)
+        assert af.describe(chunks=True) == describe(af)
+    assert info.find("Recording", "frames").value == "48,000"
+    with pytest.raises(KeyError, match="RIFF chunks"):
+        info.find("File", "RIFF chunks")
+    assert repr(info).startswith("rec.wav\n  Recording: one audio file\n")
+
+
+def test_sound_describe_method_on_segmented_sound(make_wav):
+    files = [
+        AudioFile(make_wav(f"{i}.wav", ramp(1000), 1000), dtype="native")
+        for i in range(2)
+    ]
+    info = SegmentedSound(files, [0, 1000]).describe()
+    assert info.find("Recording").value == "2 segments"
+    with pytest.raises(KeyError, match="RIFF chunks"):
+        info.find("Parts", "segment 1", "RIFF chunks")
