@@ -72,7 +72,8 @@ night.wav
 ```
 
 Pass `chunks=True` to also list every chunk of a RIFF/WAVE file and what it
-contains. The result is an {class}`~sound.Info` tree, so one value can be
+contains. In Jupyter the overview shows as sections that open and close; only
+Recording is open at first. The result is an {class}`~sound.Info` tree, so one value can be
 picked out:
 
 ```python

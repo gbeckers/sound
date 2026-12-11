@@ -1,6 +1,7 @@
 """describe / format_info and the ``python -m sound info`` command."""
 
 import struct
+from html.parser import HTMLParser
 
 import pytest
 from conftest import bext_chunk, chunk, ramp, wav_bytes
@@ -215,3 +216,94 @@ def test_sound_describe_method_on_segmented_sound(make_wav):
     assert info.find("Recording").value == "2 segments"
     with pytest.raises(KeyError, match="RIFF chunks"):
         info.find("Parts", "segment 1", "RIFF chunks")
+
+
+class _Sections(HTMLParser):
+    """Collect each <details> as (summary text, open?), checking tags nest."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.sections = []
+        self.texts = []
+        self._summary = None
+
+    def handle_starttag(self, tag, attrs):
+        self.stack.append(tag)
+        if tag == "details":
+            self.sections.append(["", "open" in dict(attrs)])
+        elif tag == "summary":
+            self._summary = self.sections[-1]
+
+    def handle_endtag(self, tag):
+        assert self.stack.pop() == tag
+        if tag == "summary":
+            self._summary = None
+
+    def handle_data(self, data):
+        self.texts.append(data)
+        if self._summary is not None:
+            self._summary[0] += data
+
+
+def _sections(info):
+    parser = _Sections()
+    parser.feed(info._repr_html_())
+    parser.close()
+    assert parser.stack == []
+    return parser
+
+
+def test_info_html_is_a_tree_of_sections():
+    info = Info(
+        "top",
+        "",
+        (
+            Info("a", "1"),
+            Info("b", "x", (Info("c", "2"),)),
+            Info("d", "", (Info("e", "3"),), expanded=True),
+        ),
+    )
+    parser = _sections(info)
+    assert parser.sections == [["top", True], ["b: x", False], ["d", True]]
+    assert "".join(parser.texts) == "topa: 1b: xc: 2de: 3"
+
+
+def test_info_html_top_is_open_even_if_not_expanded():
+    parser = _sections(Info("top", "", (Info("a", "1"),)))
+    assert parser.sections == [["top", True]]
+
+
+def test_info_html_escapes_labels_and_values():
+    info = Info("<b>", "", (Info("note", "<script>alert(1)</script> & co"),))
+    page = info._repr_html_()
+    assert "<script>" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; co" in page
+    assert "".join(_sections(info).texts) == "<b>note: <script>alert(1)</script> & co"
+
+
+def test_info_html_opens_only_recording(rich_wav):
+    with AudioFile(rich_wav) as af:
+        sections = _sections(af.describe(chunks=True)).sections
+    assert [title for title, is_open in sections if is_open] == [
+        "rec.wav",
+        "Recording: one audio file",
+    ]
+    closed = {title for title, is_open in sections if not is_open}
+    assert {"Channels: 2", "Metadata", "File"} <= closed
+    assert {"RIFF chunks: RIFF/WAVE, 7 chunks", "'fmt': 16 bytes"} <= closed
+
+
+def test_info_html_closes_segments(make_wav):
+    files = [
+        AudioFile(make_wav(f"{i}.wav", ramp(1000), 1000), dtype="native")
+        for i in range(3)
+    ]
+    sections = _sections(SegmentedSound(files, [0, 1000, 2000]).describe()).sections
+    assert [title for title, is_open in sections if is_open] == [
+        "recording",
+        "Recording: 3 segments",
+    ]
+    assert ["Parts", False] in sections
+    for i in range(3):
+        assert [f"segment {i}: {i}.wav, at frame {i * 1000:,}", False] in sections

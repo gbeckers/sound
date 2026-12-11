@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import html
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -35,18 +36,26 @@ class Info:
     """One labelled value, possibly with more detail underneath it.
 
     Its ``repr`` and ``str`` are the tree as indented text, as
-    :func:`format_info` renders it, so that it reads well at the prompt.
+    :func:`format_info` renders it, so that it reads well at the prompt. In
+    Jupyter it shows as a tree whose sections open and close. Sections start
+    closed, except the top one and those marked ``expanded``; this changes
+    nothing else.
     """
 
     label: str
     value: str = ""
     children: tuple[Info, ...] = ()
+    expanded: bool = False
 
     def __repr__(self) -> str:
         return format_info(self)
 
     def __str__(self) -> str:
         return format_info(self)
+
+    def _repr_html_(self) -> str:
+        """The tree as HTML, for Jupyter: sections open and close."""
+        return f'<div class="sound-info">{_html(self, top=True)}</div>'
 
     def find(self, *labels: str) -> Info:
         """The descendant reached by following ``labels``; ``KeyError`` if none."""
@@ -330,7 +339,7 @@ def describe(sound: Sound, *, chunks: bool = True) -> Info:
     """
     name = _part_name(sound) if isinstance(sound, AudioFile) else "recording"
     sections = [
-        Info("Recording", _kind(sound), tuple(_describe_shape(sound))),
+        Info("Recording", _kind(sound), tuple(_describe_shape(sound)), expanded=True),
         Info(
             "Channels",
             str(sound.nchannels),
@@ -399,3 +408,20 @@ def format_info(info: Info, *, indent: str = "  ") -> str:
 
     walk(info, 0)
     return "\n".join(lines)
+
+
+def _html(node: Info, *, top: bool = False) -> str:
+    """One node as HTML; every label and value is escaped, as they come from
+    inside files. The top node is always open: closed, it would show only a
+    title."""
+    text = f"<b>{html.escape(node.label)}</b>"
+    if node.value:
+        text += f": {html.escape(node.value)}"
+    if not node.children:
+        return f"<div>{text}</div>"
+    children = "".join(_html(child) for child in node.children)
+    state = " open" if top or node.expanded else ""
+    return (
+        f"<details{state}><summary>{text}</summary>"
+        f'<div style="padding-left: 1.5em">{children}</div></details>'
+    )
