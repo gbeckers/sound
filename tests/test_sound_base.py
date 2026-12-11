@@ -1,6 +1,7 @@
 """Behaviour that every Sound gets from the base class."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -43,6 +44,14 @@ def test_properties(snd):
     assert snd.channel_names == ("ch0", "ch1", "ch2")
     assert snd.coverage == (Extent(0, 20),)
     assert dict(snd.metadata) == {}
+
+
+def test_source_path(data, snd):
+    assert snd.source_path is None
+    given = ArraySound(data, source_path="recs/night.sound.yaml")
+    assert given.source_path == Path("recs/night.sound.yaml")
+    with pytest.raises(AttributeError):
+        given.source_path = Path("other.wav")
 
 
 @pytest.mark.parametrize("bad", [0, -1.0, float("nan"), float("inf")])

@@ -29,6 +29,21 @@ If a sidecar named after the audio file lies next to it (`night.sound.yaml`
 for `night.wav`), what it says is applied: a corrected sample rate, a start
 time, channel names.
 
+{attr}`~sound.Sound.source_path` says which file the recording's description
+came from: the sidecar, if one was applied, and else the audio file. Opening
+it again gives the same recording. For an {class}`~sound.AudioFile` it can
+differ from `path`, the file the samples are read from:
+
+```python
+with open_sound("dawn.wav") as snd:    # dawn.sound.yaml lies next to it
+    print(snd.source_path)             # dawn.sound.yaml
+    print(snd.path)                    # dawn.wav
+```
+
+Only what was opened has a `source_path`. The files that make up a recording
+keep their own, and a recording put together in code, such as a
+{class}`~sound.SegmentedSound` of files, has none.
+
 A file that is there but is not audio that `sound` can read (a text file, an
 empty file, an unknown format) raises {class}`~sound.UnreadableAudioError`,
 so a program that goes through a folder can skip such files:
@@ -48,13 +63,14 @@ A missing file raises `FileNotFoundError`, as usual.
 ### Everything about a recording at a glance
 
 {meth}`~sound.Sound.describe` gives an overview of a recording: its timing,
-channels, metadata, and the files it is made of. At the prompt it shows as
-indented text:
+channels, metadata, and the files it is made of. The first line names its
+`source_path` and the kind of object. At the prompt it shows as indented
+text:
 
 ```python
 >>> snd = open_sound("night.wav")
 >>> snd.describe()
-night.wav
+night.wav: AudioFile
   Recording: one audio file
     duration: 0:00:00.100 (0.100000 s)
     frames: 4,800
@@ -66,15 +82,15 @@ night.wav
     0: ch0
     1: ch1
   File
-    path: /data/night.wav
+    path: night.wav
     file size: 18.8 kB (19,244 bytes)
     encoding: WAVE/PCM_16
 ```
 
 Pass `chunks=True` to also list every chunk of a RIFF/WAVE file and what it
-contains. In Jupyter the overview shows as sections that open and close; only
-Recording is open at first. The result is an {class}`~sound.Info` tree, so one value can be
-picked out:
+contains. In Jupyter the overview shows as sections that open and close;
+only Recording is open at first. The result is an {class}`~sound.Info` tree,
+so one value can be picked out:
 
 ```python
 >>> snd.describe().find("Recording", "sample rate").value
@@ -85,8 +101,8 @@ These values are text meant for reading. For numbers to compute with, use the
 properties shown above, such as `snd.samplerate`.
 
 On the command line, `python -m sound info night.wav` prints the same
-overview, chunks included. It also names the sidecar that was applied and any
-warnings raised while opening the file, which `describe()` cannot know about.
+overview, chunks included. It also lists any warnings raised while opening the
+file, which `describe()` cannot know about.
 
 ## Reading
 

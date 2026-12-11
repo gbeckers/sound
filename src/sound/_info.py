@@ -20,7 +20,7 @@ from typing import Any
 
 from ._channel_stack import ChannelStackSound
 from ._segmented import SegmentedSound
-from ._sidecar import SIDECAR_SUFFIX, open_sound
+from ._sidecar import open_sound
 from ._sound import Sound
 from .audiofile._audioreader import AudioFile
 from .audiofile._riffwave import RIFFWAVEMetaData
@@ -330,6 +330,11 @@ def _kind(sound: Sound) -> str:
 def describe(sound: Sound, *, chunks: bool = True) -> Info:
     """Describe ``sound`` as a tree of labelled values.
 
+    The top line names the file the recording's description comes from (its
+    :attr:`~sound.Sound.source_path`) and the kind of object; when that file
+    is a sidecar, a ``Sidecar`` section gives its full path. A recording that
+    no file describes is named by its kind of object alone.
+
     Parameters
     ----------
     sound :
@@ -337,8 +342,12 @@ def describe(sound: Sound, *, chunks: bool = True) -> Info:
     chunks :
         Include the chunk-by-chunk contents of RIFF/WAVE files.
     """
-    name = _part_name(sound) if isinstance(sound, AudioFile) else "recording"
-    sections = [
+    kind = type(sound).__name__
+    source = sound.source_path
+    sections = []
+    if source is not None and source.suffix.lower() in (".yaml", ".yml"):
+        sections.append(Info("Sidecar", str(source)))
+    sections += [
         Info("Recording", _kind(sound), tuple(_describe_shape(sound)), expanded=True),
         Info(
             "Channels",
@@ -363,26 +372,24 @@ def describe(sound: Sound, *, chunks: bool = True) -> Info:
     if parts:
         label = "File" if isinstance(sound, AudioFile) else "Parts"
         sections.append(Info(label, "", tuple(parts)))
-    return Info(name, "", tuple(sections))
+    if source is None:
+        return Info(kind, "", tuple(sections))
+    return Info(source.name, kind, tuple(sections))
 
 
 def describe_path(path: str | Path, *, chunks: bool = True) -> Info:
     """Open the audio file or sidecar at ``path`` and describe it.
 
+    As :func:`describe` of what :func:`~sound.open_sound` gives, so an audio
+    file with a sidecar next to it is described under the sidecar's name.
     Anything the library warns about while opening, such as a truncated file,
     is reported in a ``Warnings`` section.
     """
-    path = Path(path)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with open_sound(path) as sound:
             info = describe(sound, chunks=chunks)
     sections = list(info.children)
-    paired = path.with_name(path.stem + SIDECAR_SUFFIX)
-    if path.suffix.lower() in (".yaml", ".yml"):
-        sections.insert(0, Info("Sidecar", str(path)))
-    elif paired.exists():
-        sections.insert(0, Info("Sidecar", str(paired)))
     if caught:
         sections.append(
             Info(
@@ -391,7 +398,7 @@ def describe_path(path: str | Path, *, chunks: bool = True) -> Info:
                 tuple(Info(str(i + 1), str(w.message)) for i, w in enumerate(caught)),
             )
         )
-    return Info(path.name, "", tuple(sections))
+    return dataclasses.replace(info, children=tuple(sections))
 
 
 def format_info(info: Info, *, indent: str = "  ") -> str:

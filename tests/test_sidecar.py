@@ -2,6 +2,7 @@
 
 import dataclasses
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from sound import (
     load_sidecar,
     open_sound,
     save_sidecar,
+    sound_from_sidecar,
     write_sidecar,
 )
 from sound.audiofile._audioreader import as_tzinfo
@@ -786,3 +788,85 @@ def test_default_sidecar_path_is_where_all_files_are(tmp_path):
     )
     deep = tmp_path / "a" / "t1" / "x.wav"
     assert default_sidecar_path([[deep], [a]]) == tmp_path / "a" / "t1-x.sound.yaml"
+
+
+# --- source_path --------------------------------------------------------------
+
+
+def _same_recording(a, b):
+    assert (a.nframes, a.samplerate, a.start_datetime, a.channels) == (
+        b.nframes,
+        b.samplerate,
+        b.start_datetime,
+        b.channels,
+    )
+
+
+def test_source_path_of_an_audio_file_is_the_path_as_given(make_wav, monkeypatch):
+    make_wav("a.wav", ramp(100))
+    monkeypatch.chdir(make_wav("b.wav", ramp(100)).parent)
+    with AudioFile("a.wav") as af:
+        assert af.source_path == af.path == Path("a.wav")
+    with open_sound("a.wav") as snd:
+        assert snd.source_path == Path("a.wav")
+
+
+def test_source_path_of_a_paired_sidecar(make_wav):
+    wav = make_wav("rec.wav", ramp(100))
+    sidecar = write_sidecar(wav, samplerate=47998.7, channels=["mic"])
+    with open_sound(wav) as snd:
+        assert isinstance(snd, AudioFile)
+        assert snd.source_path == sidecar
+        assert snd.path == wav
+        with open_sound(snd.source_path) as again:
+            _same_recording(snd, again)
+    with AudioFile(wav) as af:  # opened directly, the sidecar is not applied
+        assert af.source_path == wav
+
+
+def test_source_path_of_a_one_segment_sidecar(make_wav, tmp_path):
+    wav = make_wav("rec.wav", ramp(100))
+    sidecar = write_sidecar(wav, path=tmp_path / "other.sound.yaml", samplerate=47000)
+    with open_sound(sidecar) as snd:
+        assert isinstance(snd, AudioFile)
+        assert (snd.source_path, snd.path) == (sidecar, wav)
+        with open_sound(snd.source_path) as again:
+            _same_recording(snd, again)
+
+
+def test_source_path_belongs_to_the_whole_not_its_parts(make_wav):
+    left, right = make_wav("L.wav", ramp(100)), make_wav("R.wav", ramp(100))
+    both = make_wav("LR.wav", ramp(100, 2))
+    sidecar = write_sidecar([[left, right], both])
+    with open_sound(sidecar) as snd:
+        assert isinstance(snd, SegmentedSound)
+        assert snd.source_path == sidecar
+        stack, second = snd.children
+        assert isinstance(stack, ChannelStackSound)
+        assert stack.source_path is None
+        assert [c.source_path for c in stack.children] == [left, right]
+        assert second.source_path == both
+        with open_sound(snd.source_path) as again:
+            _same_recording(snd, again)
+
+
+def test_sidecar_in_memory_has_no_source_path(make_wav, tmp_path):
+    make_wav("a.wav", ramp(100))
+    make_wav("b.wav", ramp(100))
+    one = Sidecar(segments=(Segment(("a.wav",)),), samplerate=47000)
+    with sound_from_sidecar(one, tmp_path) as snd:
+        assert isinstance(snd, AudioFile)
+        assert snd.source_path is None
+    two = Sidecar(segments=(Segment(("a.wav",)), Segment(("b.wav",))))
+    with sound_from_sidecar(two, tmp_path) as snd:
+        assert snd.source_path is None
+
+
+def test_sounds_combined_in_code_have_no_source_path(make_wav):
+    start = "2025-05-03T04:00:00"
+    a = AudioFile(make_wav("a.wav", ramp(100), 1000), start_datetime=start)
+    b = AudioFile(make_wav("b.wav", ramp(100), 1000), start_datetime=start)
+    assert SegmentedSound([a, b]).source_path is None
+    assert ChannelStackSound([a, b]).source_path is None
+    b2 = AudioFile(b.path, start_datetime="2025-05-03T04:00:01")
+    assert SegmentedSound.from_datetimes([a, b2]).source_path is None

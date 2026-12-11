@@ -15,6 +15,7 @@ from sound import (
     format_bytes,
     format_duration,
     format_info,
+    open_sound,
     write_sidecar,
 )
 from sound.__main__ import main
@@ -125,7 +126,7 @@ def test_describe_segmented_recording_with_gaps(make_wav):
         for i in range(2)
     ]
     info = describe(SegmentedSound(files, [0, 3000]))
-    assert info.label == "recording"
+    assert (info.label, info.value) == ("SegmentedSound", "")
     recording = info.find("Recording")
     assert recording.value == "2 segments with gaps"
     assert recording.find("recorded").value == (
@@ -177,7 +178,7 @@ def test_format_info():
 def test_command_line(rich_wav, capsys):
     assert main(["info", str(rich_wav)]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("rec.wav\n  Recording: one audio file\n")
+    assert out.startswith("rec.wav: AudioFile\n  Recording: one audio file\n")
     assert "      'fmt': 16 bytes\n" in out
     assert main(["info", "--no-chunks", str(rich_wav)]) == 0
     assert "RIFF chunks" not in capsys.readouterr().out
@@ -188,7 +189,7 @@ def test_command_line_reports_failures_and_carries_on(rich_wav, tmp_path, capsys
     assert main(["info", str(missing), str(rich_wav)]) == 1
     captured = capsys.readouterr()
     assert "missing.wav" in captured.err
-    assert captured.out.startswith("rec.wav\n")
+    assert captured.out.startswith("rec.wav: AudioFile\n")
 
 
 def test_info_repr_is_the_text_tree():
@@ -204,7 +205,7 @@ def test_sound_describe_method(rich_wav):
     assert info.find("Recording", "frames").value == "48,000"
     with pytest.raises(KeyError, match="RIFF chunks"):
         info.find("File", "RIFF chunks")
-    assert repr(info).startswith("rec.wav\n  Recording: one audio file\n")
+    assert repr(info).startswith("rec.wav: AudioFile\n  Recording: one audio file\n")
 
 
 def test_sound_describe_method_on_segmented_sound(make_wav):
@@ -286,7 +287,7 @@ def test_info_html_opens_only_recording(rich_wav):
     with AudioFile(rich_wav) as af:
         sections = _sections(af.describe(chunks=True)).sections
     assert [title for title, is_open in sections if is_open] == [
-        "rec.wav",
+        "rec.wav: AudioFile",
         "Recording: one audio file",
     ]
     closed = {title for title, is_open in sections if not is_open}
@@ -301,9 +302,37 @@ def test_info_html_closes_segments(make_wav):
     ]
     sections = _sections(SegmentedSound(files, [0, 1000, 2000]).describe()).sections
     assert [title for title, is_open in sections if is_open] == [
-        "recording",
+        "SegmentedSound",
         "Recording: 3 segments",
     ]
     assert ["Parts", False] in sections
     for i in range(3):
         assert [f"segment {i}: {i}.wav, at frame {i * 1000:,}", False] in sections
+
+
+def test_describe_names_the_sidecar_it_was_opened_from(make_wav):
+    wav = make_wav("rec.wav", ramp(48000))
+    sidecar = write_sidecar(wav, channels=["mic"])
+    with open_sound(wav) as snd:
+        info = snd.describe()
+    assert (info.label, info.value) == ("rec.sound.yaml", "AudioFile")
+    assert info.children[0] == Info("Sidecar", str(sidecar))
+    assert info.find("File", "path").value == str(wav)
+
+
+def test_describe_segmented_recording_from_a_sidecar(make_wav):
+    files = [make_wav(f"{i}.wav", ramp(1000), 1000) for i in range(2)]
+    sidecar = write_sidecar(files)
+    with open_sound(sidecar) as snd:
+        info = snd.describe()
+    assert (info.label, info.value) == (sidecar.name, "SegmentedSound")
+    assert info.find("Sidecar").value == str(sidecar)
+    assert describe_path(sidecar, chunks=False) == info
+
+
+def test_describe_plain_audio_file_has_no_sidecar_section(rich_wav):
+    with AudioFile(rich_wav) as af:
+        info = af.describe()
+    assert (info.label, info.value) == ("rec.wav", "AudioFile")
+    with pytest.raises(KeyError, match="Sidecar"):
+        info.find("Sidecar")

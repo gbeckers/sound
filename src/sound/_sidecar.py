@@ -771,7 +771,9 @@ def sound_from_sidecar(
         A :class:`~sound.SegmentedSound` of segments, each an
         :class:`~sound.AudioFile` or, for several files, a
         :class:`~sound.ChannelStackSound`. A recording that is one segment is
-        returned as that segment itself.
+        returned as that segment itself. Its
+        :attr:`~sound.Sound.source_path` is ``None``, as ``sidecar`` need not
+        be a file; :func:`open_sound` sets it to the sidecar file.
 
     Raises
     ------
@@ -887,6 +889,9 @@ def sound_from_sidecar(
             segment_sound._start_datetime = placed
         sound._start_datetime = anchor
         sound._set_description(channels=sidecar.channels, metadata=metadata)
+        # For one segment this is an AudioFile, which would otherwise name its
+        # own file; but the description came from the sidecar.
+        sound._source_path = None
         return sound
     except Exception:
         for s in opened:
@@ -906,6 +911,9 @@ def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
     overrides apply; without one the file is opened as it is. Opening an audio
     file never returns more than that file.
 
+    The result's :attr:`~sound.Sound.source_path` is the sidecar that was
+    applied, if any, and else the audio file.
+
     Parameters
     ----------
     path :
@@ -921,7 +929,9 @@ def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
     """
     path = Path(path)
     if path.suffix.lower() in (".yaml", ".yml"):
-        return sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
+        sound = sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
+        sound._source_path = path
+        return sound
     sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
     if not sidecar_path.exists():
         return AudioFile(path, dtype=dtype)
@@ -936,4 +946,6 @@ def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
             f"{', '.join(listed)}. To open that recording, open the sidecar "
             f"itself; to open {path.name} alone, rename the sidecar."
         )
-    return sound_from_sidecar(sidecar, sidecar_path.parent, dtype=dtype)
+    sound = sound_from_sidecar(sidecar, sidecar_path.parent, dtype=dtype)
+    sound._source_path = sidecar_path
+    return sound

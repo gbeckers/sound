@@ -251,10 +251,16 @@ class AudioFile(Sound):
             start_datetime=start,
             channels=channels,
             metadata=descriptive,
+            source_path=self._path,
         )
 
     @property
     def path(self) -> Path:
+        """The audio file that samples are read from.
+
+        Not always :attr:`~sound.Sound.source_path`: when a sidecar was
+        applied, that is the sidecar.
+        """
         return self._path
 
     @property

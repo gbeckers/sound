@@ -102,6 +102,9 @@ class Sound(ABC):
         ``ch0``, ``ch1``, ….
     metadata :
         Descriptive metadata; see :attr:`metadata`.
+    source_path :
+        The file this recording's description comes from, if any; see
+        :attr:`source_path`.
     """
 
     def __init__(
@@ -114,6 +117,7 @@ class Sound(ABC):
         start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
+        source_path: str | Path | None = None,
     ) -> None:
         samplerate = float(samplerate)
         if not math.isfinite(samplerate) or samplerate <= 0:
@@ -129,6 +133,7 @@ class Sound(ABC):
         self._start_datetime: datetime | None = None
         self._channels: tuple[Channel, ...] = ()
         self._metadata: Mapping[str, Any] = MappingProxyType({})
+        self._source_path = None if source_path is None else Path(source_path)
         self._set_description(
             start_datetime=start_datetime,
             channels=_as_channels(channels, self._nchannels),
@@ -221,6 +226,25 @@ class Sound(ABC):
     def metadata(self) -> Mapping[str, Any]:
         """Descriptive metadata (recordist, location, notes, …); read-only."""
         return self._metadata
+
+    @property
+    def source_path(self) -> Path | None:
+        """The file this recording's description comes from, or ``None``.
+
+        For a recording opened with :func:`~sound.open_sound` this is the
+        sidecar that was applied, if there was one, and else the audio file;
+        ``open_sound(sound.source_path)`` opens the same recording again. An
+        :class:`~sound.AudioFile` opened directly has its own path.
+
+        It belongs to this object only. The parts of a recording keep their
+        own (an audio file's path, or ``None``), and a recording combined in
+        code, such as a :class:`~sound.SegmentedSound` of files, has
+        ``None``: no file describes it. Values given in code, such as a
+        ``samplerate`` override, come from no file and are not covered.
+
+        The path is kept as it was given, so a relative path stays relative.
+        """
+        return self._source_path
 
     # --- time -----------------------------------------------------------
 
