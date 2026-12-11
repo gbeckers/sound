@@ -37,7 +37,7 @@ them.
   [How audio files are read](reading-files.md).
 - Recordings of several files, wrong clocks, names of channels: sidecars, in
   [Reading recordings in Python](library.md) and, technically, in
-  [the design document](design-proposal.md).
+  [the design document](design.md).
 
 ```{toctree}
 :caption: Using it
@@ -53,5 +53,11 @@ library
 
 api
 reading-files
-design-proposal
+```
+
+```{toctree}
+:caption: For developers
+:maxdepth: 2
+
+design
 ```

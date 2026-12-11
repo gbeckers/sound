@@ -124,8 +124,8 @@ python -m sound info recording.wav
 - [Installing](docs/installing.md)
 - [Reading recordings in Python](docs/library.md)
 - [How audio files are read](docs/reading-files.md)
-- [Design of the sidecar format and the `Sound` class](docs/design-proposal.md)
-  (technical)
+- [Design of the library](docs/design.md): how it works and why, including
+  the sidecar format (technical)
 
 The same pages, with a reference of the Python library, are built as a website
 with Sphinx from the `docs` folder.

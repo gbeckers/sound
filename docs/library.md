@@ -332,7 +332,7 @@ with open_sound("night.sound.yaml") as snd:
   only if you say what to write there, with `fill=0`.
 
 The format of sidecars is described in
-[the design document](design-proposal.md); {func}`~sound.load_sidecar` and
+[the design document](design.md#sidecars); {func}`~sound.load_sidecar` and
 {func}`~sound.write_sidecar` read and write them from Python.
 
 All classes and functions are listed in the [reference](api.md).

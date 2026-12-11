@@ -1,0 +1,442 @@
+# Design
+
+How `sound` is built and why: one place for the logic that is otherwise spread
+over the code, its docstrings and the history in git. It is written for those
+who work on the library, and for users who want to know exactly what it does.
+
+This page describes the code as it is now. A change to the design goes with a
+change to this page, in the same commit. History belongs in git, not here; the
+reasons for decisions do belong here.
+
+## Scope
+
+`sound` reads recordings: audio files, and recordings of many files described
+by a sidecar. It also writes stretches of recordings to new WAVE files, reads
+and writes sidecars, and keeps annotations. It has no graphical interface and
+does no analysis.
+
+Two other packages build on it, in a repository of their own:
+
+- `soundexplorer`, the graphical programs: the explorer, the browser of
+  oscillogram and spectrogram, the sidecar editor and the inspector, and
+  simple annotation by hand.
+- `soundlab`, which finds the edges of sounds and has an annotator that uses
+  them. It is not stable.
+
+`sound` never imports either, with one exception: {meth}`~sound.Sound.browse`
+imports `soundexplorer` when it is called, and says so if it is not installed.
+Other programs, notelab among them, read audio through `sound`, so a change to
+the public interface reaches them too.
+
+Dependencies are NumPy, PyYAML (sidecars) and `soundfile` (libsndfile, for all
+formats other than uncompressed WAVE). `ruamel.yaml` is used if it is
+installed, to keep comments when a sidecar is updated; it is not required.
+
+## The core model
+
+A {class}`~sound.Sound` is a rectangular array of `nframes × nchannels`
+samples with one sample rate and, optionally, a time at which frame 0 was
+recorded. Samples are read from disk only when they are asked for.
+
+**Frames are the unit of position.** Every position inside the library is an
+integer frame index. Seconds and times are converted to frames where they come
+in (`frame_at`, `read_at`) and back where they go out (`datetime_at`,
+`annotation_table`). Annotations, too, are kept in frames, so that they stay
+where they are in the sound when a sidecar corrects the sample rate.
+
+**The sample rate is a float.** A file header states a nominal rate, usually a
+whole number; a sidecar may replace it with a measured one such as 47998.7 Hz.
+{attr}`~sound.Sound.samplerate` is the rate in use; for an
+{class}`~sound.AudioFile`, `nominal_samplerate` is the one in the header.
+{func}`~sound.file_samplerate` gives the header's rate of a recording of any
+kind. Times written by programs that know nothing of sidecars (Praat
+TextGrids, Raven tables) count seconds at that rate, so they are converted to
+frames with it, and not with the corrected rate.
+
+**`start_datetime` is a time-zone-aware `datetime`, or `None`.** It is when
+frame 0 was recorded. It has microsecond resolution, but that limits only how
+precisely the start is stated: no arithmetic inside the library goes through
+datetimes, and a frame lasts 21 µs at 48 kHz.
+
+**Elapsed time is counted in UTC.** Between a frame and a time,
+`seconds_between` and `add_seconds` (in `_datetimes.py`) go through UTC. The
+zone of `start_datetime` only decides how a time is written. A change of the
+clocks for daylight saving time during a recording therefore does not shift
+its frames. Python's own arithmetic between two `datetime`s with the same
+`tzinfo` does not do this, and must not be used for it.
+
+**Times as they are given.** A time may be a `datetime` (a `pandas.Timestamp`
+included), ISO 8601 text or a `numpy.datetime64`; `as_datetime` (in
+`_datetimes.py`) turns each into a plain `datetime`, rounding below a microsecond. A date
+without a time of day is refused in every form and every place, sidecars
+included: it does not say when a recording started. A time without an offset
+stays naive until the place where it is used decides its zone:
+
+- in `frame_at` and `read_at` it is on the clock of the recording, that is in
+  the `tzinfo` of `start_datetime`;
+- a timestamp embedded in an audio file is in the `timezone` given to
+  {class}`~sound.AudioFile` or in the sidecar, and in UTC without one;
+- a `start` in a sidecar is in its `timezone`.
+
+A `timezone` is an IANA name, which follows that zone's changes for daylight
+saving time, or a fixed offset `±HH:MM` (east positive), for a recorder whose
+clock does not change.
+
+**Gaps are part of the timeline.** A recording made of segments with time
+between them has frames for that time too, so that frame `N` is always at
+`start_datetime + N / samplerate`. {attr}`~sound.Sound.coverage` lists the
+stretches that hold recorded samples.
+
+**Nothing is cached.** Reads go to the file each time. There are no side files
+with precomputed overviews; the programs in `soundexplorer` work by reading
+only what they need.
+
+## The `Sound` class and its kinds
+
+{class}`~sound.Sound` is an abstract base class. A subclass passes the shape,
+dtype, start time, channels, metadata and `source_path` to `Sound.__init__`
+and implements one method:
+
+```python
+def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray
+```
+
+It returns frames `[start, stop)` as an array that the caller owns, of shape
+`(stop - start, n)` and dtype `self.dtype`. The arguments are already checked:
+`0 <= start < stop <= nframes`, and `channels` is `None` (all, in order) or a
+non-empty list of valid indices.
+
+Everything else is written once, in `Sound`: `read_frames`, `read_at`,
+`read_strided_frames`, `iter_blocks`, the conversions between frames and
+times, `write`, `describe` and `browse`. So every kind of Sound behaves the
+same at its bounds: a read outside `[0, nframes]` raises, and nothing is
+silently clipped. A selection of one channel as an `int` drops the channel
+axis; a list keeps it, as in NumPy indexing.
+
+The kinds in the library:
+
+| Class | Is | Children must share |
+|---|---|---|
+| {class}`~sound.AudioFile` | one audio file | – |
+| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames, dtype |
+| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels, dtype |
+
+They nest: a recording of several files is a `SegmentedSound` of segments,
+each an `AudioFile` or a `ChannelStackSound` of `AudioFile`s.
+
+`SegmentedSound` takes offsets in frames. The first is 0 and children may not
+overlap. A read that touches a gap raises, unless the Sound has a `fill`
+value; then the gap is filled with it. `SegmentedSound.from_datetimes` places
+children by their own start times.
+
+`ChannelStackSound` takes its start time from its first child and does not
+compare the others': recorders that write one file per channel often stamp
+them a moment apart. When the children's channels have the same names, as
+mono files that all call their channel `ch0` do, the channels are renamed
+`ch0`, `ch1`, ….
+
+The children of both must agree exactly. Files that differ in sample rate or
+bit depth, or channel files of one segment that differ by a few frames, are an
+error, not something that is fixed up.
+
+**Channels.** Each channel is a {class}`~sound.Channel`: a name and, for
+calibration, a `scale` and `unit` (a sample normalized to full scale, times
+`scale`, is a value in `unit`). Reads never apply the scale.
+
+**Metadata** is a read-only mapping of descriptive entries: recordist,
+description, location, recorder, microphones, technique, notes, copyright,
+and `usermetadata`, which is free-form.
+
+**`source_path`** is the file the recording's description comes from: the
+sidecar if one was applied, and otherwise the audio file. `open_sound` sets
+it, so `open_sound(sound.source_path)` opens the same recording again. It
+belongs only to the object that was opened:
+
+- the parts of a recording keep their own (an `AudioFile` its path, a
+  `ChannelStackSound` part `None`);
+- a recording put together in code has `None`, because no file describes it;
+- {func}`~sound.sound_from_sidecar`, given a `Sidecar` in memory, returns
+  `None`, because that sidecar need not be a file;
+- a slice or view of a recording, should those ever exist, does not inherit
+  its parent's: opening that file gives the whole recording.
+
+Values given in code, such as a `samplerate` passed to `AudioFile`, come from
+no file and are not covered by it. For an `AudioFile`, `path` is the file the
+samples are read from; it differs from `source_path` exactly when a sidecar
+was applied.
+
+**Threads.** Several threads may read from one open Sound at the same time.
+The reader of uncompressed WAVE opens the file anew for each read; the reader
+for libsndfile reads one thread at a time, with a lock.
+
+## Reading files
+
+{class}`~sound.AudioFile` reads uncompressed WAVE (RIFF, RF64, BW64; PCM or
+IEEE float) itself: it reads the header and metadata chunks once, then goes
+straight to the bytes of the frames asked for. Everything else, and WAVE files
+with compressed samples, it hands to libsndfile through `soundfile`. MP3 files
+get help first, so that their length is right. What happens in each case, and
+what it means for frame numbers, is described in
+[How audio files are read](reading-files.md).
+
+`dtype` decides what reads return. With `float32` (the default) or `float64`,
+integer samples are scaled so that full scale is [-1, 1] and float samples are
+returned as stored. `int16` and `int32` use the full integer range. `native`
+returns the samples as stored, with 24-bit samples sign-extended into int32.
+
+A file that exists but is not audio that can be read raises
+{class}`~sound.UnreadableAudioError`, a `ValueError`; a missing file raises
+`FileNotFoundError`.
+
+### What a file says about itself
+
+`AudioFile.embedded_metadata` is an `AudioMetadata`: a small set of common
+fields gathered from the `bext`, `olym` (Olympus recorders), `iXML`,
+`LIST-INFO` and `PEAK` chunks of a WAVE file, or from libsndfile's tags for
+other formats. Where several chunks could give a field, the order of
+preference is documented at the field, and `AudioMetadata.sources` records
+the chunk that did. `AudioFile.riff` gives the chunks themselves.
+
+From this, `AudioFile` takes:
+
+- **the start time**, only from sources that carry a time of day (`bext`,
+  `olym`). For `bext`, the `timereference` field (samples since midnight)
+  gives the start to the sample; it is used when it agrees with the
+  origination time to within a second, because some recorders put unrelated
+  timecode there;
+- **channel names** from the `iXML` track list, if it names as many tracks as
+  there are channels and no name twice;
+- **descriptive metadata**: description, recordist, recorder, notes,
+  copyright and location.
+
+`AudioFile.sources` says where the sample rate, start time and channels came
+from: a chunk such as `"fmt"`, `"bext/timereference"` or `"iXML/TRACK_LIST"`,
+`"sndfile"`, `"override"` for a value given in code, or `"sidecar"`.
+
+## Sidecars
+
+A sidecar is a YAML file that says which audio files make up a recording, how
+they sit on its timeline, and what to use instead of what the files say about
+themselves. It is named `<stem>.sound.yaml` by convention, and file names in
+it are relative to its own folder. The schema, version 1, with every key:
+
+```yaml
+sound: 1                      # schema version, required
+
+segments:                     # required, at least one, in time order
+  - [day1_001_A.wav, day1_001_B.wav]    # two files, channels stacked
+  - [day1_002_A.wav, day1_002_B.wav]    # no start: follows the previous one
+  - files: [day2_001_A.wav, day2_001_B.wav]
+    start: 2025-05-04T04:10:00+02:00    # its own start: a gap may precede it
+
+timing: contiguous            # contiguous (default) | embedded
+fill: 0                       # value for gap frames; omit: gap reads raise
+
+samplerate: 47998.7           # Hz; replaces the rate in the file headers
+start: 2025-05-03T04:12:10.250+02:00    # time of frame 0
+timezone: Europe/Amsterdam    # for times without an offset; or "+01:00"
+channels:                     # one entry per channel of the whole recording
+  - name: left
+    scale: 0.0012             # normalized sample × scale = value in unit
+    unit: Pa
+  - right                     # just a name
+
+metadata:                     # these keys only
+  recordist: ...
+  description: ...
+  location: {description: ..., latitude: ..., longitude: ..., elevation: ...}
+  recorder: ...
+  microphones: [...]
+  technique: ...
+  notes: ...
+  copyright: ...
+usermetadata:                 # free-form, never checked
+  anything: goes
+```
+
+The module docstring of `sound._sidecar` holds the same schema; the two should
+agree.
+
+### Rules
+
+**Segments.** A segment is written as a file name, a list of file names whose
+channels are stacked, or a mapping with `files` and an optional `start`.
+
+**Where a segment sits on the timeline**, by the first of these that applies:
+
+1. its own `start` (for the first segment, the top-level `start`);
+2. with `timing: embedded`, the start time embedded in its first file;
+3. otherwise, it directly follows the previous segment.
+
+The first segment without a `start` takes the time embedded in its first file,
+whatever `timing` is; that is the start of the recording, or there is none.
+`timing: embedded` is for triggered recorders, whose many files are placed by
+their own timestamps without a `start` for each; a file without a timestamp is
+then an error. A segment with a `start` in a recording without a start time is
+an error too.
+
+Offsets are computed once, when the recording is opened, as
+`round((segment start − recording start) × samplerate)` with the sample rate
+in use, and the elapsed time counted in UTC. Segments that overlap after this
+rounding are an error, to be fixed with an explicit `start`; nothing is
+guessed. Every segment then gets the start time that its place on the timeline
+implies, which need not be what its file says; where that differs, the source
+of its start time becomes `"sidecar"`.
+
+**Overrides.** `samplerate`, `start`, `timezone`, `channels` and every key of
+`metadata` replace what the files say. Nothing is cross-checked against the
+files. The metadata of the recording is that of its first file, updated with
+the sidecar's. Giving both the top-level `start` and a `start` on the first
+segment is an error.
+
+**Strictness.** Unknown keys, at the top level, in `metadata` or in
+`location`, raise: a typo such as `samplerates` is not silently ignored. A
+sidecar of a later schema version is not read.
+
+**YAML.** PyYAML follows YAML 1.1, which turns `14:12:10` into the integer
+51130, `no` into `False` and `007` into 7, and builds datetimes itself. The
+loader (`strict_yaml_loader`) converts only plain decimal numbers,
+`true`/`false` and `null`; everything else stays text, and times are parsed by
+`Sidecar`. A fixed offset such as `+10:00` is best quoted all the same, for
+other YAML readers.
+
+**Files are listed, never matched by a pattern**, so that a sidecar is a
+complete description that gives the same recording every time.
+
+### Opening
+
+{func}`~sound.open_sound` opens a `.yaml` or `.yml` file as a sidecar. Any
+other file is audio: if `<stem>.sound.yaml` lies next to it and lists that
+file alone, the two are a pair and the sidecar is applied; if that sidecar
+describes something else, `open_sound` raises rather than guess which was
+meant. Without a sidecar the file is opened as it is. Opening an audio file
+never gives more than that file.
+
+{func}`~sound.sound_from_sidecar` builds the recording: every file is opened
+as an `AudioFile` with the sidecar's sample rate and time zone, each segment
+of several files becomes a `ChannelStackSound`, the offsets are computed, and
+the segments become a `SegmentedSound`. A recording of one segment is returned
+as that segment itself. If anything fails, the files that were opened are
+closed again.
+
+### Writing sidecars
+
+- {func}`~sound.write_sidecar` makes a new sidecar for audio files. By default
+  it is placed next to the first file: `<stem>.sound.yaml` for one file, which
+  pairs the two, and `<first stem>-<last stem>.sound.yaml` for several.
+  It does not replace an existing sidecar unless asked to.
+- {func}`~sound.arrange_files` proposes the segments for the files of a
+  recorder: files in natural order of their names, and files in one folder
+  that say they start at the same moment, with the same length and sample
+  rate, together as the channels of one segment. Files without a start time
+  are never put together. The result is a proposal to look at.
+- {func}`~sound.dump_sidecar` writes a sidecar from scratch, without comments.
+  {func}`~sound.save_sidecar` updates an existing one and rewrites only what
+  changed, so that comments and layout survive; that needs `ruamel.yaml`, and
+  without it the file is rewritten, with a warning.
+
+## Annotations
+
+An {class}`~sound.Annotation` is a stretch of a recording, in frames
+`[start, stop)`, optionally with a band of frequencies (as fractions of the
+sample rate, 0 to 0.5) and a channel, and with a label, a note and a structure
+(`id`, `level`, `parent`, `flags`). The annotations of a recording are kept in
+`<stem>.annot.json` next to it; `night.wav` and `night.sound.yaml` share
+`night.annot.json`. Each annotator may keep a file of their own,
+`<stem>.<variant>.annot.json`. The format is described in full in the module
+docstring of `sound._annotations`.
+
+- **Frames and fractions, not seconds and hertz,** so that annotations stay
+  where they are in the sound when a sidecar corrects the sample rate. Frames
+  are counted in the recording as it is arranged: adding files before an
+  annotation, or changing a gap before it, moves it.
+  {func}`~sound.annotation_table` converts to seconds, hertz and times with
+  the sample rate and start time that the recording has now.
+- **One annotation per line** in the file, so that a change shows as a change
+  to one line in git or diff.
+- **What the library does not understand, it keeps.** Unknown keys of the
+  file or of an annotation are written back as they were. The `snap` settings
+  (of the file, and of an annotation whose edges were found in the sound)
+  belong to `soundlab`, which finds edges; `sound` keeps them as an opaque
+  mapping and does not look inside.
+- **A file of a later version is not read**, rather than read wrongly.
+- **Raven.** {func}`~sound.write_raven_selections` and
+  {func}`~sound.read_raven_selections` convert to and from Raven's selection
+  tables. They use the files' own sample rate by default, because Raven knows
+  nothing of sidecars, and count time as Raven does when it opens the files of
+  a recording one after the other: without the gaps.
+
+## Writing audio
+
+{meth}`~sound.Sound.write` writes frames `[start, stop)` of any Sound to a new
+WAVE file. The files that are read are never changed or replaced.
+
+- **Samples are copied, not converted.** The new file has the encoding of the
+  files that are read, where the Sound's `dtype` holds their samples exactly.
+  `float32` does not hold those of 32-bit integer or 64-bit float files; of
+  those, what the Sound gives is written, as 32-bit float.
+- **A file over 4 GB is written as RF64,** not BW64: the two differ only in
+  their first four bytes here, and libsndfile reads RF64 but not the same
+  file marked BW64.
+- **The file says what WAVE can say**: the start time to the sample (`bext`
+  date and `timereference`), channel names (`iXML`), and the description,
+  recordist, notes, copyright and location (`bext`, `LIST-INFO`, `iXML`). A
+  line in the `bext` coding history says which frames of which files it was
+  made from.
+- **What WAVE cannot say goes in a sidecar** next to it: a time zone other
+  than UTC, a sample rate that is not a whole number, scale and unit of
+  channels, other metadata. Which of these are needed is not decided by rule
+  but by looking: the new file is opened, and whatever it says differently
+  from the Sound goes into the sidecar. `open_sound` on the new file then
+  gives back what the Sound says. Without differences no sidecar is written.
+- **Gaps** are written only with a `fill` value.
+- **All or nothing.** The file appears under its name when it is complete; if
+  writing fails or is stopped, nothing is left behind.
+
+## Describing a recording
+
+{func}`~sound.describe` turns any Sound into an {class}`~sound.Info` tree: a
+label, a value, and children. The same tree is shown by
+`Sound.describe()` at the prompt, by `python -m sound info`, and by the
+inspector of `soundexplorer`, so that all three say the same.
+
+- The top line is the name of `source_path` with the class of the Sound as
+  its value, or the class alone when there is no `source_path`. A sidecar
+  gets a section of its own with its full path.
+- Values are text for reading, not numbers to compute with: those are the
+  properties of the Sound.
+- `repr` and `str` of an `Info` are the tree as indented text. In Jupyter it
+  is HTML, with sections that open and close; only the top and the
+  `Recording` section are open at first (`Info.expanded`). Labels and values
+  come from inside files and are escaped.
+- `describe_path` opens a path and adds the warnings raised while opening it,
+  which a Sound does not keep.
+
+## Conventions
+
+- **Raise rather than guess.** Overlapping segments, files that do not fit
+  together, a sidecar that describes another file, unknown keys, a later
+  format version, a read past the end or into a gap without `fill`: all
+  raise, with a message that says what to change.
+- **Warn about the file, not the code.** A file that is damaged but can be
+  read, such as a WAVE file whose header says more frames than there are, is
+  read as far as it goes, with a warning.
+- **Keep what is given.** Paths stay as they were given, relative or not;
+  unknown entries in annotation files are kept; a sidecar is updated rather
+  than rewritten where possible.
+- **Text for people.** Error messages and documentation are written for
+  scientists and recordists, not only for programmers.
+
+## Open questions and limits
+
+- **Calibration in reads.** The scale and unit of each channel are known, but
+  reads return raw samples. Whether reads should be able to apply the scale
+  waits for a real need.
+- **Generating sidecars.** {func}`~sound.arrange_files` proposes segments by
+  what the files say. Recognising the naming schemes of particular recorders
+  is not done.
+- **One recording, one format.** All files of a recording must have the same
+  sample rate and dtype, and the channel files of a segment the same number of
+  frames.
+- **Clock drift** between recorders that each keep their own clock is not
+  corrected.
