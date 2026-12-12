@@ -23,6 +23,7 @@ import datetime
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 from sound.audiofile._wavemetadatachunks import (
@@ -101,6 +102,13 @@ class AudioMetadata:
     # need to know the provenance of a value, or to decide whether to trust
     # one source over another for a downstream sidecar.
     sources: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # These harvested mappings have scalar values. Copy before wrapping so
+        # neither the caller nor a cached metadata reader can mutate them.
+        if self.location is not None:
+            object.__setattr__(self, "location", MappingProxyType(dict(self.location)))
+        object.__setattr__(self, "sources", MappingProxyType(dict(self.sources)))
 
 
 def _clean(s: str | None) -> str | None:

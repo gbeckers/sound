@@ -60,6 +60,49 @@ for path in sorted(folder.iterdir()):
 
 A missing file raises `FileNotFoundError`, as usual.
 
+### Metadata snapshots
+
+`Sound` copies metadata on input and returns an independent snapshot on every
+access. The outer mapping is read-only. Nested containers keep their normal
+types and can be edited locally:
+
+```python
+description = snd.metadata
+description["location"]["latitude"] = 52.0
+# snd.metadata still has the original latitude
+```
+
+Stacks and segmented recordings inherit an independent description from their
+first child, unless metadata is explicitly supplied. They do not track later
+changes to that child's description.
+
+`Sidecar.metadata` and `Sidecar.usermetadata` behave the same way. To edit a
+sidecar, make a replacement and explicitly save it:
+
+```python
+from dataclasses import replace
+from sound import load_sidecar, save_sidecar
+
+sidecar = load_sidecar("night.sound.yaml")
+data = sidecar.to_dict()  # independent editable data, including nested values
+data.setdefault("usermetadata", {})["reviewed"] = True
+updated = replace(sidecar, usermetadata=data["usermetadata"])
+save_sidecar(updated, "night.sound.yaml")
+```
+
+`AudioFile.embedded_metadata` remains cached. Its `location` and provenance
+`sources` mappings are immutable.
+
+Migration: editing nested values retrieved from a recording or sidecar no
+longer changes its stored description. Top-level sidecar metadata assignment
+now raises `TypeError`; use a replacement as above. Metadata values must
+support independent Python deep copying. Failures raise `TypeError` with the
+original cause. For custom objects, implementing a correct copy protocol is
+the caller's responsibility. Being copyable does not mean a value can be saved
+to YAML; arrays and custom objects are not automatically converted to YAML
+data. Large metadata values are copied on access, so retain a retrieved snapshot
+when using it repeatedly.
+
 ### Everything about a recording at a glance
 
 {meth}`~sound.Sound.describe` gives an overview of a recording: its timing,
