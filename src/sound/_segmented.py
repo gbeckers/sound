@@ -50,7 +50,12 @@ class SegmentedSound(Sound):
         Time of frame 0, with its zone or offset; as for :class:`Sound`. By
         default the first child's.
     channels :
-        Channel descriptions. By default the first child's.
+        Channel descriptions. By default the first child's, requiring exact
+        agreement of scale and unit at each channel position across children.
+        Names may differ; the first child's names are retained. Explicit
+        descriptions replace this check and assert that they apply throughout
+        the result. Names alone explicitly remove calibration. No samples are
+        rescaled and no missing calibration or unit conversion is inferred.
     metadata :
         Descriptive metadata. By default the first child's.
 
@@ -85,6 +90,22 @@ class SegmentedSound(Sound):
                         f"{name} mismatch at child {i}: "
                         f"{getattr(c, name)} != {getattr(first, name)}"
                     )
+            if channels is None:
+                for channel, (reference, candidate) in enumerate(
+                    zip(first.channels, c.channels, strict=True)
+                ):
+                    if (
+                        candidate.scale != reference.scale
+                        or candidate.unit != reference.unit
+                    ):
+                        raise ValueError(
+                            f"calibration mismatch at child {i}, channel {channel}: "
+                            f"scale={candidate.scale!r}, unit={candidate.unit!r}; "
+                            f"child 0 has scale={reference.scale!r}, "
+                            f"unit={reference.unit!r}. Supply channels explicitly "
+                            "only if one description applies to the whole result; "
+                            "this does not rescale samples."
+                        )
         if offsets is None:
             offsets = [0]
             for c in children[:-1]:
@@ -135,7 +156,8 @@ class SegmentedSound(Sound):
         Raises
         ------
         ValueError
-            A child has no ``start_datetime``, or children overlap.
+            A child has no ``start_datetime``, children overlap, or their
+            properties (including inherited calibration) do not agree.
         """
         if any(c.start_datetime is None for c in children):
             raise ValueError("every child needs a start_datetime")

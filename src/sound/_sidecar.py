@@ -892,20 +892,25 @@ def sound_from_sidecar(
                 )
             offsets.append(offset)
 
+        if (
+            sidecar.channels is not None
+            and len(sidecar.channels) != segments[0].nchannels
+        ):
+            raise ValueError(
+                f"`channels` describes {len(sidecar.channels)} channels but "
+                f"the recording has {segments[0].nchannels}"
+            )
         sound: Sound
         if len(segments) == 1:
             sound = segments[0]
         else:
             try:
-                sound = SegmentedSound(segments, offsets, fill=sidecar.fill)
+                sound = SegmentedSound(
+                    segments, offsets, fill=sidecar.fill, channels=sidecar.channels
+                )
             except ValueError as e:
                 message = str(e).replace("at child", "at segment")
                 raise ValueError(f"the segments do not fit together: {message}") from e
-        if sidecar.channels is not None and len(sidecar.channels) != sound.nchannels:
-            raise ValueError(
-                f"`channels` describes {len(sidecar.channels)} channels but "
-                f"the recording has {sound.nchannels}"
-            )
         # A one-segment recording can be a file or stack, not a SegmentedSound.
         # Its root policy must still reflect the sidecar's fill setting.
         sound._set_fill(sidecar.fill)

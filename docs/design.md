@@ -209,6 +209,30 @@ floats. No resampling or implicit integer quantization is performed.
 calibration, a `scale` and `unit` (a sample normalized to full scale, times
 `scale`, is a value in `unit`). Reads never apply the scale.
 
+When `SegmentedSound` inherits channel descriptions, every child's scale and
+unit must agree exactly with the first child's at each channel position.
+Missing values compare as missing: unknown calibration is not equivalent to
+a scale of 1, and matching incomplete descriptions remain incomplete. Scales
+have no comparison tolerance; units are compared literally, without parsing
+aliases or converting units. A mismatch raises `ValueError` identifying the
+child, channel and both descriptions. Different names are accepted without a
+warning, and the first child's names are retained. Channel correspondence is
+positional; matching descriptions do not establish microphone identity.
+
+Explicit `channels=` descriptions replace the inherited compatibility check.
+They assert that one description applies to the whole result, without
+rescaling samples or modifying children. Supplying names alone explicitly
+removes calibration from the composite's description. Dimensions, sample rates
+and sample representations must still be compatible. Sidecar channel overrides
+are passed during segment construction, so they have the same semantics.
+`from_datetimes` and nested composites follow the same rules, comparing the
+descriptions each child advertises. Stacked simultaneous channels may have
+different calibrations; segmentation compares corresponding output channels.
+
+These are checks of declared metadata, not measurements of calibration.
+Genuinely different factors over time require separate recordings or explicit
+sample transformations before constructing a uniformly calibrated result.
+
 **Metadata** is a read-only mapping of descriptive entries: recordist,
 description, location, recorder, microphones, technique, notes, copyright,
 and `usermetadata`, which is free-form.
