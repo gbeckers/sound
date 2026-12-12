@@ -117,7 +117,8 @@ class _OpenFiles:
 
 
 _open_files = _OpenFiles()
-os.register_at_fork(after_in_child=_open_files.reset_after_fork)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_open_files.reset_after_fork)
 
 
 class SoundFileReader:
