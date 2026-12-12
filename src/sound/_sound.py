@@ -30,7 +30,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from numbers import Real
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Self, cast
 
 import numpy as np
@@ -44,6 +43,7 @@ from ._datetimes import (
     seconds_between,
 )
 from ._indices import as_index
+from ._metadata import copy_metadata, metadata_snapshot
 from ._samples import SampleFormat, format_for_dtype
 
 if TYPE_CHECKING:
@@ -215,7 +215,7 @@ class Sound(ABC):
             raise ValueError("sample_format does not match the output dtype")
         self._start_datetime: datetime | None = None
         self._channels: tuple[Channel, ...] = ()
-        self._metadata: Mapping[str, Any] = MappingProxyType({})
+        self._metadata: Mapping[str, Any] = {}
         self._source_path = None if source_path is None else Path(source_path)
         self._set_description(
             start_datetime=start_datetime,
@@ -247,7 +247,7 @@ class Sound(ABC):
         if channels is not None:
             self._channels = _as_channels(channels, self._nchannels)
         if metadata is not None:
-            self._metadata = MappingProxyType(dict(metadata))
+            self._metadata = copy_metadata(metadata)
 
     def _set_fill(self, fill: float | None) -> None:
         """Set the root read policy during construction or sidecar loading."""
@@ -325,8 +325,13 @@ class Sound(ABC):
 
     @property
     def metadata(self) -> Mapping[str, Any]:
-        """Descriptive metadata (recordist, location, notes, …); read-only."""
-        return self._metadata
+        """Independent snapshot of descriptive metadata (location, notes, …).
+
+        The outer mapping is read-only. Nested containers are editable copies;
+        changing them does not change this recording. Custom values must
+        support independent deep copying, both on input and on access.
+        """
+        return metadata_snapshot(self._metadata)
 
     @property
     def source_path(self) -> Path | None:

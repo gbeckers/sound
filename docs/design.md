@@ -93,6 +93,37 @@ cached when it is constructed.
 with precomputed overviews; the programs in `soundexplorer` work by reading
 only what they need.
 
+### Metadata ownership
+
+Each `Sound` owns a deep snapshot of its descriptive metadata. Construction
+and internal description replacement copy the supplied mapping and its nested
+values. Stacks and segmented recordings inherit an independent snapshot of
+their first child's metadata unless explicitly overridden; precedence is
+unchanged. Later changes to a child or the caller's input do not change the
+composite's description.
+
+`Sound.metadata` returns a new deep snapshot on each access. Its outer mapping
+is read-only; nested dictionaries, lists and other mutable values belong to
+that snapshot and may be edited without affecting the recording. Container
+types are preserved according to Python's `deepcopy` protocol rather than
+being converted to immutable containers. Copying is performed for metadata,
+not audio samples.
+
+`Sidecar.metadata` and `Sidecar.usermetadata` follow the same input/access
+contract. `Sidecar.to_dict()` returns independent ordinary editable data.
+Editing a sidecar description requires constructing a replacement, for example
+with `dataclasses.replace`; changes to a retrieved snapshot are local.
+The cached `AudioMetadata` object instead has immutable `location` and `sources`
+mappings: these harvested mappings contain scalar values and are copied before
+being protected. Raw RIFF chunk access remains a separate interface.
+
+Custom metadata values must implement independent deep copying correctly;
+the library relies on their copy protocols and does not infer their mutability.
+A failed copy raises `TypeError` with the original exception as its cause,
+on input or access, without returning the internal value. Copyability does not
+imply YAML serializability. No new metadata schema, units or scientific meaning
+is defined by this ownership contract.
+
 ## The `Sound` class and its kinds
 
 {class}`~sound.Sound` is an abstract base class. A subclass passes the shape,

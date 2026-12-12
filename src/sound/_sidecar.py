@@ -84,6 +84,7 @@ from ._datetimes import (
     in_utc,
     seconds_between,
 )
+from ._metadata import copy_metadata, metadata_snapshot
 from ._persistence import _write_text, check_pending_save, destination_lock
 from ._segmented import SegmentedSound
 from ._sound import Channel, Sound
@@ -240,6 +241,11 @@ class Sidecar:
     text or a ``numpy.datetime64`` (see :data:`~sound.DateTimeLike`), and is
     kept as a ``datetime``. Timestamps without a UTC offset are interpreted in
     ``timezone`` (UTC if that is ``None``) when the recording is opened.
+
+    Metadata is copied on input and access. Its outer mapping is read-only;
+    nested values in a retrieved snapshot are independent editable copies.
+    Custom values must support independent deep copying. This does not imply
+    that they can be serialized to YAML.
     """
 
     segments: tuple[Segment, ...]
@@ -251,6 +257,14 @@ class Sidecar:
     channels: tuple[Channel, ...] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
     usermetadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __getattribute__(self, name: str) -> Any:
+        # Keep the public dataclass fields (including replace/repr/equality)
+        # while preventing access to their owned mutable dictionaries.
+        value = object.__getattribute__(self, name)
+        if name in ("metadata", "usermetadata"):
+            return metadata_snapshot(value, name)
+        return value
 
     def __post_init__(self) -> None:
         if self.start is not None:
@@ -277,11 +291,18 @@ class Sidecar:
             raise ValueError(f"`fill` must be a number; got {self.fill!r}")
         if self.timezone is not None:
             as_tzinfo(self.timezone)
-        metadata = _check_types("metadata", self.metadata, _METADATA_TYPES)
+        metadata = _check_types(
+            "metadata", object.__getattribute__(self, "metadata"), _METADATA_TYPES
+        )
         if "location" in metadata:
             _check_types("metadata.location", metadata["location"], _LOCATION_TYPES)
-        if not isinstance(self.usermetadata, Mapping):
+        usermetadata = object.__getattribute__(self, "usermetadata")
+        if not isinstance(usermetadata, Mapping):
             raise ValueError("`usermetadata` must be a mapping")
+        object.__setattr__(self, "metadata", copy_metadata(metadata))
+        object.__setattr__(
+            self, "usermetadata", copy_metadata(usermetadata, "usermetadata")
+        )
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Sidecar:
@@ -340,7 +361,7 @@ class Sidecar:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """The sidecar as plain data, with unset fields left out."""
+        """Independent editable plain data, with unset fields left out."""
         data: dict[str, Any] = {
             "sound": SCHEMA_VERSION,
             "segments": [s._to_item() for s in self.segments],
