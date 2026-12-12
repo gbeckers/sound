@@ -69,12 +69,33 @@ class Channel:
     """Description of one channel.
 
     ``scale`` converts a full-scale-normalized sample to a physical value:
-    ``sample × scale`` is in ``unit``. Reads do not apply it.
+    ``sample × scale`` is in ``unit``. Only calibrated reads apply it.
     """
 
     name: str
     scale: float | None = None
     unit: str | None = None
+
+    @property
+    def is_calibrated(self) -> bool:
+        """Whether a finite, nonzero scale and a nonblank unit are declared.
+
+        A negative scale reverses polarity. This describes the metadata
+        independently of the recording's sample representation.
+        """
+        scale = self.scale
+        if not isinstance(self.unit, str) or not self.unit.strip():
+            return False
+        if (
+            scale is None
+            or isinstance(scale, (bool, np.bool_))
+            or not isinstance(cast(object, scale), Real)
+        ):
+            return False
+        try:
+            return math.isfinite(scale) and bool(scale != 0)
+        except OverflowError:
+            return False
 
 
 def _as_channels(
@@ -292,7 +313,7 @@ class Sound(ABC):
     def sample_format(self) -> SampleFormat:
         """Meaning of returned samples; PCM codes carry their meaningful bit depth.
 
-        Floating arrays contain full-scale-relative amplitude (or the values
+        Ordinary floating reads contain full-scale-relative amplitude (or the values
         of a floating source). Integer arrays contain decoded PCM codes.
         Custom integer Sounds default to the full width of their dtype; pass
         sample_format explicitly for, e.g., PCM24 codes stored in int32.
@@ -303,6 +324,11 @@ class Sound(ABC):
     def channels(self) -> tuple[Channel, ...]:
         """One :class:`Channel` description per channel."""
         return self._channels
+
+    @property
+    def is_calibrated(self) -> bool:
+        """Whether all channels declare calibration, independent of read dtype."""
+        return all(channel.is_calibrated for channel in self._channels)
 
     @property
     def channel_names(self) -> tuple[str, ...]:
@@ -415,11 +441,47 @@ class Sound(ABC):
 
     # --- reading --------------------------------------------------------
 
+    def _calibration_scales(
+        self, channels: int | list[int] | None, calibrated: bool
+    ) -> np.ndarray | None:
+        """Validate selected channels before I/O, retaining order and duplicates."""
+        if not isinstance(calibrated, (bool, np.bool_)):
+            raise TypeError("calibrated must be a boolean")
+        if not calibrated:
+            return None
+        if self._dtype.kind != "f":
+            raise ValueError(
+                'calibrated reads require floating amplitudes; open with dtype="auto"'
+            )
+        indices = (
+            range(self._nchannels)
+            if channels is None
+            else ([channels] if isinstance(channels, int) else channels)
+        )
+        scales = np.empty(len(indices), dtype=self._dtype)
+        for column, index in enumerate(indices):
+            channel = self._channels[index]
+            if not channel.is_calibrated:
+                raise ValueError(
+                    f"channel {index} ({channel.name!r}) needs a finite nonzero "
+                    "scale and a nonblank unit for calibrated reads"
+                )
+            with np.errstate(over="ignore", under="ignore"):
+                scales[column] = channel.scale
+            if not np.isfinite(scales[column]) or scales[column] == 0:
+                raise ValueError(
+                    f"channel {index} ({channel.name!r}) scale {channel.scale!r} "
+                    f"must remain finite and nonzero in {self._dtype}"
+                )
+        return scales
+
     def read_frames(
         self,
         start: int = 0,
         count: int | None = None,
         channels: ChannelSelector = None,
+        *,
+        calibrated: bool = False,
     ) -> np.ndarray:
         """Read ``count`` frames from ``start`` (default: to the end).
 
@@ -429,6 +491,11 @@ class Sound(ABC):
 
         Shape is ``(count, nchannels)``; a list of channels gives
         ``(count, len(channels))`` and a single ``int`` drops the channel axis.
+
+        With ``calibrated=True``, multiply floating amplitudes (including
+        gap fills) by the selected channels' scales in this Sound's dtype.
+        Each output column is in its channel's unit. Integer codes and missing
+        or unusable calibrations raise ValueError before reading samples.
 
         Raises
         ------
@@ -445,12 +512,26 @@ class Sound(ABC):
                 f"frames [{start}, {start + count}) outside [0, {self._nframes})"
             )
         ch = normalize_channels(channels, self._nchannels)
+        scales = self._calibration_scales(ch, calibrated)
+        return self._read_selected(start, count, ch, scales)
+
+    def _read_selected(
+        self,
+        start: int,
+        count: int,
+        ch: int | list[int] | None,
+        scales: np.ndarray | None,
+    ) -> np.ndarray:
+        """Read a validated range and apply only the outer Sound's calibration."""
         selected = [ch] if isinstance(ch, int) else ch
         if count == 0 or selected == []:
             width = self._nchannels if selected is None else len(selected)
             out = np.empty((count, width), dtype=self._dtype)
         else:
             out = self._read_with_gaps(start, start + count, selected)
+            if scales is not None:
+                # _read returns an owned array. Scale before creating window views.
+                out *= scales
         return out[:, 0] if isinstance(ch, int) else out
 
     def _read_with_gaps(
@@ -489,6 +570,8 @@ class Sound(ABC):
         when: DateTimeLike,
         duration: float | timedelta | np.timedelta64,
         channels: ChannelSelector = None,
+        *,
+        calibrated: bool = False,
     ) -> np.ndarray:
         """Read ``duration`` starting at ``when``.
 
@@ -496,6 +579,7 @@ class Sound(ABC):
         zone is on the clock of :attr:`start_datetime`. ``duration`` is in
         seconds, or a ``timedelta`` (``pandas.Timedelta`` included) or
         ``numpy.timedelta64``. Both are rounded to the nearest frame.
+        Calibration follows :meth:`read_frames`.
 
         Raises
         ------
@@ -509,7 +593,10 @@ class Sound(ABC):
         if duration < 0:
             raise ValueError(f"duration must be non-negative; got {duration}")
         return self.read_frames(
-            self.frame_at(when), round(duration * self._samplerate), channels
+            self.frame_at(when),
+            round(duration * self._samplerate),
+            channels,
+            calibrated=calibrated,
         )
 
     def read_strided_frames(
@@ -519,6 +606,8 @@ class Sound(ABC):
         hop_size: int,
         n_windows: int | None = None,
         channels: ChannelSelector = None,
+        *,
+        calibrated: bool = False,
     ) -> np.ndarray:
         """Read windows of ``window_size`` frames, ``hop_size`` apart.
 
@@ -529,6 +618,7 @@ class Sound(ABC):
         Positions and counts require integers, including for zero windows.
         A valid start with insufficient remaining frames returns zero windows
         when n_windows is omitted; an out-of-range start raises.
+        Calibration follows :meth:`read_frames` and precedes windowing.
         """
         start = as_index(start, "start")
         window_size = as_index(window_size, "window_size")
@@ -549,21 +639,24 @@ class Sound(ABC):
             and start + (n_windows - 1) * hop_size + window_size > self._nframes
         ):
             raise ValueError("requested windows extend outside the Sound")
+        scales = self._calibration_scales(channels, calibrated)
         if n_windows == 0:
-            empty = self.read_frames(start, 0, channels)
+            empty = self._read_selected(start, 0, channels, scales)
             return np.empty((0, window_size, *empty.shape[1:]), dtype=self._dtype)
         if hop_size < window_size:
             span = (n_windows - 1) * hop_size + window_size
-            block = self.read_frames(start, span, channels)
+            block = self._read_selected(start, span, channels, scales)
             windows = np.lib.stride_tricks.sliding_window_view(
                 block, window_size, axis=0
             )[::hop_size]
             return np.moveaxis(windows, -1, 1)
-        first = self.read_frames(start, window_size, channels)
+        first = self._read_selected(start, window_size, channels, scales)
         out = np.empty((n_windows, *first.shape), dtype=self._dtype)
         out[0] = first
         for i in range(1, n_windows):
-            out[i] = self.read_frames(start + i * hop_size, window_size, channels)
+            out[i] = self._read_selected(
+                start + i * hop_size, window_size, channels, scales
+            )
         return out
 
     def iter_blocks(
@@ -572,11 +665,14 @@ class Sound(ABC):
         start: int = 0,
         stop: int | None = None,
         channels: ChannelSelector = None,
+        *,
+        calibrated: bool = False,
     ) -> Iterator[np.ndarray]:
         """Yield consecutive blocks of up to ``blocksize`` frames.
 
         Integer parameters and bounds are validated when iteration begins,
         even for an empty interval. Require 0 <= start <= stop <= nframes.
+        Calibration follows :meth:`read_frames` and is checked at iteration start.
         """
         blocksize = as_index(blocksize, "blocksize")
         start = as_index(start, "start")
@@ -588,8 +684,9 @@ class Sound(ABC):
         channels = normalize_channels(channels, self._nchannels)
         if blocksize < 1:
             raise ValueError(f"blocksize must be >= 1; got {blocksize}")
+        scales = self._calibration_scales(channels, calibrated)
         for pos in range(start, stop, blocksize):
-            yield self.read_frames(pos, min(blocksize, stop - pos), channels)
+            yield self._read_selected(pos, min(blocksize, stop - pos), channels, scales)
 
     # --- writing --------------------------------------------------------
 

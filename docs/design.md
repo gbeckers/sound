@@ -209,7 +209,23 @@ floats. No resampling or implicit integer quantization is performed.
 
 **Channels.** Each channel is a {class}`~sound.Channel`: a name and, for
 calibration, a `scale` and `unit` (a sample normalized to full scale, times
-`scale`, is a value in `unit`). Reads never apply the scale.
+`scale`, is a value in `unit`). Ordinary reads leave the scale unapplied.
+
+**Calibrated reads.** With `calibrated=True`, the result at frame `i` and
+channel `c` is `amplitude[i, c] × scale[c]` in that channel's declared unit.
+The scale must be finite and nonzero and the unit must contain non-whitespace
+text. Negative scales reverse polarity. The `is_calibrated` properties check
+these declarations independently of dtype. Reading also requires floating
+samples and scales that remain finite and nonzero in the output dtype.
+
+The public reader validates scales once per request in channel selection
+order before sample I/O, including repeated indices. Block iterators validate
+when iteration starts. The outer Sound multiplies the owned array in place
+after gap filling and before creating overlapping window views. Child
+`_read` methods always return ordinary samples. This avoids applying multiple
+scales to nested recordings or overlapping frames. The output retains the
+read dtype and follows NumPy arithmetic without clipping or unit conversion.
+Exports use ordinary samples and retain calibration metadata separately.
 
 When `SegmentedSound` inherits channel descriptions, every child's scale and
 unit must agree exactly with the first child's at each channel position.
@@ -712,10 +728,6 @@ inspector of `soundexplorer`, so that all three say the same.
 
 ## Open questions and limits
 
-- **Calibration in reads.** The scale and unit of each channel are known, but
-  reads return amplitude floats by default, or decoded codes with `dtype="native"`,
-  without applying physical calibration. Whether reads should be able to apply the scale
-  waits for a real need.
 - **Generating sidecars.** {func}`~sound.arrange_files` proposes segments by
   what the files say. Recognising the naming schemes of particular recorders
   is not done.
