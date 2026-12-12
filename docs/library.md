@@ -285,6 +285,44 @@ channel files to make them fit. Equal lengths are a requirement, not proof of
 synchronization: the caller or sidecar states that the channels are aligned.
 Successive parts may have different lengths.
 
+### Calibration across segments
+
+By default, `SegmentedSound` inherits its first child's channel descriptions.
+For each channel position, every child's scale and unit must match exactly.
+A missing scale is not treated as 1, and calibrated and uncalibrated segments
+cannot be mixed implicitly. Matching partial descriptions remain partial.
+Unit strings are literal: neither `"Pa"` versus `"mPa"` nor `"Pa"` versus
+`"pascal"` is accepted as equivalent. Scale comparisons use no tolerance.
+Different channel names are accepted; the first child's names are retained.
+The caller is responsible for ensuring that channel positions correspond.
+
+If one replacement description applies throughout, supply it explicitly:
+
+```python
+from sound import Channel, SegmentedSound
+
+combined = SegmentedSound(parts, channels=[Channel("left", 0.1, "Pa")])
+uncalibrated = SegmentedSound(parts, channels=["left"])
+```
+
+This is an assertion about the output description. Neither example changes
+sample values or the children's descriptions. Names alone explicitly remove
+the output calibration. If different segments really need different factors,
+keep them separate or explicitly transform their samples before assigning
+a common calibration. Normal shape, sample rate and representation checks
+still apply even with replacement descriptions.
+
+The rule also applies to `from_datetimes()` and nested recordings. Different
+simultaneous channels in a stack may have different calibrations; when stacks
+are segmented, each corresponding output channel must agree. Top-level
+sidecar `channels` are explicit replacements with the same semantics.
+
+Migration: a construction that previously inherited the first segment's
+calibration silently may now raise `ValueError`. Inspect the reported child,
+channel and descriptions, then reconcile them or supply a replacement only
+when it is justified for the whole recording. These checks do not verify
+the physical calibration or channel identity.
+
 ### Gap policy when nesting recordings
 
 `coverage` always excludes unrecorded intervals, even when a read fills them.
