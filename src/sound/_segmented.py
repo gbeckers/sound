@@ -42,7 +42,9 @@ class SegmentedSound(Sound):
         the previous one.
     fill :
         Value for frames that fall in a gap, e.g. ``0`` or ``float("nan")``.
-        ``None`` (default) makes any read that touches a gap raise.
+        ``None`` (default) makes any read that touches a gap raise, including
+        gaps inside children. This object's policy overrides child policies;
+        filling does not change recorded coverage.
     start_datetime :
         Time of frame 0, with its zone or offset; as for :class:`Sound`. By
         default the first child's.
@@ -98,17 +100,20 @@ class SegmentedSound(Sound):
                     f"child {i} starts at frame {offsets[i]}, before child "
                     f"{i - 1} ends at frame {previous_end}"
                 )
-        if fill is not None and first.dtype.kind in "iu" and fill != int(fill):
-            raise ValueError(f"fill={fill!r} cannot be stored in dtype {first.dtype}")
         self._children = children
         self._offsets = offsets
-        self._fill = fill
         super().__init__(
             samplerate=first.samplerate,
             nframes=offsets[-1] + children[-1].nframes,
             nchannels=first.nchannels,
             dtype=dtype,
             sample_format=sample_format,
+            coverage=[
+                Extent(offset + extent.start, offset + extent.stop)
+                for offset, child in zip(offsets, children, strict=True)
+                for extent in child.coverage
+            ],
+            fill=fill,
             start_datetime=(
                 first.start_datetime if start_datetime is None else start_datetime
             ),
@@ -149,62 +154,27 @@ class SegmentedSound(Sound):
         """Frame at which each child starts."""
         return self._offsets
 
-    @property
-    def fill(self) -> float | None:
-        return self._fill
-
-    @property
-    def coverage(self) -> tuple[Extent, ...]:
-        extents: list[Extent] = []
-        for offset, child in zip(self._offsets, self._children, strict=True):
-            for e in child.coverage:
-                start, stop = offset + e.start, offset + e.stop
-                if extents and extents[-1].stop == start:
-                    extents[-1] = Extent(extents[-1].start, stop)
-                else:
-                    extents.append(Extent(start, stop))
-        return tuple(extents)
-
     def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
         # Children that intersect [start, stop), as (child, local start, local stop).
         pieces: list[tuple[int, int, int]] = []
-        covered = start
-        gap: tuple[int, int] | None = None
         i = max(bisect.bisect_right(self._offsets, start) - 1, 0)
         while i < len(self._children) and self._offsets[i] < stop:
             offset = self._offsets[i]
             lo = max(start, offset)
             hi = min(stop, offset + self._children[i].nframes)
             if lo < hi:
-                if gap is None and lo > covered:
-                    gap = (covered, lo)
                 pieces.append((i, lo - offset, hi - offset))
-                covered = hi
             i += 1
-        if gap is None and covered < stop:
-            gap = (covered, stop)
-        if gap is not None and self._fill is None:
-            raise ValueError(
-                f"frames [{start}, {stop}) include unrecorded frames "
-                f"[{gap[0]}, {gap[1]}); pass fill= to read across gaps"
-            )
-        if gap is None and len(pieces) == 1:
+        if len(pieces) == 1:
             i, lo, hi = pieces[0]
             return (
-                self._children[i]
-                .read_frames(lo, hi - lo, channels)
-                .astype(self.dtype, copy=False)
+                self._children[i]._read(lo, hi, channels).astype(self.dtype, copy=False)
             )
         width = self.nchannels if channels is None else len(channels)
-        if gap is None:
-            out = np.empty((stop - start, width), dtype=self.dtype)
-        else:
-            out = np.full((stop - start, width), self._fill, dtype=self.dtype)
+        out = np.empty((stop - start, width), dtype=self.dtype)
         for i, lo, hi in pieces:
             at = self._offsets[i] + lo - start
-            out[at : at + hi - lo] = self._children[i].read_frames(
-                lo, hi - lo, channels
-            )
+            out[at : at + hi - lo] = self._children[i]._read(lo, hi, channels)
         return out
 
     def close(self) -> None:

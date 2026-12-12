@@ -85,17 +85,19 @@ clock does not change.
 **Gaps are part of the timeline.** A recording made of segments with time
 between them has frames for that time too, so that frame `N` is always at
 `start_datetime + N / samplerate`. {attr}`~sound.Sound.coverage` lists the
-stretches that hold recorded samples.
+stretches backed by recorded samples in every channel. Substituting gap values
+never changes those ranges. The coverage of a composite is normalized and
+cached when it is constructed.
 
-**Nothing is cached.** Reads go to the file each time. There are no side files
+**Audio samples are not cached.** Reads go to the file each time. There are no side files
 with precomputed overviews; the programs in `soundexplorer` work by reading
 only what they need.
 
 ## The `Sound` class and its kinds
 
 {class}`~sound.Sound` is an abstract base class. A subclass passes the shape,
-dtype, start time, channels, metadata and `source_path` to `Sound.__init__`
-and implements one method:
+dtype, start time, channels, metadata and `source_path` to `Sound.__init__`,
+plus `coverage` and `fill` for a source with gaps, and implements one method:
 
 ```python
 def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray
@@ -104,7 +106,10 @@ def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray
 It returns frames `[start, stop)` as an array that the caller owns, of shape
 `(stop - start, n)` and dtype `self.dtype`. The arguments are already checked:
 `0 <= start < stop <= nframes`, and `channels` is `None` (all, in order) or a
-non-empty list of valid indices.
+non-empty list of valid indices. The entire interval is inside recorded
+coverage. Composite readers call their children's `_read` only for such
+intervals, bypassing child fill settings. A custom source supplies its coverage
+to the base constructor rather than overriding the coverage property.
 
 Everything else is written once, in `Sound`: `read_frames`, `read_at`,
 `read_strided_frames`, `iter_blocks`, the conversions between frames and
@@ -118,16 +123,44 @@ The kinds in the library:
 | Class | Is | Children must share |
 |---|---|---|
 | {class}`~sound.AudioFile` | one audio file | – |
-| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames; compatible sample representation |
+| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames, recorded coverage; compatible sample representation |
 | {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation |
 
-They nest: a recording of several files is a `SegmentedSound` of segments,
-each an `AudioFile` or a `ChannelStackSound` of `AudioFile`s.
+They nest. A recorder with separate channel files and successive parts can
+be a `SegmentedSound` of channel stacks, or a stack of segmented channels.
+For identical frame placements and root policy these layouts have identical
+samples and coverage. Within a part the channel lengths must match, but the
+parts themselves may differ in length, including a shorter final part.
 
 `SegmentedSound` takes offsets in frames. The first is 0 and children may not
-overlap. A read that touches a gap raises, unless the Sound has a `fill`
-value; then the gap is filled with it. `SegmentedSound.from_datetimes` places
-children by their own start times.
+overlap. Its coverage is the union of child coverage shifted by the offsets,
+with adjacent extents merged. `SegmentedSound.from_datetimes` places children
+by their own start times.
+
+`ChannelStackSound` requires identical canonical coverage in every child. File
+boundaries may differ if coverage is the same. Different missing intervals
+raise even if children have fill values; no intersection, union, trimming or
+padding silently discards samples or claims absent channel data exists.
+Stacking asserts frame alignment; equal lengths do not prove synchronization.
+
+`Sound.read_frames` owns gap policy for every Sound. Its `fill=None` rejects a
+nonempty read touching any gap before reading samples. An explicit fill applies
+to every missing frame, including nested gaps, regardless of child fill values.
+The parent does not inherit fill: wrapping a filled child without specifying
+parent fill makes gap reads strict. A child retains its own policy when read
+directly. Empty frame reads and empty channel selections return empty arrays
+without reading children or requiring fill. `read_at`, window reads and block
+iteration use the same policy.
+
+Coverage is immutable, ordered, non-overlapping half-open integer frame ranges
+inside `[0, nframes)`. Adjacent extents merge; empty coverage is allowed, but
+empty individual extents are not. A cached stop-index tuple allows binary search
+to locate a small read without walking all segments. Only touched recorded
+ranges are dispatched; filling allocates memory proportional to the requested
+array, not to the total recording length. Fill values are checked against the
+promoted output dtype; integer fills must be integral, finite and in range.
+Float NaN and infinity are allowed, while finite values that overflow the output
+dtype are rejected.
 
 `ChannelStackSound` takes its start time from its first child and does not
 compare the others': recorders that write one file per channel often stamp
@@ -462,7 +495,12 @@ WAVE file. The files that are read are never changed or replaced.
   but by looking: the new file is opened, and whatever it says differently
   from the Sound goes into the sidecar. `open_sound` on the new file then
   gives back what the Sound says. Without differences no sidecar is written.
-- **Gaps** are written only with a `fill` value.
+- **Gaps** are written only with an explicit write fill or the root Sound's
+  fill, never an inherited child fill. A write fill overrides root fill for
+  every gap. Coverage drives both writing and Raven time conversion, so child
+  fill values do not change which frames Raven skips. Exporting gap values to
+  WAVE materializes samples: reopening that file has full coverage, with no
+  retained missing-data mask. The source Sound's coverage remains unchanged.
 - **Recoverable publication.** Audio and its associated sidecar are published
   as a recoverable transaction, including removal of obsolete sidecars. The
   guarantees and recovery protocol are described below.

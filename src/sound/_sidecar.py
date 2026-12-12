@@ -885,6 +885,9 @@ def sound_from_sidecar(
                 f"`channels` describes {len(sidecar.channels)} channels but "
                 f"the recording has {sound.nchannels}"
             )
+        # A one-segment recording can be a file or stack, not a SegmentedSound.
+        # Its root policy must still reflect the sidecar's fill setting.
+        sound._set_fill(sidecar.fill)
         metadata = dict(opened[0].metadata)
         metadata.update(sidecar.metadata)
         if sidecar.usermetadata:

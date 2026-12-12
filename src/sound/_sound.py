@@ -22,7 +22,9 @@ nothing is silently clamped.
 
 from __future__ import annotations
 
+import bisect
 import math
+import operator
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -51,7 +53,7 @@ _ONE_SECOND = timedelta(seconds=1)
 
 @dataclass(frozen=True)
 class Extent:
-    """A half-open range of frames, ``[start, stop)``, that holds real samples."""
+    """A half-open frame range, ``[start, stop)``, recorded in every channel."""
 
     start: int
     stop: int
@@ -81,6 +83,50 @@ def _as_channels(
     return result
 
 
+def _as_coverage(coverage: Sequence[Extent] | None, nframes: int) -> tuple[Extent, ...]:
+    """Validate frame ranges and merge adjacent extents into a canonical union."""
+    if coverage is None:
+        return (Extent(0, nframes),) if nframes else ()
+    result: list[Extent] = []
+    for extent in coverage:
+        if isinstance(getattr(extent, "start", None), (bool, np.bool_)) or isinstance(
+            getattr(extent, "stop", None), (bool, np.bool_)
+        ):
+            raise ValueError("coverage frame indices must be integers, not booleans")
+        try:
+            start, stop = operator.index(extent.start), operator.index(extent.stop)
+        except (AttributeError, TypeError) as error:
+            raise ValueError(
+                "coverage needs Extent objects with integer frame indices"
+            ) from error
+        if not 0 <= start < stop <= nframes:
+            raise ValueError(
+                f"coverage [{start}, {stop}) outside [0, {nframes}) or empty"
+            )
+        if result and start < result[-1].stop:
+            raise ValueError("coverage must be ordered and non-overlapping")
+        if result and start == result[-1].stop:
+            result[-1] = Extent(result[-1].start, stop)
+        else:
+            result.append(Extent(start, stop))
+    return tuple(result)
+
+
+def _check_fill(fill: float | None, dtype: np.dtype) -> None:
+    if fill is None:
+        return
+    try:
+        finite = math.isfinite(fill)
+    except (TypeError, OverflowError) as error:
+        raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}") from error
+    if dtype.kind in "iu":
+        limits = np.iinfo(dtype)
+        if not finite or fill != int(fill) or not limits.min <= int(fill) <= limits.max:
+            raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}")
+    elif finite and abs(float(fill)) > float(np.finfo(dtype).max):
+        raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}")
+
+
 class Sound(ABC):
     """Random-access audio with one sample rate and an optional time anchor.
 
@@ -98,6 +144,13 @@ class Sound(ABC):
         Meaning of returned samples. Defaults to floating amplitude for float
         arrays, or full-width integer PCM codes for integer arrays. Give
         ``SampleFormat("pcm", 24)`` for right-aligned PCM24 in int32.
+    coverage :
+        Ordered, non-overlapping recorded frame ranges shared by every channel.
+        Adjacent ranges merge. ``None`` means all frames; an empty sequence
+        means none. Filled gaps never become recorded coverage.
+    fill :
+        Value returned for any gap, including gaps in nested children.
+        ``None`` raises on gap reads. A child's fill is not inherited.
     start_datetime :
         Wall-clock time of frame 0, as a ``datetime``, ISO 8601 text or
         ``numpy.datetime64`` (see :data:`DateTimeLike`). It must say its time
@@ -120,6 +173,8 @@ class Sound(ABC):
         nchannels: int,
         dtype: np.dtype | str,
         sample_format: SampleFormat | None = None,
+        coverage: Sequence[Extent] | None = None,
+        fill: float | None = None,
         start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
@@ -136,6 +191,9 @@ class Sound(ABC):
         self._nframes = int(nframes)
         self._nchannels = int(nchannels)
         self._dtype = np.dtype(dtype)
+        self._coverage = _as_coverage(coverage, self._nframes)
+        self._coverage_stops = tuple(extent.stop for extent in self._coverage)
+        self._set_fill(fill)
         self._sample_format = sample_format or format_for_dtype(self._dtype)
         if self._sample_format.dtype != self._dtype:
             raise ValueError("sample_format does not match the output dtype")
@@ -175,6 +233,11 @@ class Sound(ABC):
         if metadata is not None:
             self._metadata = MappingProxyType(dict(metadata))
 
+    def _set_fill(self, fill: float | None) -> None:
+        """Set the root read policy during construction or sidecar loading."""
+        _check_fill(fill, self._dtype)
+        self._fill = fill
+
     # --- the one method a subclass must write ---------------------------
 
     @abstractmethod
@@ -183,7 +246,9 @@ class Sound(ABC):
 
         Arguments are already validated: ``0 <= start < stop <= nframes`` and
         ``channels`` is ``None`` (all, in order) or a non-empty list of valid
-        indices. The result has dtype ``self.dtype``.
+        indices. The entire range is inside recorded coverage. Composite
+        implementations call their children's _read for recorded ranges only,
+        bypassing child fill policies. The result has dtype ``self.dtype``.
         """
 
     # --- shape and format -----------------------------------------------
@@ -234,13 +299,13 @@ class Sound(ABC):
 
     @property
     def coverage(self) -> tuple[Extent, ...]:
-        """Frame ranges that hold recorded samples, in order.
+        """Canonical recorded ranges shared by every channel, excluding fills."""
+        return self._coverage
 
-        One extent spanning everything unless the Sound has gaps.
-        """
-        if self._nframes == 0:
-            return ()
-        return (Extent(0, self._nframes),)
+    @property
+    def fill(self) -> float | None:
+        """This object's gap-read policy; child fill settings are not inherited."""
+        return self._fill
 
     @property
     def metadata(self) -> Mapping[str, Any]:
@@ -336,14 +401,18 @@ class Sound(ABC):
     ) -> np.ndarray:
         """Read ``count`` frames from ``start`` (default: to the end).
 
+        Gaps at any nesting depth follow this object's :attr:`fill`; child
+        fill settings are not inherited. Filling never changes :attr:`coverage`.
+        Empty channel selections and zero-frame reads do not require fill.
+
         Shape is ``(count, nchannels)``; a list of channels gives
         ``(count, len(channels))`` and a single ``int`` drops the channel axis.
 
         Raises
         ------
         ValueError
-            The range is not inside ``[0, nframes]``, or a channel is out of
-            range.
+            The range is not inside ``[0, nframes]``, a channel is out of
+            range, or the read touches a gap and this object's fill is None.
         """
         if count is None:
             count = self._nframes - start
@@ -357,8 +426,39 @@ class Sound(ABC):
             width = self._nchannels if selected is None else len(selected)
             out = np.empty((count, width), dtype=self._dtype)
         else:
-            out = self._read(start, start + count, selected)
+            out = self._read_with_gaps(start, start + count, selected)
         return out[:, 0] if isinstance(ch, int) else out
+
+    def _read_with_gaps(
+        self, start: int, stop: int, channels: list[int] | None
+    ) -> np.ndarray:
+        """Apply this object's policy once; dispatch only recorded ranges."""
+        i = bisect.bisect_right(self._coverage_stops, start)
+        if i < len(self._coverage):
+            extent = self._coverage[i]
+            if extent.start <= start and stop <= extent.stop:
+                return self._read(start, stop, channels)
+        if self._fill is None:
+            gap_start = start
+            if i < len(self._coverage) and self._coverage[i].start <= start:
+                gap_start = self._coverage[i].stop
+                i += 1
+            gap_stop = (
+                min(stop, self._coverage[i].start) if i < len(self._coverage) else stop
+            )
+            raise ValueError(
+                f"frames [{start}, {stop}) include unrecorded frames "
+                f"[{gap_start}, {gap_stop}); set fill= on the outermost Sound "
+                "to read across gaps"
+            )
+        width = self.nchannels if channels is None else len(channels)
+        out = np.full((stop - start, width), self._fill, dtype=self.dtype)
+        while i < len(self._coverage) and self._coverage[i].start < stop:
+            extent = self._coverage[i]
+            lo, hi = max(start, extent.start), min(stop, extent.stop)
+            out[lo - start : hi - start] = self._read(lo, hi, channels)
+            i += 1
+        return out
 
     def read_at(
         self,
@@ -492,8 +592,10 @@ class Sound(ABC):
             The channels to write, as for :meth:`read_frames`; all by default.
         fill :
             Value to write where nothing was recorded, e.g. ``0``. By default
-            that of the Sound if it has one, and otherwise a stretch with a
-            gap in it is not written.
+            this Sound's fill; child settings are ignored. It applies to all
+            nested gaps. Without a fill, a stretch with a gap is not written.
+            Gap values become stored samples in the exported WAVE; its coverage
+            is full when reopened, while source coverage remains unchanged.
         encoding :
             Explicit output encoding: ``"PCM_U8"``, ``"PCM_16"``,
             ``"PCM_24"``, ``"PCM_32"``, ``"FLOAT"`` or ``"DOUBLE"``.

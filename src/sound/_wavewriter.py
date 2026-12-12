@@ -39,7 +39,7 @@ from ._sidecar import (
     Sidecar,
     _sidecar_text,
 )
-from ._sound import Channel, Sound
+from ._sound import Channel, Sound, _check_fill
 from .audiofile._audioreader import AudioFile
 
 _SUFFIXES: Final = (".wav", ".wave", ".bwf")
@@ -446,15 +446,14 @@ def write_wave(
     silence = b""
     if not all(recorded for _, _, recorded in pieces):
         if fill is None:
-            fill = getattr(sound, "fill", None)
+            fill = sound.fill
         if fill is None:
             gap = next(p for p in pieces if not p[2])
             raise ValueError(
                 f"frames [{start}, {stop}) include unrecorded frames "
                 f"[{gap[0]}, {gap[1]}); pass fill= to write a value there"
             )
-        if sound.dtype.kind in "iu" and fill != int(fill):
-            raise ValueError(f"fill={fill!r} cannot be stored in dtype {sound.dtype}")
+        _check_fill(fill, sound.dtype)
         one = np.full((1, len(which)), fill, dtype=sound.dtype)
         silence = encode(one)
 
