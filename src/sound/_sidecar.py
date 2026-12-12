@@ -84,6 +84,7 @@ from ._datetimes import (
     in_utc,
     seconds_between,
 )
+from ._persistence import _write_text, check_pending_save, destination_lock
 from ._segmented import SegmentedSound
 from ._sound import Channel, Sound
 from .audiofile._audioreader import AudioFile, as_tzinfo
@@ -429,9 +430,13 @@ def load_sidecar(path: str | Path) -> Sidecar:
         ``path`` does not exist.
     ValueError
         The file is not valid YAML or does not follow the schema.
+    SaveInProgressError
+        This sidecar belongs to an active or interrupted paired save.
     """
     path = Path(path)
+    check_pending_save(path)
     text = path.read_text(encoding="utf-8")
+    check_pending_save(path)
     try:
         data = yaml.load(text, Loader=strict_yaml_loader())
     except yaml.YAMLError as e:
@@ -444,21 +449,26 @@ def load_sidecar(path: str | Path) -> Sidecar:
         raise ValueError(f"sidecar {path}: {e}") from e
 
 
-def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
-    """Write ``sidecar`` to ``path`` as YAML.
-
-    Meant for generating a new sidecar. PyYAML does not keep comments, so
-    loading a hand-edited sidecar and dumping it again loses them.
-    """
-    Path(path).write_text(
-        yaml.safe_dump(
-            sidecar.to_dict(),
-            sort_keys=False,
-            default_flow_style=False,
-            allow_unicode=True,
-        ),
-        encoding="utf-8",
+def _sidecar_text(sidecar: Sidecar) -> str:
+    return yaml.safe_dump(
+        sidecar.to_dict(), sort_keys=False, default_flow_style=False, allow_unicode=True
     )
+
+
+def _write_sidecar(sidecar: Sidecar, path: Path, *, overwrite: bool) -> None:
+    text = _sidecar_text(sidecar)
+    with destination_lock(path):
+        check_pending_save(path)
+        _write_text(path, text, overwrite=overwrite)
+
+
+def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
+    """Atomically replace ``path`` with a sidecar serialized as YAML.
+
+    This generates YAML without comments. Existing content is replaced only
+    after serialization and writing succeed. A hidden writer lock is retained.
+    """
+    _write_sidecar(sidecar, Path(path), overwrite=True)
 
 
 def _merge_into(document: MutableMapping, old: Mapping, new: Mapping) -> None:
@@ -487,38 +497,44 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     """Write ``sidecar`` to ``path``, keeping comments in an existing file.
 
     A new file is written like :func:`dump_sidecar` does. An existing sidecar
-    is updated in place: only the entries whose value changed are rewritten,
-    so comments, key order and layout elsewhere in the file are kept. This
+    is merged in memory and atomically replaced: only entries whose values
+    changed are rewritten, so comments, key order and layout elsewhere survive. This
     needs the ``ruamel.yaml`` package (``pip install ruamel.yaml``); without
-    it the file is rewritten from scratch, with a warning.
+    it the file is rewritten from scratch, with a warning. A hidden writer
+    lock is retained. An unfinished paired save must be recovered first.
     """
-    path = Path(path)
-    if not path.exists():
-        dump_sidecar(sidecar, path)
-        return
-    try:
-        old = load_sidecar(path).to_dict()
-    except ValueError:
-        # Not a sidecar we can read: nothing in it is worth preserving.
-        dump_sidecar(sidecar, path)
-        return
-    try:
-        from ruamel.yaml import YAML
-    except ImportError:
-        warnings.warn(
-            f"rewriting {path} without its comments; install ruamel.yaml "
-            "(pip install ruamel.yaml) to keep them",
-            stacklevel=2,
-        )
-        dump_sidecar(sidecar, path)
-        return
-    yaml = YAML()  # round-trip mode: keeps comments, quoting and order
-    yaml.preserve_quotes = True
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    document = yaml.load(path.read_text(encoding="utf-8"))
-    _merge_into(document, old, sidecar.to_dict())
-    with path.open("w", encoding="utf-8") as f:
-        yaml.dump(document, f)
+    with destination_lock(path):
+        check_pending_save(path)
+        path = Path(path)
+        if not path.exists():
+            _write_text(path, _sidecar_text(sidecar))
+            return
+        try:
+            old = load_sidecar(path).to_dict()
+        except ValueError:
+            # Not a sidecar we can read: nothing in it is worth preserving.
+            _write_text(path, _sidecar_text(sidecar))
+            return
+        try:
+            from ruamel.yaml import YAML
+        except ImportError:
+            warnings.warn(
+                f"rewriting {path} without its comments; install ruamel.yaml "
+                "(pip install ruamel.yaml) to keep them",
+                stacklevel=2,
+            )
+            _write_text(path, _sidecar_text(sidecar))
+            return
+        yaml = YAML()  # round-trip mode: keeps comments, quoting and order
+        yaml.preserve_quotes = True
+        yaml.indent(mapping=2, sequence=4, offset=2)
+        document = yaml.load(path.read_text(encoding="utf-8"))
+        _merge_into(document, old, sidecar.to_dict())
+        from io import StringIO
+
+        stream = StringIO()
+        yaml.dump(document, stream)
+        _write_text(path, stream.getvalue())
 
 
 def default_sidecar_path(segments: Sequence[Sequence[str | Path]]) -> Path:
@@ -742,7 +758,7 @@ def write_sidecar(
         metadata=metadata or {},
         usermetadata=usermetadata or {},
     )
-    dump_sidecar(sidecar, path)
+    _write_sidecar(sidecar, path, overwrite=overwrite)
     return path
 
 
@@ -798,12 +814,14 @@ def sound_from_sidecar(
             files: list[Sound] = []
             for name in segment.files:
                 path = directory / name
+                check_pending_save(path)
                 if not path.exists():
                     raise FileNotFoundError(f"sidecar lists a missing file: {path}")
                 audio = AudioFile(
                     path, dtype=dtype, samplerate=sidecar.samplerate, timezone=tz
                 )
                 opened.append(audio)
+                check_pending_save(path)
                 files.append(audio)
             explicit = aware(segment.start)
             if i == 0 and sidecar.start is not None:
@@ -892,6 +910,9 @@ def sound_from_sidecar(
         # For one segment this is an AudioFile, which would otherwise name its
         # own file; but the description came from the sidecar.
         sound._source_path = None
+        for opened_sound in opened:
+            if isinstance(opened_sound, AudioFile):
+                check_pending_save(opened_sound.path)
         return sound
     except Exception:
         for s in opened:
@@ -923,18 +944,27 @@ def open_sound(path: str | Path, *, dtype: str = "auto") -> Sound:
 
     Raises
     ------
+    SaveInProgressError
+        An active or interrupted paired save needs to finish or be recovered.
     ValueError
         ``path`` is an audio file and the sidecar named after it describes
         something else. Open that sidecar instead, or rename it.
     """
     path = Path(path)
+    check_pending_save(path)
     if path.suffix.lower() in (".yaml", ".yml"):
         sound = sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
         sound._source_path = path
         return sound
     sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
     if not sidecar_path.exists():
-        return AudioFile(path, dtype=dtype)
+        sound = AudioFile(path, dtype=dtype)
+        try:
+            check_pending_save(path)
+        except BaseException:
+            sound.close()
+            raise
+        return sound
     sidecar = load_sidecar(sidecar_path)
     listed = [f for segment in sidecar.segments for f in segment.files]
     if (

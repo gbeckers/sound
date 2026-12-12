@@ -29,6 +29,7 @@ from ._info import (
     format_info,
     format_rate,
 )
+from ._persistence import SaveInProgressError, SaveRecoveryError, recover_save
 from ._samples import SampleFormat
 from ._segmented import SegmentedSound
 from ._sidecar import (
@@ -80,6 +81,8 @@ __all__ = [
     "Extent",
     "Info",
     "SampleFormat",
+    "SaveInProgressError",
+    "SaveRecoveryError",
     "Segment",
     "SegmentedSound",
     "Sidecar",
@@ -107,6 +110,7 @@ __all__ = [
     "read_annotation_file",
     "read_annotations",
     "read_raven_selections",
+    "recover_save",
     "relative_file_name",
     "save_sidecar",
     "set_read_threads",

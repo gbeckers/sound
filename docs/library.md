@@ -393,6 +393,50 @@ The format of sidecars is described in
 
 All classes and functions are listed in the [reference](api.md).
 
+## Recovering an interrupted save
+
+Audio and its associated sidecar are prepared and validated before replacing
+existing outputs. Failures before commit trigger restoration of the previous
+files. If restoration fails, the exception identifies retained recovery files.
+After commit the new pair is retained, even if cleanup reports an error.
+
+If a process is killed during saving, `open_sound` and sidecar loading refuse
+the unfinished transaction rather than applying a potentially mismatched
+sidecar. Once the writer has stopped:
+
+```python
+from sound import recover_save, open_sound
+
+recover_save("export.wav")  # export.sound.yaml is accepted too
+with open_sound("export.wav") as snd:
+    print(snd.describe())
+```
+
+Recovery restores the previous state for an uncommitted save, including removing
+outputs that did not previously exist. If the save committed, recovery keeps the
+new outputs and completes cleanup. With no pending save, it does nothing.
+`SaveInProgressError` indicates an active writer or pending transaction;
+`SaveRecoveryError` means recovery could not safely finish. Preserve its listed
+files for inspection if recovery fails. Do not recover while another application
+is modifying the outputs.
+
+A small hidden `.export.sound.yaml.lock` file remains after saving. It coordinates
+writers and does not mean recovery is needed. It must remain in place while any
+writer or recovery might be running. Reading recordings never creates lock files.
+Only files listed in the transaction are changed during recovery; unexpected file
+identities cause it to stop.
+
+Single sidecar saves also use complete temporary output before replacing an
+existing file, including comment-preserving updates. The original is intact if
+serialization or writing fails before replacement. A post-replacement filesystem
+sync error can still occur after the new complete file is visible.
+
+The pair is recoverable rather than simultaneously atomic for every reader.
+Coordinate other applications and already-open readers with writing; direct
+`AudioFile` access bypasses the sidecar guard. Power-loss durability depends on
+the filesystem and platform. Old and new data coexist temporarily during an
+overwrite, so leave space for the new recording.
+
 ## Migrating sample conversion code
 
 - Replace `dtype="int16"` or `dtype="int32"` reads with `dtype="native"` when

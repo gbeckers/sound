@@ -463,8 +463,71 @@ WAVE file. The files that are read are never changed or replaced.
   from the Sound goes into the sidecar. `open_sound` on the new file then
   gives back what the Sound says. Without differences no sidecar is written.
 - **Gaps** are written only with a `fill` value.
-- **All or nothing.** The file appears under its name when it is complete; if
-  writing fails or is stopped, nothing is left behind.
+- **Recoverable publication.** Audio and its associated sidecar are published
+  as a recoverable transaction, including removal of obsolete sidecars. The
+  guarantees and recovery protocol are described below.
+
+## Saving and recovery
+
+`_persistence.py` handles filesystem publication. Single sidecar saves serialize
+completely before replacing the destination with a uniquely named sibling
+file. That includes comment-preserving ruamel output, which is merged and
+serialized in memory. Temporary files are flushed and fsynced before replacing
+names. Existing permission bits are retained. The overwrite check is repeated
+under the destination lock. Serialization or pre-replacement I/O failures leave
+the previous destination intact; after replacement, a directory-sync failure may
+be reported even though the complete new file is already visible.
+
+Paired saves use a hidden record, `.<stem>.sound.yaml.save.json`, and unique
+sibling `.part` and `.backup` paths. The original audio is backed up by rename,
+not by copying gigabytes of samples. The record stores sibling basenames and
+file identities (device, inode, size and modification time), with these states:
+
+1. `preparing`: originals remain at their destination names while new outputs
+   are written, flushed and validated.
+2. `publishing`: the record contains prepared-file identities. Originals are
+   renamed to backups, then new outputs take their final names. An obsolete
+   sidecar is backed up without replacement.
+3. `committed`: the complete new pair is installed and its commit record has
+   been atomically published. Backups and transaction files can be removed.
+4. `rolled_back`: the complete original state has been restored; remaining
+   transaction files can be removed.
+
+Record updates use a flushed temporary record and atomic replacement. Directory
+fsync is attempted on POSIX; platforms and filesystems differ in what durability
+they provide. In-memory state follows record replacement, so a sync error after
+publishing a commit record never triggers rollback under that committed record.
+
+Before commit, handled exceptions (including KeyboardInterrupt) trigger rollback.
+If rollback also fails, `SaveRecoveryError` retains both exceptions and identifies
+recovery files; originals are not discarded. After commit, errors keep the new
+consistent pair and retry cleanup. A cleanup error may therefore be reported
+although publication succeeded. A process killed between steps leaves a record.
+
+`recover_save(audio_or_sidecar)` acquires the writer lock and validates the whole
+record and all relevant identities before changing destinations. Uncommitted
+saves restore the previous files and their original presence or absence.
+Committed saves retain the new pair and finish cleanup. Recovery can itself be
+interrupted and repeated. A missing transaction is a no-op; malformed records,
+unsafe paths, links, or unexpected file identities cause recovery to stop and
+retain available files for inspection. Identity checks are not content hashes.
+
+Writer and recovery exclusion uses OS file locks (`flock` on POSIX and msvcrt
+byte-range locking on Windows). The small `.<stem>.sound.yaml.lock` file is
+retained: unlinking a lock file can let different writers lock different inodes
+for the same destination. It is not an unfinished-save indicator. OS locks are
+released when the process exits, so a persistent lock file is not a stale lock.
+
+`open_sound`, `load_sidecar`, and sidecar construction check for pending paired
+saves without creating any files. They raise `SaveInProgressError` while a record
+is present. Direct `AudioFile` access reads only audio and bypasses this paired-save
+guard. Already-open readers and other applications require caller coordination;
+this protocol does not give a universally atomic two-file snapshot or universal
+power-loss durability. Non-cooperating writers and external edits are outside the
+locking contract. Temporary data can require space for old and new recordings
+until commit, but backing up originals requires no second copy of the old audio.
+
+Annotation and Raven-table persistence are separate from this protocol.
 
 ## Describing a recording
 

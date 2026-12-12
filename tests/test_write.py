@@ -28,7 +28,9 @@ def test_a_stretch_is_copied_and_says_where_it_is_from(make_wav, tmp_path):
     assert out == tmp_path / "part.wav"
     assert data_bytes(out) == ramp(300, 2, first=100).tobytes()
     assert not (tmp_path / "part.sound.yaml").exists()  # nothing is lost
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["part.wav", "rec.wav"]
+    assert sorted(
+        p.name for p in tmp_path.iterdir() if not p.name.endswith(".lock")
+    ) == ["part.wav", "rec.wav"]
     with open_sound(out) as copy, open_sound(source, dtype="native") as sound:
         assert copy.encoding == "WAVE/PCM_16"
         assert (copy.nframes, copy.nchannels, copy.samplerate) == (300, 2, 48000)
@@ -339,7 +341,9 @@ def test_progress_is_told_and_stopping_leaves_nothing(make_wav, tmp_path, monkey
 
         with pytest.raises(KeyboardInterrupt):
             sound.write(tmp_path / "stopped.wav", progress=stop)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["all.wav", "rec.wav"]
+    assert sorted(
+        p.name for p in tmp_path.iterdir() if not p.name.endswith(".lock")
+    ) == ["all.wav", "rec.wav"]
     assert data_bytes(tmp_path / "all.wav") == ramp(2500).tobytes()
 
 

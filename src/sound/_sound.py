@@ -524,13 +524,26 @@ class Sound(ABC):
             The frames are not a stretch of the Sound or include a gap and
             there is no ``fill``, the path is not a WAVE file or is one of
             the files that are read, or the samples cannot be written.
+        SaveInProgressError
+            Another writer or recovery owns the destination, or an unfinished
+            transaction requires recovery.
+        SaveRecoveryError
+            Recovery or cleanup failed; see the error for retained files and
+            the original and recovery exceptions.
         ImportError
             A sidecar is needed and PyYAML is not installed.
 
         Notes
         -----
-        The file appears under its name when it is complete; if writing
-        fails or is stopped nothing is left behind.
+        Audio and its associated sidecar are prepared before publication.
+        Before commit, handled failures restore the previous pair; a failed
+        rollback retains recovery files and raises SaveRecoveryError. After
+        commit, cleanup errors retain the new consistent pair. Interrupted
+        transactions block open_sound until recover_save is called after the
+        writer stops. A small hidden writer lock file is retained. This is
+        not an atomic two-file view for other applications or existing readers;
+        callers must coordinate concurrent reading and writing. Power-loss
+        durability depends on the filesystem and platform.
         """
         from ._wavewriter import write_wave
 

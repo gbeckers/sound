@@ -18,7 +18,6 @@ then says differently from the Sound is written to the sidecar.
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import os
 import struct
@@ -31,13 +30,14 @@ import numpy as np
 
 from ._channels import ChannelSelector, normalize_channels
 from ._datetimes import seconds_between
+from ._persistence import check_pending_save, paired_save
 from ._samples import SampleFormat, convert_samples, quantize_pcm
 from ._sidecar import (
     _METADATA_TYPES,
     SIDECAR_SUFFIX,
     Segment,
     Sidecar,
-    dump_sidecar,
+    _sidecar_text,
 )
 from ._sound import Channel, Sound
 from .audiofile._audioreader import AudioFile
@@ -420,6 +420,7 @@ def write_wave(
     if path.resolve() in sources:
         raise ValueError(f"{path} is a file of the recording itself; choose another")
     sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
+    check_pending_save(path)
     for existing in (path, sidecar_path):
         if existing.exists() and not overwrite:
             raise FileExistsError(
@@ -502,19 +503,10 @@ def write_wave(
 
     framesize = len(which) * _ENCODINGS[encoding][1] // 8
     blockframes = max(1, _BLOCK_BYTES // framesize)
-    temporary: list[Path] = []
-
-    def scratch(name: str) -> Path:
-        # Made here, complete, and only then given its name.
-        made = path.with_name(f".{name}.{os.getpid()}.part")
-        made.open("xb").close()
-        temporary.append(made)
-        return made
-
-    try:
-        new = scratch(path.name)
+    with paired_save(path, overwrite=overwrite) as transaction:
+        new = transaction.stage(path)
         done = 0
-        with new.open("wb") as f:
+        with new.open("xb") as f:
             f.write(header)
             for first, end, recorded in pieces:
                 for at in range(first, end, blockframes):
@@ -546,17 +538,10 @@ def write_wave(
                 raise ValueError(
                     f"the sidecar that {path.name} needs cannot be written: {e}"
                 ) from e
-            new_sidecar = scratch(sidecar_path.name)
-            dump_sidecar(description, new_sidecar)
-        os.replace(new, path)
-        if new_sidecar is not None:
-            os.replace(new_sidecar, sidecar_path)
-        elif sidecar_path.exists():
-            # It described the file that was replaced, and would now be
-            # taken to describe this one.
-            sidecar_path.unlink()
+            new_sidecar = transaction.stage(sidecar_path)
+            with new_sidecar.open("x", encoding="utf-8", newline="") as stream:
+                stream.write(_sidecar_text(description))
+                stream.flush()
+                os.fsync(stream.fileno())
+        transaction.commit(sidecar=new_sidecar is not None)
         return path
-    finally:
-        for leftover in temporary:
-            with contextlib.suppress(OSError):
-                leftover.unlink()

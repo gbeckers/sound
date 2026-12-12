@@ -13,6 +13,12 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.set_read_threads
 
 .. autofunction:: sound.get_read_threads
+
+.. autofunction:: sound.recover_save
+
+.. autoexception:: sound.SaveInProgressError
+
+.. autoexception:: sound.SaveRecoveryError
 ```
 
 ## Recordings
