@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from ._datetimes import DateTimeLike, in_utc
+from ._samples import composite_format
 from ._sound import Channel, Extent, Sound
 
 
@@ -32,8 +33,9 @@ class SegmentedSound(Sound):
     Parameters
     ----------
     children :
-        Sounds in time order. All must share ``samplerate``, ``nchannels``
-        and ``dtype``.
+        Sounds in time order. All must share ``samplerate`` and ``nchannels``.
+        Floating representations promote to a common dtype; integer children
+        must have identical decoded-code conventions.
     offsets :
         Frame at which each child starts. The first must be 0 and children
         may not overlap. ``None`` (default) places each child directly after
@@ -70,8 +72,11 @@ class SegmentedSound(Sound):
         if not children:
             raise ValueError("SegmentedSound requires at least one child")
         first = children[0]
+        sample_format, dtype = composite_format(
+            [c.sample_format for c in children], [c.dtype for c in children]
+        )
         for i, c in enumerate(children[1:], start=1):
-            for name in ("samplerate", "nchannels", "dtype"):
+            for name in ("samplerate", "nchannels"):
                 if getattr(c, name) != getattr(first, name):
                     raise ValueError(
                         f"{name} mismatch at child {i}: "
@@ -102,7 +107,8 @@ class SegmentedSound(Sound):
             samplerate=first.samplerate,
             nframes=offsets[-1] + children[-1].nframes,
             nchannels=first.nchannels,
-            dtype=first.dtype,
+            dtype=dtype,
+            sample_format=sample_format,
             start_datetime=(
                 first.start_datetime if start_datetime is None else start_datetime
             ),
@@ -184,7 +190,11 @@ class SegmentedSound(Sound):
             )
         if gap is None and len(pieces) == 1:
             i, lo, hi = pieces[0]
-            return self._children[i].read_frames(lo, hi - lo, channels)
+            return (
+                self._children[i]
+                .read_frames(lo, hi - lo, channels)
+                .astype(self.dtype, copy=False)
+            )
         width = self.nchannels if channels is None else len(channels)
         if gap is None:
             out = np.empty((stop - start, width), dtype=self.dtype)

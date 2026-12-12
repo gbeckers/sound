@@ -2,9 +2,9 @@
 
 [![Github CI Status](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
 
-A Python library for scientists and nature recordists working with audio recordings.
+A Python library for scientists and soundscape recordists working with audio recordings.
 
-Field or lab recording sessions can easily be hours or days long and recording devices often save them as multiple audio 
+Field or lab recording sessions can easily be hours or days long and saved in multiple audio 
 files. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading of 
 potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support but 
 that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated sound 

@@ -752,7 +752,7 @@ def write_sidecar(
 
 
 def sound_from_sidecar(
-    sidecar: Sidecar, directory: str | Path, *, dtype: str = "float32"
+    sidecar: Sidecar, directory: str | Path, *, dtype: str = "auto"
 ) -> Sound:
     """Open the recording that ``sidecar`` describes.
 
@@ -900,7 +900,7 @@ def sound_from_sidecar(
         raise
 
 
-def open_sound(path: str | Path, *, dtype: str = "float32") -> Sound:
+def open_sound(path: str | Path, *, dtype: str = "auto") -> Sound:
     """Open a recording from a sidecar or from a single audio file.
 
     A ``.yaml`` / ``.yml`` path is read as a sidecar, which is how a recording

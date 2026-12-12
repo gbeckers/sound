@@ -39,6 +39,9 @@ Everything here is imported from `sound`, for example
 ## What a recording is made of
 
 ```{eval-rst}
+.. autoclass:: sound.SampleFormat
+   :members:
+
 .. autoclass:: sound.Channel
    :members:
 

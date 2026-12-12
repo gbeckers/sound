@@ -11,8 +11,9 @@ import pytest
 from conftest import wav_bytes
 
 from sound import AudioFile, get_read_threads, set_read_threads
+from sound._samples import VALID_DTYPES
 from sound.audiofile import _pipeline
-from sound.audiofile._audioreaderpcm import VALID_DTYPES, NativePCMReader
+from sound.audiofile._audioreaderpcm import NativePCMReader
 from sound.audiofile._pipeline import _threads_from_environment, read_threads
 
 
@@ -24,7 +25,9 @@ def nothing_to_decode(bits, floating, dtype):
         32: "float32" if floating else "int32",
         64: "float64",
     }
-    return bits != 24 and dtype in ("native", stored[bits])
+    return bits != 24 and (
+        dtype in ("native", stored[bits]) or (dtype == "auto" and floating)
+    )
 
 
 FORMATS = [  # (bits, floating)
@@ -145,14 +148,14 @@ def test_bytes_sources_are_read_serially(pipeline_calls):
     [
         (32, True, "float32", False),  # float32 recorders, default dtype
         (32, True, "native", False),
-        (16, False, "int16", False),
-        (32, False, "int32", False),
+        (16, False, "native", False),
+        (32, False, "native", False),
         (64, True, "float64", False),
         (24, False, "native", True),  # 24-bit samples are always unpacked
-        (24, False, "int32", True),
+        (24, False, "auto", True),
         (16, False, "float32", True),
         (64, True, "float32", True),
-        (32, True, "int32", True),
+        (32, True, "float64", True),
     ],
 )
 def test_reads_without_decoding_are_not_pipelined(

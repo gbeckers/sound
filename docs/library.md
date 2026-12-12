@@ -121,12 +121,29 @@ with open_sound("night.wav") as snd:
         ...
 ```
 
-Samples come as `float32` unless you ask {func}`~sound.open_sound` for another
-`dtype`. What was recorded as integers (PCM, which is what most recorders
-write) is scaled so that the full scale is -1 to 1. What was recorded as
-floating point numbers (32-bit float recorders) is given as it is in the file,
-and can therefore be beyond -1 and 1: such files have room above full scale,
-and `sound` does not cut it off.
+Samples use `dtype="auto"` by default. PCM8/16/24 and float32 sources
+return `float32`; PCM32 and float64 sources return `float64`. This preserves
+source numerical precision without widening common field recordings needlessly.
+The dtype is fixed when opened and available as `snd.dtype`.
+
+Signed PCM codes are divided by `2**(bits - 1)`; unsigned PCM8 first subtracts
+128. Full scale is therefore `[-1, 1)`, with asymmetric integer endpoints.
+This fixed scaling never depends on the recording's peak or contents. Floating
+samples retain their numerical values, including values beyond full scale,
+NaN and infinity. Other codecs decode to float64 by default; their decoded
+output is not a recovery of original samples from before lossy encoding.
+
+Pass `dtype="float64"` for uniform double precision, or `dtype="float32"` to
+explicitly allow precision reduction, including rounding, underflow and
+overflow. Pass `dtype="native"` for decoded codes: PCM24 uses right-aligned
+int32, PCM8 retains its signedness, and IEEE floats retain their values. Native
+codes are unavailable for codecs other than PCM and IEEE float.
+`snd.source_format` describes an audio file's decoded source and
+`snd.sample_format` describes its returned arrays.
+
+Floating children of a composite promote to a common dtype, even for a read
+that touches only a lower-precision child. Integer children must use identical
+code conventions. Physical calibration remains separate from reading.
 
 A recording that knows when it started can be read by the clock with
 {meth}`~sound.Sound.read_at`, and {meth}`~sound.Sound.frame_at` and
@@ -348,11 +365,14 @@ with open_sound("night.sound.yaml") as snd:
     snd.write("night_left.wav", channels=[0])
 ```
 
-- The samples are copied in the encoding of the files that are read (16-, 24-
-  or 32-bit integers, or floating point); nothing is converted. Files of
-  32-bit integers or 64-bit floats are the exception: open them with
-  `dtype="float64"` or `dtype="native"` to copy them exactly, because the
-  default `float32` cannot hold all of their bits.
+- By default samples are copied exactly in a shared source encoding, or
+  written as floating values when no shared encoding can represent them.
+  The automatic read dtype preserves PCM32 and float64 source precision too.
+- Give `encoding="PCM_16"` (or `PCM_U8`, `PCM_24`, `PCM_32`, `FLOAT`, `DOUBLE`)
+  to explicitly convert. PCM conversion rounds to nearest, ties to even, using
+  the same power-of-two scale as reading. No dither is added. Out-of-range
+  rounded codes raise; `clip=True` explicitly permits saturation. NaN and
+  infinity always raise for integer PCM, even with clipping enabled.
 - A file larger than 4 GB is written as RF64, which is what WAVE files of
   that size are.
 - The new file says when it starts and carries the names of the channels and
@@ -372,3 +392,19 @@ The format of sidecars is described in
 {func}`~sound.write_sidecar` read and write them from Python.
 
 All classes and functions are listed in the [reference](api.md).
+
+## Migrating sample conversion code
+
+- Replace `dtype="int16"` or `dtype="int32"` reads with `dtype="native"` when
+  you need decoded integer codes, or with an amplitude float dtype for analysis.
+  Native codes are not shifted to fill their NumPy container's range.
+- To make a PCM16 file, read amplitude and use
+  `snd.write("output.wav", encoding="PCM_16")`. Add `clip=True` only if
+  saturation is intended. Reading itself never quantizes floats to integers.
+- If a visualization needs predictable single precision, open with
+  `dtype="float32"` and keep its window arrays in that dtype too. This explicitly
+  permits precision loss from wider sources. NumPy's FFT preserves single
+  precision starting with NumPy 2.0; older versions promote to double.
+- Custom integer `Sound` implementations with fewer meaningful bits than their
+  dtype must provide `sample_format`, e.g. `SampleFormat("pcm", 24)` for PCM24
+  codes in int32. Custom float arrays are interpreted as amplitude.
