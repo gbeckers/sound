@@ -734,7 +734,14 @@ def test_arrange_files_stacks_what_is_simultaneous_folder_by_folder(takes):
     # The same from the folders, or from the files in any order, each once.
     folders = sorted(takes.glob("*.TAKE"), reverse=True)
     assert arrange_files(folders) == segments
-    files = [f for folder in folders for f in folder.glob("*.WAV")]
+    files = [
+        f
+        for folder in folders
+        for f in folder.iterdir()
+        if f.is_file()
+        and not f.name.startswith(".")
+        and f.suffix.lower() == ".wav"
+    ]
     assert arrange_files([*files, takes]) == segments
 
     path = write_sidecar(segments)
