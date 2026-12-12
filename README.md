@@ -23,6 +23,7 @@ Looking for a program that lets you visually explore recordings and describe the
 > **Status: alpha.** `sound` is in daily use by the author, but names, file formats and behavior can still change 
 > between versions.
 
+[![Test](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
 
 ## Features
 
