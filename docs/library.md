@@ -477,6 +477,55 @@ Coordinate other applications and already-open readers with writing; direct
 the filesystem and platform. Old and new data coexist temporarily during an
 overwrite, so leave space for the new recording.
 
+## Integer arguments and migration
+
+Frame positions, counts, channel indices and segment offsets require integers.
+Python and NumPy integers are accepted, as are objects implementing Python's
+`__index__` protocol. Booleans, numeric strings and ordinary floats are rejected,
+including floats with an integer value such as `1024.0`. Wrong types raise
+`TypeError`; out-of-range integers raise `ValueError`. Messages identify the
+argument or sequence element.
+
+Choose any conversion from seconds or real-valued positions explicitly:
+
+```python
+frame = round(seconds * snd.samplerate)  # nearest frame is an explicit choice
+samples = snd.read_frames(frame, 1024, channels=[0])
+```
+
+Use `math.floor`/`math.ceil` when bounding an interval is the intended operation.
+`frame_at` and `read_at` retain their existing nearest-frame rounding.
+`Annotation.of` still explicitly widens real-valued endpoints with floor/ceil;
+with `seconds=True` it first converts seconds using the sample rate. Direct
+`Annotation` frame/channel arguments, and rough-box frames attached to it, must
+already be integer indices. Saving never silently truncates annotation frames.
+`Box` retains its named-tuple interface.
+
+Empty reads and zero-window/block requests still validate their parameters.
+A start outside the recording no longer becomes a zero-window result by
+clamping; reversed or out-of-range block intervals raise. Valid empty intervals
+at the recording's end and windows too long to fit (with automatic window count)
+remain supported. Block parameters are checked when the iterator is consumed.
+
+Channel selectors preserve requested order and duplicates. Ordered iterators
+are accepted, but numeric text, mappings, unordered sets and nested non-scalar
+entries are not selectors. WAVE data-chunk selection accepts negative indices
+from the end, but out-of-range chunks and nonzero chunk selection for fallback
+formats raise. Read-thread counts, byte chunk sizes and sample-format bit depths
+also require integers.
+
+This strictness applies to direct integer arguments. In imported text tables,
+whole decimal notation such as `1.0` is accepted for an integer column, while
+`1.5` and `1.00000000000000000001` are rejected. Parsing does not round large
+integers through floating point. File-format errors retain their file and row
+context.
+
+Gap fill values must be real numeric scalars. Booleans, strings, complex values
+and arrays are rejected consistently by construction and writing. Integer fills
+must be finite, integral and in range; floating NaN/infinity remain permitted.
+Finite overflow raises before a fill array is created. Existing floating-point
+rounding to the output dtype remains unchanged.
+
 ## Migrating sample conversion code
 
 - Replace `dtype="int16"` or `dtype="int32"` reads with `dtype="native"` when

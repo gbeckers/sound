@@ -30,6 +30,7 @@ import numpy as np
 
 from ._channels import ChannelSelector, normalize_channels
 from ._datetimes import seconds_between
+from ._indices import as_index
 from ._persistence import check_pending_save, paired_save
 from ._samples import SampleFormat, convert_samples, quantize_pcm
 from ._sidecar import (
@@ -402,7 +403,8 @@ def write_wave(
             f"only WAVE files can be written; give {path.name} one of the "
             f"extensions {', '.join(_SUFFIXES)}"
         )
-    stop = sound.nframes if stop is None else stop
+    start = as_index(start, "start")
+    stop = sound.nframes if stop is None else as_index(stop, "stop")
     if not 0 <= start < stop <= sound.nframes:
         raise ValueError(
             f"frames [{start}, {stop}) are not a stretch of [0, {sound.nframes})"

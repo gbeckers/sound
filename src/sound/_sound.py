@@ -24,14 +24,14 @@ from __future__ import annotations
 
 import bisect
 import math
-import operator
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from numbers import Real
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import numpy as np
 
@@ -43,6 +43,7 @@ from ._datetimes import (
     as_seconds,
     seconds_between,
 )
+from ._indices import as_index
 from ._samples import SampleFormat, format_for_dtype
 
 if TYPE_CHECKING:
@@ -57,6 +58,10 @@ class Extent:
 
     start: int
     stop: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "start", as_index(self.start, "Extent.start"))
+        object.__setattr__(self, "stop", as_index(self.stop, "Extent.stop"))
 
 
 @dataclass(frozen=True)
@@ -88,15 +93,12 @@ def _as_coverage(coverage: Sequence[Extent] | None, nframes: int) -> tuple[Exten
     if coverage is None:
         return (Extent(0, nframes),) if nframes else ()
     result: list[Extent] = []
-    for extent in coverage:
-        if isinstance(getattr(extent, "start", None), (bool, np.bool_)) or isinstance(
-            getattr(extent, "stop", None), (bool, np.bool_)
-        ):
-            raise ValueError("coverage frame indices must be integers, not booleans")
+    for i, extent in enumerate(coverage):
         try:
-            start, stop = operator.index(extent.start), operator.index(extent.stop)
-        except (AttributeError, TypeError) as error:
-            raise ValueError(
+            start = as_index(extent.start, f"coverage[{i}].start")
+            stop = as_index(extent.stop, f"coverage[{i}].stop")
+        except AttributeError as error:
+            raise TypeError(
                 "coverage needs Extent objects with integer frame indices"
             ) from error
         if not 0 <= start < stop <= nframes:
@@ -112,19 +114,31 @@ def _as_coverage(coverage: Sequence[Extent] | None, nframes: int) -> tuple[Exten
     return tuple(result)
 
 
-def _check_fill(fill: float | None, dtype: np.dtype) -> None:
+def _check_fill(fill: Any, dtype: np.dtype) -> None:
     if fill is None:
         return
+    if isinstance(fill, (bool, np.bool_)) or not isinstance(cast(object, fill), Real):
+        raise ValueError(f"fill must be a real numeric scalar, not {fill!r}")
     try:
-        finite = math.isfinite(fill)
+        finite = (
+            bool(np.isfinite(fill))
+            if isinstance(fill, np.floating)
+            else math.isfinite(fill)
+        )
     except (TypeError, OverflowError) as error:
         raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}") from error
     if dtype.kind in "iu":
         limits = np.iinfo(dtype)
         if not finite or fill != int(fill) or not limits.min <= int(fill) <= limits.max:
             raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}")
-    elif finite and abs(float(fill)) > float(np.finfo(dtype).max):
-        raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}")
+    elif finite:
+        if isinstance(fill, np.floating):
+            comparison = np.promote_types(fill.dtype, dtype)
+            overflow = abs(comparison.type(fill)) > comparison.type(np.finfo(dtype).max)
+        else:
+            overflow = abs(float(fill)) > float(np.finfo(dtype).max)
+        if overflow:
+            raise ValueError(f"fill={fill!r} cannot be stored in dtype {dtype}")
 
 
 class Sound(ABC):
@@ -185,11 +199,13 @@ class Sound(ABC):
             raise ValueError(
                 f"samplerate must be positive and finite; got {samplerate}"
             )
+        nframes = as_index(nframes, "nframes")
+        nchannels = as_index(nchannels, "nchannels")
         if nframes < 0 or nchannels < 1:
             raise ValueError(f"invalid shape: {nframes} frames, {nchannels} channels")
         self._samplerate = samplerate
-        self._nframes = int(nframes)
-        self._nchannels = int(nchannels)
+        self._nframes = nframes
+        self._nchannels = nchannels
         self._dtype = np.dtype(dtype)
         self._coverage = _as_coverage(coverage, self._nframes)
         self._coverage_stops = tuple(extent.stop for extent in self._coverage)
@@ -384,6 +400,7 @@ class Sound(ABC):
         It is in the zone of :attr:`start_datetime`: across a change of the
         clocks for daylight saving time it is written with the new offset.
         """
+        frame = as_index(frame, "frame")
         return add_seconds(self._anchor(), frame / self._samplerate)
 
     def _anchor(self) -> datetime:
@@ -413,9 +430,11 @@ class Sound(ABC):
         ValueError
             The range is not inside ``[0, nframes]``, a channel is out of
             range, or the read touches a gap and this object's fill is None.
+        TypeError
+            A frame or channel index is not an integer (booleans are excluded).
         """
-        if count is None:
-            count = self._nframes - start
+        start = as_index(start, "start")
+        count = self._nframes - start if count is None else as_index(count, "count")
         if start < 0 or count < 0 or start + count > self._nframes:
             raise ValueError(
                 f"frames [{start}, {start + count}) outside [0, {self._nframes})"
@@ -502,15 +521,31 @@ class Sound(ABC):
         many as fit. Overlapping windows come back as a read-only view on one
         contiguous read; copy it before writing. Windows that do not overlap
         are read one at a time, so memory stays proportional to the output.
+        Positions and counts require integers, including for zero windows.
+        A valid start with insufficient remaining frames returns zero windows
+        when n_windows is omitted; an out-of-range start raises.
         """
+        start = as_index(start, "start")
+        window_size = as_index(window_size, "window_size")
+        hop_size = as_index(hop_size, "hop_size")
+        if not 0 <= start <= self._nframes:
+            raise ValueError(f"start {start} outside [0, {self._nframes}]")
         if window_size < 1 or hop_size < 1:
             raise ValueError("window_size and hop_size must be >= 1")
         if n_windows is None:
             n_windows = max(0, (self._nframes - start - window_size) // hop_size + 1)
+        else:
+            n_windows = as_index(n_windows, "n_windows")
         if n_windows < 0:
             raise ValueError(f"n_windows must be non-negative; got {n_windows}")
+        channels = normalize_channels(channels, self._nchannels)
+        if (
+            n_windows
+            and start + (n_windows - 1) * hop_size + window_size > self._nframes
+        ):
+            raise ValueError("requested windows extend outside the Sound")
         if n_windows == 0:
-            empty = self.read_frames(min(max(start, 0), self._nframes), 0, channels)
+            empty = self.read_frames(start, 0, channels)
             return np.empty((0, window_size, *empty.shape[1:]), dtype=self._dtype)
         if hop_size < window_size:
             span = (n_windows - 1) * hop_size + window_size
@@ -533,10 +568,21 @@ class Sound(ABC):
         stop: int | None = None,
         channels: ChannelSelector = None,
     ) -> Iterator[np.ndarray]:
-        """Yield consecutive blocks of up to ``blocksize`` frames."""
+        """Yield consecutive blocks of up to ``blocksize`` frames.
+
+        Integer parameters and bounds are validated when iteration begins,
+        even for an empty interval. Require 0 <= start <= stop <= nframes.
+        """
+        blocksize = as_index(blocksize, "blocksize")
+        start = as_index(start, "start")
+        stop = self._nframes if stop is None else as_index(stop, "stop")
+        if not 0 <= start <= stop <= self._nframes:
+            raise ValueError(
+                f"frames [{start}, {stop}) outside [0, {self._nframes}) or reversed"
+            )
+        channels = normalize_channels(channels, self._nchannels)
         if blocksize < 1:
             raise ValueError(f"blocksize must be >= 1; got {blocksize}")
-        stop = self._nframes if stop is None else stop
         for pos in range(start, stop, blocksize):
             yield self.read_frames(pos, min(blocksize, stop - pos), channels)
 

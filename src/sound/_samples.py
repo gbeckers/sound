@@ -12,6 +12,8 @@ from typing import Literal
 
 import numpy as np
 
+from ._indices import as_index
+
 VALID_DTYPES = ("auto", "float32", "float64", "native")
 
 
@@ -39,6 +41,7 @@ class SampleFormat:
     unsigned: bool = False
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "bits", as_index(self.bits, "bits"))
         allowed = (8, 16, 24, 32) if self.kind == "pcm" else (32, 64)
         if self.kind not in ("pcm", "float", "decoded") or self.bits not in allowed:
             raise ValueError(f"unsupported sample format: {self}")
@@ -120,6 +123,9 @@ def quantize_pcm(values: np.ndarray, bits: int, *, clip: bool = False) -> np.nda
     Non-finite inputs always raise. Out-of-range rounded codes raise unless
     clipping is explicitly enabled. The writer adds the bias for unsigned PCM8.
     """
+    bits = as_index(bits, "bits")
+    if bits not in (8, 16, 24, 32):
+        raise ValueError(f"unsupported PCM bit depth: {bits}")
     if not np.isfinite(values).all():
         raise ValueError("non-finite samples cannot be written as integer PCM")
     full = 1 << (bits - 1)
