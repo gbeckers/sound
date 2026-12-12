@@ -30,6 +30,7 @@ dependencies = [
 [project.optional-dependencies]
 test = [
     "pytest-cov>=3.0",
+    "tzdata>=2024.1",  # timezone data for Windows
 ]
 docs = [
     "sphinx>=8",
