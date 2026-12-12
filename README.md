@@ -102,7 +102,9 @@ Sidecars can supplement or override embedded metadata with:
 - channel scales and units describing how normalized samples relate to physical values;
 - recordist, equipment, notes, and free-form user metadata.
 
-Channel scales are descriptive: reads do not apply calibration. Segments must
+Pass [`calibrated=True`](docs/library.md#reading-calibrated-samples) to read
+floating samples in each selected channel's physical unit. Ordinary reads
+leave the scales unapplied. Segments must
 have matching declared calibration unless a common replacement is explicitly
 supplied. Annotations store labeled time intervals and optional frequency bands
 in separate JSON files.

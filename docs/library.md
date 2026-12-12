@@ -195,7 +195,50 @@ codes are unavailable for codecs other than PCM and IEEE float.
 
 Floating children of a composite promote to a common dtype, even for a read
 that touches only a lower-precision child. Integer children must use identical
-code conventions. Physical calibration remains separate from reading.
+code conventions.
+
+### Reading calibrated samples
+
+Ordinary reads leave channel scales unapplied. To obtain signed physical
+values, pass `calibrated=True` to `read_frames`, `read_at`,
+`read_strided_frames`, or `iter_blocks`. Each selected channel must have a
+finite, nonzero scale and a nonblank unit. A negative scale reverses polarity.
+For example, with a scale of 2.5 and unit `Pa`, an amplitude of −0.5 gives
+−1.25 Pa. This is instantaneous pressure. Computing a sound pressure level
+in decibels requires further analysis.
+
+For a recording whose first channel is a calibrated microphone, read up to
+one second of pressure samples as follows.
+
+```python
+from sound import open_sound
+
+with open_sound("mic.wav") as snd:
+    mic = snd.channels[0]
+    if mic.is_calibrated and mic.unit == "Pa":
+        count = min(snd.nframes, round(snd.samplerate))
+        pressure = snd.read_frames(0, count, channels=0, calibrated=True)
+```
+
+`snd.is_calibrated` checks the metadata of all channels. You can still read
+just the microphone in physical units if another channel lacks calibration.
+Each column uses its own unit, even when the units differ. The NumPy array
+itself carries no unit labels. Consult `snd.channels` in selection order.
+
+Calibrated reads require floating amplitudes. Open PCM files with the default
+`dtype="auto"` or a floating dtype. Native integer codes raise `ValueError`
+even when calibration metadata is complete. Native floating samples work.
+Scales must remain finite and nonzero when converted to `snd.dtype`.
+Multiplication uses that dtype and follows NumPy rounding and overflow
+behavior without clipping. Choose `dtype="float64"` for double precision.
+
+Calibration applies once using the outer recording's channel descriptions.
+Gap fills are specified in ordinary sample values and scaled along with the
+recorded samples. Coverage is unchanged. For example, a fill of 0.1 and a
+scale of 2.5 Pa give a gap value of 0.25 Pa. `write()` continues to export
+ordinary samples and preserve their calibration descriptions.
+
+### Reading by time and in windows
 
 A recording that knows when it started can be read by the clock with
 {meth}`~sound.Sound.read_at`, and {meth}`~sound.Sound.frame_at` and

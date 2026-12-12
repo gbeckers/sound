@@ -36,8 +36,9 @@ not require loading or converting the whole recording first.
 
 Opening recordings and editing sidecars leave source audio unchanged. Exports
 write new WAVE files with timing and metadata, using companion sidecars for
-information that cannot be represented in the audio file. Channel scales are
-descriptive: reads do not apply calibration.
+information that cannot be represented in the audio file. For recordings with
+channel scales and units, [calibrated reads](library.md#reading-calibrated-samples)
+return physical quantities on request.
 
 ## Find your next step
 
