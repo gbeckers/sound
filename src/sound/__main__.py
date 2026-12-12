@@ -1,4 +1,4 @@
-"""Command line: ``python -m sound info FILE ...``."""
+"""Command line: ``python -m sound info FILE ...`` and ``python -m sound benchmark FILE``."""
 
 from __future__ import annotations
 
@@ -6,7 +6,14 @@ import argparse
 import sys
 from collections.abc import Sequence
 
+from ._benchmark import (
+    DEFAULT_MAX_OUTPUT_BYTES,
+    DEFAULT_REPEATS,
+    DEFAULT_SECONDS,
+    run_cli,
+)
 from ._info import describe_path, format_info
+from .audiofile._audioreaderpcm import VALID_DTYPES
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -30,7 +37,63 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="leave out the chunk-by-chunk contents of WAVE files",
     )
+    bench = commands.add_parser(
+        "benchmark",
+        help="time reads from a recording where it is stored",
+        description=(
+            "Time reads of several lengths from a recording, to see how fast "
+            "its storage and encoding can be read. By default every read is of "
+            "a part not read before (cold); nothing is written and no settings "
+            "are changed."
+        ),
+    )
+    bench.add_argument("path", metavar="FILE", help="audio file or sidecar")
+    bench.add_argument(
+        "--seconds",
+        type=float,
+        nargs="+",
+        default=list(DEFAULT_SECONDS),
+        metavar="S",
+        help="lengths of the reads in seconds (default: %(default)s)",
+    )
+    bench.add_argument(
+        "--repeats",
+        type=int,
+        default=DEFAULT_REPEATS,
+        help="timed reads per length (default: %(default)s)",
+    )
+    bench.add_argument(
+        "--warm",
+        action="store_true",
+        help="read each part once before timing it, to time reading from the cache",
+    )
+    bench.add_argument(
+        "--max-output-mb",
+        type=float,
+        default=DEFAULT_MAX_OUTPUT_BYTES / 1e6,
+        metavar="MB",
+        help="refuse reads that would return more than this (default: %(default)g)",
+    )
+    bench.add_argument(
+        "--seed", type=int, help="seed for where the parts start (default: random)"
+    )
+    bench.add_argument(
+        "--dtype",
+        default="float32",
+        choices=VALID_DTYPES,
+        help="dtype to read as (default: %(default)s)",
+    )
     args = parser.parse_args(argv)
+    if args.command == "benchmark":
+        return run_cli(
+            args.path,
+            seconds=args.seconds,
+            repeats=args.repeats,
+            warm=args.warm,
+            max_output_mb=args.max_output_mb,
+            seed=args.seed,
+            dtype=args.dtype,
+        )
 
     failed = False
     printed = False

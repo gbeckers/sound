@@ -171,6 +171,23 @@ example a player and a program that computes something. Uncompressed WAVE
 files are opened anew for each read, and other formats are read one thread at
 a time.
 
+How fast a recording reads depends on where it is stored (an internal SSD, a
+USB disk, a network drive) and on its encoding. To find out for your own
+recording:
+
+```console
+python -m sound benchmark night.sound.yaml --seconds 10 60 600
+```
+
+This times reads of those lengths and prints the median, the range and the
+rate in megabytes per second. Every read is of a part of the recording that
+the run has not read before, and on Linux the computer's file cache is emptied
+for its files before each read, so the times show the storage rather than
+memory. A cache on a network server is not emptied that way. With `--warm`
+each part is read once before it is timed, which shows how fast reading is
+when the data is already in memory. The command reads only: it writes nothing
+and changes no settings.
+
 ## Recordings of several files
 
 A recording that consists of several files, one after the other or with
