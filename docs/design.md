@@ -89,9 +89,10 @@ stretches backed by recorded samples in every channel. Substituting gap values
 never changes those ranges. The coverage of a composite is normalized and
 cached when it is constructed.
 
-**Audio samples are not cached.** Reads go to the file each time. There are no side files
-with precomputed overviews; the programs in `soundexplorer` work by reading
-only what they need.
+**Audio samples are not cached by `sound`.** Reads go through the reader each
+time, although operating-system and backend caches may serve them. There are
+no side files with precomputed overviews. Opening some formats, particularly
+MP3, can scan headers or probe decoded data before a window is requested.
 
 ### Metadata ownership
 
@@ -131,7 +132,8 @@ dtype, start time, channels, metadata and `source_path` to `Sound.__init__`,
 plus `coverage` and `fill` for a source with gaps, and implements one method:
 
 ```python
-def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray
+def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
+    ...
 ```
 
 It returns frames `[start, stop)` as an array that the caller owns, of shape
@@ -155,7 +157,7 @@ The kinds in the library:
 |---|---|---|
 | {class}`~sound.AudioFile` | one audio file | – |
 | {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames, recorded coverage; compatible sample representation |
-| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation |
+| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation and inherited per-channel calibration unless explicitly replaced |
 
 They nest. A recorder with separate channel files and successive parts can
 be a `SegmentedSound` of channel stacks, or a stack of segmented channels.
@@ -233,8 +235,8 @@ These are checks of declared metadata, not measurements of calibration.
 Genuinely different factors over time require separate recordings or explicit
 sample transformations before constructing a uniformly calibrated result.
 
-**Metadata** is a read-only mapping of descriptive entries: recordist,
-description, location, recorder, microphones, technique, notes, copyright,
+**Metadata** is an independent snapshot with a read-only outer mapping:
+recordist, description, location, recorder, microphones, technique, notes, copyright,
 and `usermetadata`, which is free-form.
 
 **`source_path`** is the file the recording's description comes from: the
@@ -259,14 +261,13 @@ was applied.
 The reader of uncompressed WAVE opens the file anew for each read; the reader
 for libsndfile reads one thread at a time, with a lock.
 
-**Open files.** Opening a file through libsndfile costs time on every read
-(about 0.1 ms for a FLAC file, much more for an MP3), so its reader keeps the
-file open. At most `MAX_OPEN_FILES` (64) of these readers keep their file open
+**Open files.** Repeatedly opening files through libsndfile adds work, so its
+reader keeps the file open. At most `MAX_OPEN_FILES` (64) readers normally do so
 in one process; the one used least recently is closed when another opens, and
 reopens itself when read again. Without this, a recording of a few hundred
-FLAC files could exceed the operating system's limit on open files, which is
-1024 on many Linux systems and 256 on macOS. A reader that is reading is never
-closed to make room, so the limit can be exceeded briefly when more readers
+FLAC files could exceed the operating system's configured open-file limit.
+A reader that is reading is never closed to make room, so the limit can be
+exceeded briefly when more readers
 than that read at once; this avoids any thread waiting for another reader's
 lock while holding its own. Reopening checks that the frame count, rate,
 channels and encoding are as before, and refuses to read a file that changed.
@@ -287,12 +288,13 @@ compare the two for every format and dtype. Raw bytes go through a ring of
 two buffers per thread, so a read needs little memory beyond its result. The
 pool is reset in a child process after `fork`. Settings are process-wide:
 `set_read_threads`, or `SOUND_READ_THREADS` at import; the default is the CPU
-count, at most 4, which was fastest or close to it for stereo files in the
-measurements of December 2026 (an internal NVMe SSD, a USB SSD and a NAS over
-wifi). `python -m sound benchmark` compares the methods on a user's own
-storage. Reads that return samples as stored, such as float32 recordings read
-as float32, are not pipelined: they gained nothing from it in the same
-measurements, on any of the three storages.
+count, at most 4. Reported December 2026 measurements found this fastest
+or close to it for stereo files on an internal
+NVMe SSD, a USB SSD and a NAS over Wi-Fi. Those notes also report no gain from
+pipelining reads that return samples as stored, such as float32 read as
+float32; those reads are not pipelined. These observations do not establish
+expected performance on other systems.
+`python -m sound benchmark` compares methods on the user's own storage.
 
 ### Integer parameter validation
 
@@ -488,8 +490,11 @@ implies, which need not be what its file says; where that differs, the source
 of its start time becomes `"sidecar"`.
 
 **Overrides.** `samplerate`, `start`, `timezone`, `channels` and every key of
-`metadata` replace what the files say. Nothing is cross-checked against the
-files. The metadata of the recording is that of its first file, updated with
+`metadata` replace the corresponding descriptions from the files. They are
+explicit assertions rather than measurements verified against the files;
+normal shape, coverage and representation checks still apply. Explicit channel
+descriptions replace inherited calibration comparison without rescaling samples.
+The metadata of the recording is that of its first file, updated with
 the sidecar's. Giving both the top-level `start` and a `start` on the first
 segment is an error.
 
@@ -708,7 +713,8 @@ inspector of `soundexplorer`, so that all three say the same.
 ## Open questions and limits
 
 - **Calibration in reads.** The scale and unit of each channel are known, but
-  reads return raw samples. Whether reads should be able to apply the scale
+  reads return amplitude floats by default, or decoded codes with `dtype="native"`,
+  without applying physical calibration. Whether reads should be able to apply the scale
   waits for a real need.
 - **Generating sidecars.** {func}`~sound.arrange_files` proposes segments by
   what the files say. Recognising the naming schemes of particular recorders

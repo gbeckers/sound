@@ -56,7 +56,7 @@ class AudioMetadata:
     Every field is ``None`` unless some source chunk supplied it. When
     multiple chunks could supply the same field, the precedence is documented
     on the field below; the chunk that actually contributed is recorded in
-    :attr:`sources` (e.g. ``{"recording_datetime": "bext", "title": "LIST-INFO/INAM"}``).
+    ``sources`` (e.g. ``{"recording_datetime": "bext", "title": "LIST-INFO/INAM"}``).
     """
 
     # Combined local date + time. Sourced from (in order of preference):

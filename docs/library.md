@@ -50,10 +50,15 @@ so a program that goes through a folder can skip such files:
 
 ```python
 from sound import UnreadableAudioError
+from pathlib import Path
 
+folder = Path("recordings")
 for path in sorted(folder.iterdir()):
+    if not path.is_file():
+        continue
     try:
-        snd = open_sound(path)
+        with open_sound(path) as snd:
+            print(path, snd.duration)
     except UnreadableAudioError:
         continue
 ```
@@ -151,18 +156,22 @@ file, which `describe()` cannot know about.
 
 ```python
 with open_sound("night.wav") as snd:
-    rate = int(snd.samplerate)
+    rate = snd.samplerate
 
     # One minute, starting ten minutes in; all channels.
-    minute = snd.read_frames(10 * 60 * rate, 60 * rate)
+    minute = snd.read_frames(round(10 * 60 * rate), round(60 * rate))
 
     # The first channel only: a one-dimensional array.
-    left = snd.read_frames(0, rate, channels=0)
+    left = snd.read_frames(0, round(rate), channels=0)
 
     # The whole recording, a million frames at a time.
     for block in snd.iter_blocks(1_000_000):
         ...
 ```
+
+This example assumes the recording has at least eleven minutes. Convert each
+time to an integer frame position explicitly; do not truncate the sample rate,
+which may be a measured non-integer rate.
 
 Samples use `dtype="auto"` by default. PCM8/16/24 and float32 sources
 return `float32`; PCM32 and float64 sources return `float64`. This preserves
@@ -201,15 +210,16 @@ with open_sound("night.sound.yaml") as snd:
 
 A time can be a `datetime`, a `pandas.Timestamp`, ISO 8601 text or a
 `numpy.datetime64`, and the same goes for the start times you give a
-recording or a sidecar. A time without an offset, such as `"05:41"` above, is
+recording or a sidecar. A full timestamp without an offset, such as
+`"2025-05-03T05:41:00"` above, is
 on the clock of the recording: in the time zone of its `start_datetime`. A
 date alone, without a time of day, is refused.
 
-Pandas gives the times of a column with a time zone as `datetime64` values in
-UTC without a zone when you turn it into NumPy (`.values`, `.to_numpy()`).
-Read by the clock of a recording elsewhere, those are off by the UTC offset.
-Give such times as `Timestamp` objects, which keep their zone, or with an
-explicit offset.
+Take care when converting timezone-aware timestamps to timezone-naive NumPy
+values. If the values represent UTC but lose their zone, `read_at` interprets
+them on the recording's clock and can shift the requested interval by the UTC
+offset. Pass timezone-aware `Timestamp` objects or timestamps with an explicit
+offset to preserve their meaning.
 
 Between frames and times, `sound` counts elapsed time, so a change of the
 clocks for daylight saving time during a recording does not move its frames.
@@ -230,14 +240,15 @@ Several threads may read from the same open recording at the same time, for
 example a player and a program that computes something. Uncompressed WAVE
 files are opened anew for each read, and other formats are read one thread at
 a time. A recording may consist of thousands of files of any format: at most
-64 files that are not uncompressed WAVE are kept open at once, the ones used
-most recently.
+64 libsndfile readers normally keep their files open, the ones used most
+recently. The limit can be exceeded temporarily when all candidates are busy.
 
 Large reads of uncompressed WAVE files that need decoding, such as 16- and
-24-bit files read as float, are decoded by several threads at once, which
-makes them faster: on a fast disk, reading ten minutes of 24-bit stereo
-took about 2.5 times less time in our measurements. The values read are the
-same either way. If you already read in several processes or threads of your
+24-bit files read as float, can be decoded by several threads at once.
+Reported measurements found about a 2.5-fold speedup for a ten-minute
+24-bit stereo read on a fast disk. This is a reported measurement, not a
+guarantee for other recordings or systems. The values read are the same either
+way. If you already read in several processes or threads of your
 own, you may want each to use one CPU:
 
 ```python
@@ -260,9 +271,9 @@ python -m sound benchmark night.sound.yaml --seconds 10 60 600
 This times reads of those lengths, serially and with the threads in use (or
 the numbers given with `--threads`), and prints the median, the range and the
 rate in megabytes per second. Every read is of a part of the recording that
-the run has not read before, and on Linux the computer's file cache is emptied
-for its files before each read, so the times show the storage rather than
-memory. A cache on a network server is not emptied that way. With `--warm`
+the run has not read before. Where supported, it asks the operating system
+to discard locally cached file pages before each read. This is advisory and
+does not guarantee a cold cache; a network server's cache is unaffected. With `--warm`
 each part is read once before it is timed, which shows how fast reading is
 when the data is already in memory. The command reads only: it writes nothing
 and changes no settings.
@@ -429,9 +440,13 @@ The settings of the recording are kept in the file too:
 from sound import read_annotation_file
 
 kept = read_annotation_file(path)
-settings = kept.snap or SnapSettings()     # None: the defaults
-write_annotations(path, kept, snap=dataclasses.replace(settings, threshold_db=9))
+settings = dict(kept.snap or {})
+settings["threshold_db"] = 9
+write_annotations(path, kept, snap=settings)
 ```
+
+These are opaque settings recorded for an annotating tool; `sound` neither
+interprets them nor applies defaults when they are absent.
 
 Each person annotating a recording can keep a file of their own,
 `annotations_path("night.wav", "hanna")` (`night.hanna.annot.json`), and a
@@ -491,8 +506,8 @@ with open_sound("night.sound.yaml") as snd:
   the same power-of-two scale as reading. No dither is added. Out-of-range
   rounded codes raise; `clip=True` explicitly permits saturation. NaN and
   infinity always raise for integer PCM, even with clipping enabled.
-- A file larger than 4 GB is written as RF64, which is what WAVE files of
-  that size are.
+- Output beyond the ordinary RIFF size limit is written as RF64 rather than
+  BW64.
 - The new file says when it starts and carries the names of the channels and
   the description, recordist, notes, copyright and location of the recording.
   What a WAVE file cannot say, such as a time zone, a measured sample rate,
@@ -617,8 +632,9 @@ rounding to the output dtype remains unchanged.
   saturation is intended. Reading itself never quantizes floats to integers.
 - If a visualization needs predictable single precision, open with
   `dtype="float32"` and keep its window arrays in that dtype too. This explicitly
-  permits precision loss from wider sources. NumPy's FFT preserves single
-  precision starting with NumPy 2.0; older versions promote to double.
+  permits precision loss from wider sources. Subsequent analysis routines may
+  promote the dtype; check their output dtype rather than assuming it follows
+  the input array.
 - Custom integer `Sound` implementations with fewer meaningful bits than their
   dtype must provide `sample_format`, e.g. `SampleFormat("pcm", 24)` for PCM24
   codes in int32. Custom float arrays are interpreted as amplitude.

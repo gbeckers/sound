@@ -42,13 +42,13 @@ one line where git or diff compares two versions::
         A short name for what it is, and anything else to say about it.
     ``id``
         A name of the annotation in its file, unique there; see
-        :func:`new_annotation_id`. Other annotations point to it by it.
+        :func:`~sound.new_annotation_id`. Other annotations point to it by it.
     ``level``
         What kind of part it is, such as ``song`` or ``syllable``. Free text:
         the levels and their order are the annotator's, not the library's.
     ``parent``
         The ``id`` of the annotation that it is a part of; see
-        :func:`find_parent`.
+        :func:`~sound.find_parent`.
     ``flags``
         A list of words that say something of it, such as
         ``["overlapped", "shifted"]``.
@@ -74,18 +74,18 @@ one line where git or diff compares two versions::
 Other keys, of the file or of an annotation, are kept when it is written
 again. Finding edges in a sound is not part of this library: the ``soundlab``
 package does that, and the settings under ``snap`` are its
-``soundlab.SnapSettings``, as its ``as_dict`` gives them. For a table, in seconds and hertz, see :func:`annotation_table`; for
-Raven, :func:`write_raven_selections`.
+``soundlab.SnapSettings``, as its ``as_dict`` gives them. For a table, in seconds and hertz, see :func:`~sound.annotation_table`; for
+Raven, :func:`~sound.write_raven_selections`.
 
 Several people can annotate one recording each in a file of their own,
 ``night.hanna.annot.json`` beside ``night.wav``: see the ``variant`` of
-:func:`annotations_path`.
+:func:`~sound.annotations_path`.
 
 Time is in frames and frequency in fractions of the sample rate, and not in
 seconds and hertz, because a sidecar can replace the sample rate of a
 recording: what was annotated stays where it is in the sound when that
 happens. Multiply by the sample rate for hertz and divide by it for seconds,
-or let :func:`annotation_table` do so.
+or let :func:`~sound.annotation_table` do so.
 
 Frames are counted in the recording as it is arranged: if files are added
 before an annotation, or a gap before it changes, it is no longer where it

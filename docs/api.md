@@ -1,7 +1,9 @@
-# Reference
+# API reference
 
-Everything here is imported from `sound`, for example
-`from sound import open_sound`.
+The public classes and functions below are imported from `sound`, for example
+`from sound import open_sound`. For worked examples, start with
+[Reading recordings in Python](library.md). This reference is generated from
+the implementation's docstrings.
 
 ## Opening a recording
 
@@ -9,11 +11,24 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.open_sound
 
 .. autoexception:: sound.UnreadableAudioError
+```
 
+## Reader settings
+
+Settings control decoding work, not the numerical interpretation of samples.
+
+```{eval-rst}
 .. autofunction:: sound.set_read_threads
 
 .. autofunction:: sound.get_read_threads
+```
 
+## Save recovery
+
+See [Recovering an interrupted save](library.md#recovering-an-interrupted-save)
+for the workflow and limits of paired audio/sidecar publication.
+
+```{eval-rst}
 .. autofunction:: sound.recover_save
 
 .. autoexception:: sound.SaveInProgressError
@@ -40,6 +55,19 @@ Everything here is imported from `sound`, for example
    :show-inheritance:
 
 .. autodata:: sound.DateTimeLike
+
+.. autodata:: sound._channels.ChannelSelector
+   :no-value:
+```
+
+### Raw WAVE metadata
+
+{attr}`~sound.AudioFile.riff` exposes the native WAVE metadata object when
+available. Its parsed chunks are separate from the normalized recording
+description.
+
+```{eval-rst}
+.. autoclass:: sound.audiofile._riffwave.RIFFWAVEMetaData
 ```
 
 ## What a recording is made of
@@ -78,6 +106,8 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.arrange_files
 
 .. autofunction:: sound.expand_files
+
+.. autodata:: sound.AUDIO_SUFFIXES
 
 .. autofunction:: sound.default_sidecar_path
 

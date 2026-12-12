@@ -1,43 +1,58 @@
 # sound
 
-A Python library for scientists and nature recordists working with audio recordings.
+`sound` reads audio recordings as NumPy arrays on demand, whether a recording
+occupies one file, spans successive files, or has channels stored separately.
+It also manages recording metadata and annotations, and exports selected
+stretches to new WAVE files.
 
-Field or lab recording sessions can easily be hours or days long and recording devices often save them as multiple audio 
-files. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading of 
-potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support but 
-that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated sound 
-levels, location data, and arbitrary notes.  `sound` never changes your original recordings, as it only adds information 
-in separate files that provide context that audio files can't provide. With scientific use in mind, metadata information 
-is always written in text-based sidecar files that can easily be inspected by hand without specialized tools or 
-knowledge about formats that go beyond what is obvious from the files themselves. This helps keeping data future-proof 
-and allows for easy tracking of changes and versions in tools such as git.
-
-
-`sound` is designed as a pure Python library and has only minimal dependencies. It provides a Python API and is intended 
-for programmatic use, e.g. in other Python programs, from a Python command line interpreter, or a Jupyter notebook. It 
-contains no graphical user interface (GUI) functionality. 
-
-Looking for a program that lets you visually explore recordings and describe them without writing Python? Check out 
-[soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on `sound`.
+Use it to read short windows from an overnight field recording, process a long
+laboratory session in blocks, combine files split by a recorder, or locate
+samples by their recording time. Recordings can carry measured sample rates,
+timestamps with time zones, channel calibration descriptions, location
+information, and notes in readable text sidecars.
 
 :::{note}
-`sound` is in an early stage. It is in daily use by the author, but names,
-file formats and behaviour can still change between versions. Audio files are
-never modified: everything `sound` writes goes into small text files next to
-them.
+**Status: alpha.** `sound` is in daily use by the author, but API names,
+file formats, and behavior can still change between versions.
 :::
 
+## Start reading
 
-## Where to go
+After [installing](installing.md), open a file and read its first ten seconds,
+or less for a shorter recording:
 
-- New here: [Installing](installing.md), then
-  [Reading recordings in Python](library.md).
-- All classes and functions: the [reference](api.md).
-- Which files can be read and how, and what to know about MP3 files:
-  [How audio files are read](reading-files.md).
-- Recordings of several files, wrong clocks, names of channels: sidecars, in
-  [Reading recordings in Python](library.md) and, technically, in
-  [the design document](design.md).
+```python
+from sound import open_sound
+
+with open_sound("recording.wav") as snd:
+    print(snd.duration, snd.samplerate, snd.channel_names)
+    count = min(snd.nframes, round(10 * snd.samplerate))
+    samples = snd.read_frames(0, count)  # NumPy array: frames × channels
+```
+
+A frame contains one sample per channel. To read a recording spread across
+several files, open its `.sound.yaml` sidecar through the same API. Reads do
+not require loading or converting the whole recording first.
+
+Opening recordings and editing sidecars leave source audio unchanged. Exports
+write new WAVE files with timing and metadata, using companion sidecars for
+information that cannot be represented in the audio file. Channel scales are
+descriptive: reads do not apply calibration.
+
+## Find your next step
+
+- [Installing](installing.md): Python requirements, dependencies, and setup.
+- [Reading recordings in Python](library.md): reading windows and blocks,
+  arranging several files, metadata, annotations, and exports.
+- [How audio files are read](reading-files.md): native WAVE reading, fallback
+  formats, and limitations of MP3 timing.
+- [API reference](api.md): classes, functions, arguments, and exceptions.
+- [Library design](design.md): numerical conventions, sidecar schema, and
+  implementation decisions.
+
+`sound` provides recording access for Python programs and notebooks rather
+than signal analysis. For graphical browsing and sidecar editing, see
+[soundexplorer](https://github.com/gbeckers/soundexplorer), which builds on it.
 
 ```{toctree}
 :caption: Using it

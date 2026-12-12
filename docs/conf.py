@@ -36,5 +36,27 @@ intersphinx_mapping = {
     "numpy": ("https://numpy.org/doc/stable", None),
 }
 
+
+def resolve_short_type_reference(app, env, node, contnode):
+    """Link short type names emitted by autodoc to their external references."""
+    aliases = {
+        "Path": "pathlib.Path",
+        "np.dtype": "numpy.dtype",
+        "dt.tzinfo": "datetime.tzinfo",
+    }
+    target = aliases.get(node.get("reftarget"))
+    if node.get("refdomain") != "py" or target is None:
+        return None
+    from sphinx.ext.intersphinx import missing_reference
+
+    reference = node.copy()
+    reference["reftarget"] = target
+    return missing_reference(app, env, reference, contnode)
+
+
+def setup(app):
+    app.connect("missing-reference", resolve_short_type_reference)
+
+
 html_theme = "furo"
 html_title = f"sound {release}".strip()

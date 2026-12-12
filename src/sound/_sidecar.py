@@ -598,7 +598,7 @@ def expand_files(paths: Sequence[str | Path]) -> list[Path]:
 
     A file stands for itself. A folder stands for the audio files in it and
     in the folders in it, as far down as they go; those are told by their
-    extension (:data:`AUDIO_SUFFIXES`). Sidecars, and files and folders whose
+    extension (:data:`~sound.AUDIO_SUFFIXES`). Sidecars, and files and folders whose
     name starts with a dot, are left out.
     """
     found: dict[Path, None] = {}
