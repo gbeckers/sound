@@ -738,9 +738,7 @@ def test_arrange_files_stacks_what_is_simultaneous_folder_by_folder(takes):
         f
         for folder in folders
         for f in folder.iterdir()
-        if f.is_file()
-        and not f.name.startswith(".")
-        and f.suffix.lower() == ".wav"
+        if f.is_file() and not f.name.startswith(".") and f.suffix.lower() == ".wav"
     ]
     assert arrange_files([*files, takes]) == segments
 
