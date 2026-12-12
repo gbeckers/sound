@@ -1,159 +1,159 @@
 # sound
 
-[![Github CI Status](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
+[![GitHub CI status](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
 
-A Python library for scientists and soundscape recordists working with audio recordings.
+`sound` reads audio recordings as NumPy arrays on demand, whether a recording
+occupies one file, spans successive files, or has channels stored separately.
+It also manages recording metadata and annotations, and exports selected
+stretches to new WAVE files.
 
-Field or lab recording sessions can easily be hours or days long and saved in multiple audio 
-files. `sound` treats chunked or segmented recordings as one object and enables easy and efficient reading of 
-potentially very long recordings. In addition, `sound` enables the use of metadata that audio files do not support but 
-that may be important for scientific work, such as floating-point sampling rates for precise timing, calibrated sound 
-levels, location data, and arbitrary notes.  `sound` never changes your original recordings, as it only adds information 
-in separate files that provide context that audio files can't provide. With scientific use in mind, metadata information 
-is always written in text-based sidecar files that can easily be inspected by hand without specialized tools or 
-knowledge about formats that go beyond what is obvious from the files themselves. This helps keeping data future-proof 
-and allows for easy tracking of changes and versions in tools such as git.
+Use it to read short windows from an overnight field recording, process a long
+laboratory session in blocks, combine files split by a recorder, or locate
+samples by their recording time. Recordings can carry measured sample rates,
+timestamps with time zones, channel calibration descriptions, location
+information, and notes in readable text sidecars.
 
-`sound` is designed as a pure Python library and has only minimal dependencies. It provides a Python API and is intended 
-for programmatic use, e.g. in other Python programs, from a Python command line interpreter, or a Jupyter notebook. It 
-contains no graphical user interface (GUI) functionality. 
+> **Status: alpha.** `sound` is in daily use by the author, but API names,
+> file formats, and behavior can still change between versions.
 
-Looking for a program that lets you visually explore recordings and describe them without writing Python? Check out 
-[soundexplorer](https://github.com/gbeckers/soundexplorer), which is built on `sound`.
+## Install
 
+Python 3.12 or newer is required. Install from GitHub:
 
-> **Status: alpha.** `sound` is in daily use by the author, but names, file formats and behavior can still change 
-> between versions.
-
-
-
-## Features
-
-### One way to read recordings, however they are stored
-
-- A single audio file, a recording split into many files, channels that were written to separate files, intermittent 
-  recordings of detected events: each is a `Sound` that is read in the same way from a user's point of view.
-- Only the samples you ask for are read from disk; no waiting for whole recordings being converted, copied or cached.
-- Recordings can be read by time of day.
-- WAVE file metadata, saved by recorders (`bext`, `iXML` and others), can be inspected in full.
-- Parts of recordings can be written to new files with their time and description.
-- Annotations, events in a recording with a label and a note, are kept in a JSON text file beside it.
-
-### Metadata: sidecars files
-
-A sidecar is a small, readable text file (YAML) next to your audio files. It
-defines:
-
-- which files together are one recording: a long recording that the recorder split into parts, channels that were 
-  written to separate files, or intermittently recorded events with silence in between;
-- metadata that the audio files themselves leave out or that need improvement: a more precise sample rate (floating 
-  point, when recording start date time (including time zone) and location, channel names, and how sample values 
-  translate to physical units such as pascal;
-- recordist and equipment information.
-
-```yaml
-sound: 1
-segments:
-  - [night_001.wav]
-  - [night_002.wav]
-start: 2025-05-03T04:12:10+02:00
-channels:
-  - name: left
-  - name: right
-metadata:
-  recordist: A. Recordist
-  location: {description: Reed bed, latitude: 52.45, longitude: 5.36}
-  microphones: [Sennheiser MKH 8020, Sennheiser MKH 8020]
+```sh
+python -m pip install "sound @ git+https://github.com/gbeckers/sound"
 ```
 
-You can write sidecars by hand, from Python, or with the editor of [soundexplorer](https://github.com/gbeckers/soundexplorer).
+Dependencies are NumPy, PyYAML (for sidecars), and `soundfile` (for formats
+read through libsndfile). The library is implemented in Python; its dependencies
+include compiled components. See [installation details](docs/installing.md).
 
-**A Python library** (`import sound`)
+## Quick start
 
-For analysis, the same recordings as NumPy arrays, read on demand:
-
-```python
-from sound import open_sound
-
-with open_sound("night.sound.yaml") as snd:    # or a single audio file
-    print(snd.duration, snd.samplerate, snd.channel_names)
-
-    first_minute = snd.read_frames(0, int(60 * snd.samplerate))
-
-    for block in snd.iter_blocks(1_000_000):   # the whole night, bit by bit
-        ...
-
-    snd.write("first_minute.wav", 0, int(60 * snd.samplerate))
-```
-
-### File formats
-
-Uncompressed WAVE files are read directly, including the large variants (RF64, BW64) and the metadata that field 
-recorders embed (`bext`, `iXML`, and others). Other formats, such as FLAC, are read through [libsndfile](http://www.mega-nerd.com/libsndfile/), by way of the
-`soundfile` package.
-
-## Installing
-
-`sound` version 0.2.0 needs Python 3.12 or newer. It is not on PyPI yet; install it from
-GitHub:
-
-```
-pip install "sound @ git+https://github.com/gbeckers/sound"
-```
-
-That also installs NumPy, PyYAML (for sidecars) and
-[soundfile](https://python-soundfile.readthedocs.io) (for formats other than
-uncompressed WAVE, through libsndfile).
-
-## Getting started
+Open a recording, read its first ten seconds (or less for a shorter file), and
+export that selection:
 
 ```python
 from sound import open_sound
 
 with open_sound("recording.wav") as snd:
-    print(snd)
-    samples = snd.read_frames(0, 48000)    # frames × channels
+    print(snd.duration, snd.samplerate, snd.channel_names)
+
+    stop = min(snd.nframes, round(10 * snd.samplerate))
+    samples = snd.read_frames(0, stop)  # NumPy array: frames × channels
+    snd.write("excerpt.wav", stop=stop)
+
+    for block in snd.iter_blocks(1_000_000):
+        ...  # Process the whole recording in blocks of at most 1,000,000 frames.
 ```
 
-[Reading recordings in Python](docs/library.md) has the rest. From a
-terminal, everything that is known about a file:
+A frame contains one sample per channel. Reads load the requested windows
+without first loading or converting the whole recording. Use the resulting
+arrays with your analysis tools; `sound` handles recording access and
+descriptions rather than signal analysis.
 
-```
+To inspect timing, channels, metadata, and WAVE chunks from a terminal:
+
+```sh
 python -m sound info recording.wav
 ```
 
-## Documentation
+## Recordings spanning several files
+
+A YAML sidecar describes which files form a recording. Save this example as
+`night.sound.yaml` beside two stereo WAVE files:
+
+```yaml
+sound: 1
+segments:
+  - night_001.wav
+  - night_002.wav
+start: 2025-05-03T04:12:10+02:00
+channels:
+  - left
+  - right
+metadata:
+  recordist: A. Recordist
+  location: {description: Reed bed, latitude: 52.45, longitude: 5.36}
+```
+
+The segments follow each other without a gap. Open the sidecar through the
+same API, and read across file boundaries or by recording time:
+
+```python
+from sound import open_sound
+
+with open_sound("night.sound.yaml") as snd:
+    print(snd.nframes, snd.channel_names)
+    first_second = snd.read_at(snd.start_datetime, duration=1)
+```
+
+Sidecars can also describe channels stored in separate files and intermittent
+recordings with gaps of unrecorded time. Reading across a gap raises by default;
+substituting a fill value is an explicit choice. You can create sidecars by
+hand or from Python. See [recordings of several files](docs/library.md#recordings-of-several-files).
+
+## Metadata, timing, and annotations
+
+Sidecars can supplement or override embedded metadata with:
+
+- measured sample rates, including non-integer rates, for the recording's timeline;
+- start timestamps with time zones, channel names, and location;
+- channel scales and units describing how normalized samples relate to physical values;
+- recordist, equipment, notes, and free-form user metadata.
+
+Channel scales are descriptive: reads do not apply calibration. Segments must
+have matching declared calibration unless a common replacement is explicitly
+supplied. Annotations store labeled time intervals and optional frequency bands
+in separate JSON files.
+
+Opening recordings and editing sidecars leave source audio unchanged. Exports
+write new WAVE files with timing and metadata, using a companion sidecar for
+information that cannot be represented in the audio file. Sidecars and
+annotations are text files that can be inspected with a text editor and tracked
+in version control.
+
+The [Python guide](docs/library.md) explains sample representations, time-based
+reads, gap handling, calibration, annotations, and exports.
+
+## Supported formats
+
+Uncompressed WAVE files are read directly by `sound`, including RF64 and BW64.
+Recorder metadata such as `bext` and `iXML` can also be inspected. Other formats,
+such as FLAC, are read through libsndfile via `soundfile`; availability depends
+on the installed backend. Audio export writes WAVE files.
+
+## Documentation and graphical tools
 
 - [Installing](docs/installing.md)
 - [Reading recordings in Python](docs/library.md)
 - [How audio files are read](docs/reading-files.md)
-- [Design of the library](docs/design.md): how it works and why, including
-  the sidecar format (technical)
+- [Library design and sidecar format](docs/design.md)
+- [API reference](docs/api.md)
 
-The same pages, with a reference of the Python library, are built as a website
-with Sphinx from the `docs` folder.
+The documentation can also be built as a website with Sphinx; see the
+[development instructions](docs/installing.md#for-development).
 
-## Use of AI in development
-The sound library is developed by Gabriël Beckers. This development often involves the assistance of AI, in which case 
-this is stated in the commit message. Changes to code are only introduced at the request of the human maintainer and 
-commited after inspection of the diffs, manual testing, and approval. The project includes an [AGENTS.md](AGENTS.md) 
-file stating rules for AI assistance.
+For graphical browsing and sidecar editing, see
+[soundexplorer](https://github.com/gbeckers/soundexplorer), which builds on
+`sound`. This library is intended for use in Python programs and notebooks.
 
 ## Contributing and feedback
 
-Reports of files that do not open, of things that are unclear, and of what you miss are welcome in the 
-[issue tracker](https://github.com/gbeckers/sound/issues). It helps to say which recorder made the file.
+Bug reports, unclear behavior, and requests are welcome in the
+[issue tracker](https://github.com/gbeckers/sound/issues). For a file-reading
+problem, include the recorder model, file format, error message, and a small
+example file if you can share one. See the
+[development instructions](docs/installing.md#for-development) to work on the code.
 
-To work on the code:
+## Use of AI in development
 
-```
-git clone https://github.com/gbeckers/sound
-cd sound
-pip install -e ".[dev,docs]"
-pytest
-sphinx-build -b html docs docs/_build/html    # the documentation
-```
+`sound` is developed by Gabriël Beckers with AI assistance, disclosed in commit
+messages when used. Code changes are requested by the human maintainer and
+committed only after review of the diffs, manual testing, and approval.
+[AGENTS.md](AGENTS.md) defines the rules for AI assistance. The maintainer
+retains responsibility for the code and scientific decisions.
 
 ## License
 
-BSD 3-clause; see [LICENSE](LICENSE).
+BSD 3-Clause; see [LICENSE](LICENSE).
