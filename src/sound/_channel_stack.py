@@ -25,8 +25,13 @@ class ChannelStackSound(Sound):
     ----------
     children :
         Sounds that cover the same time span. All must share ``samplerate``
-        and ``nframes``. Floating representations promote to a common dtype;
+        and ``nframes``, with identical recorded coverage. File boundaries may
+        differ. Stacking asserts frame alignment; lengths do not prove it.
+        Floating representations promote to a common dtype;
         integer children must have identical decoded-code conventions.
+    fill :
+        Value for any unrecorded frame, including gaps in children. ``None``
+        raises on gap reads. Child fill settings are not inherited.
     start_datetime :
         Time of frame 0, with its zone or offset; as for :class:`Sound`. By
         default the first child's. The other children's
@@ -47,6 +52,7 @@ class ChannelStackSound(Sound):
         self,
         children: Sequence[Sound],
         *,
+        fill: float | None = None,
         start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
@@ -65,6 +71,11 @@ class ChannelStackSound(Sound):
                         f"{name} mismatch at child {i}: "
                         f"{getattr(c, name)} != {getattr(first, name)}"
                     )
+            if c.coverage != first.coverage:
+                raise ValueError(
+                    f"coverage mismatch at child {i}: stacked channels must "
+                    "share the same recorded frame ranges"
+                )
         if start_datetime is None:
             start_datetime = first.start_datetime
         if channels is None:
@@ -84,6 +95,8 @@ class ChannelStackSound(Sound):
             nchannels=offsets[-1] + children[-1].nchannels,
             dtype=dtype,
             sample_format=sample_format,
+            coverage=first.coverage,
+            fill=fill,
             start_datetime=start_datetime,
             channels=channels,
             metadata=first.metadata if metadata is None else metadata,
@@ -96,7 +109,7 @@ class ChannelStackSound(Sound):
     def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
         count = stop - start
         if channels is None:
-            parts = [c.read_frames(start, count) for c in self._children]
+            parts = [c._read(start, stop, None) for c in self._children]
             return (
                 parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
             ).astype(self.dtype, copy=False)
@@ -109,8 +122,8 @@ class ChannelStackSound(Sound):
             )
         out = np.empty((count, len(channels)), dtype=self.dtype)
         for child, items in by_child.items():
-            block = self._children[child].read_frames(
-                start, count, [local for _, local in items]
+            block = self._children[child]._read(
+                start, stop, [local for _, local in items]
             )
             out[:, [column for column, _ in items]] = block
         return out

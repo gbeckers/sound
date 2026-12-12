@@ -232,8 +232,45 @@ one {class}`~sound.Sound`:
 
 ```python
 with open_sound("night.sound.yaml") as snd:
-    print(snd.coverage)    # the stretches in which something was recorded
+    print(snd.coverage)    # recorded ranges shared by every channel
 ```
+
+When combining recordings in Python, channel stacks require equal frame counts
+and identical recorded coverage. File boundaries may differ, but channels with
+different missing intervals cannot be stacked. The library never trims or pads
+channel files to make them fit. Equal lengths are a requirement, not proof of
+synchronization: the caller or sidecar states that the channels are aligned.
+Successive parts may have different lengths.
+
+### Gap policy when nesting recordings
+
+`coverage` always excludes unrecorded intervals, even when a read fills them.
+The object being read controls filling for all gaps, including nested ones:
+
+```python
+from sound import ChannelStackSound, SegmentedSound
+
+left = SegmentedSound(left_files, offsets=offsets, fill=0)
+right = SegmentedSound(right_files, offsets=offsets, fill=0)
+
+strict = ChannelStackSound([left, right])          # gap reads raise
+filled = ChannelStackSound([left, right], fill=0)  # all gaps return zero
+```
+
+A parent's default is strict, even when a child has a fill value. Children keep
+their own policy when read directly. `fill=float("nan")` is also available for
+floating representations. Integer fills must be integral and in the output
+range. Recorded zeros, NaN and infinity remain recorded samples; their values
+are never used to infer missing data.
+
+`read_at`, strided windows and block iteration follow the same root policy.
+Non-overlapping windows can skip gaps between windows without reading them.
+Empty channel selections and zero-frame reads do not need a fill value.
+
+A stack of segmented channels and a sequence of channel stacks give the same
+samples and coverage when frame placements and the root fill policy match.
+For sidecars, the top-level `fill` is the root policy, including for a recording
+that contains only one segment.
 
 To make such a sidecar for the files of a recorder, give the folder that holds
 them to {func}`~sound.arrange_files`. It looks in the folders inside it too,
@@ -384,8 +421,11 @@ with open_sound("night.sound.yaml") as snd:
   written.
 - An existing file is replaced only with `overwrite=True`, and a file that
   the recording itself reads never.
-- A stretch in which nothing was recorded (a gap between files) is written
-  only if you say what to write there, with `fill=0`.
+- Gaps at any nesting depth are written using the root Sound's fill, or an
+  explicit write fill such as `fill=0` that overrides it. Child fill settings
+  are not inherited. Without either, writing across gaps raises. The source
+  coverage remains unchanged. Exporting fills creates stored WAVE samples;
+  reopening that output reports full coverage and does not retain a gap mask.
 
 The format of sidecars is described in
 [the design document](design.md#sidecars); {func}`~sound.load_sidecar` and
@@ -452,3 +492,8 @@ overwrite, so leave space for the new recording.
 - Custom integer `Sound` implementations with fewer meaningful bits than their
   dtype must provide `sample_format`, e.g. `SampleFormat("pcm", 24)` for PCM24
   codes in int32. Custom float arrays are interpreted as amplitude.
+
+For custom `Sound` implementations with gaps, pass `coverage=[Extent(...), ...]`
+and optionally `fill` to `Sound.__init__` rather than overriding the `coverage`
+property or handling fill inside `_read`. The base class validates and caches
+coverage and invokes `_read` only for recorded intervals.
