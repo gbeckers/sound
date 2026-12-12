@@ -1,6 +1,6 @@
 # sound
 
-[![Test](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
+[![Github CI Status](https://github.com/gbeckers/sound/workflows/python_package.yml/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
 
 A Python library for scientists and nature recordists working with audio recordings.
 
