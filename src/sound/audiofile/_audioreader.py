@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 
 from .._datetimes import DateTimeLike, as_datetime
+from .._indices import as_index
 from .._samples import SampleFormat, UnsupportedRepresentationError, format_for_dtype
 from .._sound import Channel, Sound
 from ._audioreaderpcm import (
@@ -144,7 +145,8 @@ class AudioFile(Sound):
     metadata :
         Entries that override the descriptive metadata found in the file.
     datachunkindex :
-        Which ``data`` chunk to read, for the rare WAVE file with several.
+        Integer ``data`` chunk index for native WAVE; negative indices count
+        from the end. Nonzero selection is unavailable for fallback formats.
 
     Attributes
     ----------
@@ -168,6 +170,7 @@ class AudioFile(Sound):
         datachunkindex: int = 0,
     ) -> None:
         validate_dtype(dtype)
+        datachunkindex = as_index(datachunkindex, "datachunkindex")
         self._path = Path(path)
         self._riff: RIFFWAVEMetaData | None = None
         self._reader: SamplesReader
@@ -181,7 +184,12 @@ class AudioFile(Sound):
             sampledtype, is_int24 = _resolve_nativesampleformat(riff.fmt)
             if "data" not in riff.chunkindex:
                 raise RIFFWAVEError(f"{self._path} has no 'data' chunk")
-            datachunk = riff.chunkindex["data"][datachunkindex]
+            datachunks = riff.chunkindex["data"]
+            if not -len(datachunks) <= datachunkindex < len(datachunks):
+                raise ValueError(
+                    f"datachunkindex {datachunkindex} outside the {len(datachunks)} data chunks"
+                )
+            datachunk = datachunks[datachunkindex]
             self._reader = NativePCMReader(
                 self._path,
                 offset=datachunk.bodyoffset,
@@ -195,6 +203,10 @@ class AudioFile(Sound):
             samplerate_source = "fmt"
         except (RIFFWAVEError, WAVEFmtUnsupportedError) as native_error:
             # Not a WAVE file, or a WAVE codec we do not decode ourselves.
+            if datachunkindex != 0:
+                raise ValueError(
+                    "nonzero datachunkindex requires native WAVE decoding"
+                ) from native_error
             from ._audioreaderlibsndfile import SoundFileReader
 
             try:

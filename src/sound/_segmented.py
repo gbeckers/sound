@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from ._datetimes import DateTimeLike, in_utc
+from ._indices import as_index
 from ._samples import composite_format
 from ._sound import Channel, Extent, Sound
 
@@ -88,7 +89,7 @@ class SegmentedSound(Sound):
             offsets = [0]
             for c in children[:-1]:
                 offsets.append(offsets[-1] + c.nframes)
-        offsets = tuple(int(o) for o in offsets)
+        offsets = tuple(as_index(o, f"offsets[{i}]") for i, o in enumerate(offsets))
         if len(offsets) != len(children):
             raise ValueError(f"{len(offsets)} offsets for {len(children)} children")
         if offsets[0] != 0:

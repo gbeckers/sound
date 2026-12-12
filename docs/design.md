@@ -239,6 +239,55 @@ storage. Reads that return samples as stored, such as float32 recordings read
 as float32, are not pipelined: they gained nothing from it in the same
 measurements, on any of the three storages.
 
+### Integer parameter validation
+
+`_indices.as_index` is the shared boundary for integer positions and counts.
+It uses Python's `operator.index`, accepts Python/NumPy integers and genuine
+`__index__` implementations, and returns a Python int before arithmetic. This
+prevents NumPy unsigned arithmetic from wrapping range checks. Booleans,
+including NumPy booleans, are rejected explicitly. Ordinary floats (even 1.0),
+strings and objects offering only `__int__` are not integer indices.
+
+Wrong index types raise TypeError with the argument or sequence-element name;
+valid integers outside the operation's permitted range raise ValueError.
+This covers shapes, channels, segment offsets, coverage endpoints, read/write
+ranges, windows, block iteration, datetime frame positions, sample bit depth,
+read-thread settings and WAVE data-chunk selection. Negative/extrapolated frames
+remain valid for `datetime_at`; negative data-chunk indices still select from
+the end of native WAVE's chunk list. Nonzero chunk selection for fallback
+formats raises instead of silently ignoring the request.
+
+Channel selections accept a scalar index or ordered integer entries; strings,
+bytes, mappings, sets and nested non-scalar entries are rejected. Duplicates,
+order, one-channel dimensionality, empty selections and ordered iterators are
+preserved. Window/block APIs normalize selectors once so iterators are not
+consumed repeatedly. Empty operations still validate type, range and channels.
+Window bounds are checked before the first sample read; a default zero-window
+result when a valid window does not fit remains allowed. Block arguments are
+validated when iteration starts, including an empty iteration.
+
+Direct Annotation construction normalizes frame and channel indices before
+checking ranges. Rough Box records retain NamedTuple behavior; endpoints are
+validated when attached to an Annotation. Extent endpoint types are normalized
+on construction and coverage ranges are validated by Sound. Serialization
+rechecks indices and does not truncate malformed positions. JSON readers retain
+contextual ValueError reporting for format violations.
+
+Table integer cells are parsed with Decimal, not through float. Whole decimal
+and exponent forms such as `1.0` and `1e0` are accepted in text columns; genuine
+fractions and non-finite numbers are rejected. Channel bounds are checked before
+converting extreme exponents into Python integers. Floating table coordinates
+must be finite. Explicit conversions in `frame_at`, `read_at`, annotation `of`
+and Raven time conversion retain their existing rounding/widening conventions;
+integer validation does not choose a rounding policy on a caller's behalf.
+
+Gap fill accepts real numeric scalars, excluding booleans, strings, complex
+values and arrays. Integer fills must be integral, finite and in range. Floating
+NaN/infinity remain allowed; finite overflow is rejected. NumPy comparisons use
+a common floating dtype so checking a scalar cannot itself overflow or round
+an integer bound into an invalid accepted value. Ordinary float rounding and
+underflow into the requested output dtype remain unchanged.
+
 ## Reading files
 
 {class}`~sound.AudioFile` reads uncompressed WAVE (RIFF, RF64, BW64; PCM or

@@ -285,12 +285,12 @@ def test_custom_coverage_is_normalized_and_validated():
         [Extent(0, 11)],
         [Extent(3, 5), Extent(1, 2)],
         [Extent(0, 4), Extent(3, 5)],
-        [Extent(0.5, 3)],
-        [Extent(False, 3)],
-        [Extent(np.bool_(False), 3)],
     ):
         with pytest.raises(ValueError, match="coverage"):
             RecordedArray(values, coverage=coverage)
+    for start in (0.5, False, np.bool_(False)):
+        with pytest.raises(TypeError, match=r"Extent\.start"):
+            RecordedArray(values, coverage=[Extent(start, 3)])
 
 
 @pytest.mark.parametrize("files", [1, 2])

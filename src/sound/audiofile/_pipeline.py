@@ -30,6 +30,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .._indices import as_index
+
 DEFAULT_CHUNK_BYTES = 1 << 20
 MAX_DEFAULT_THREADS = 4
 ENVIRONMENT_VARIABLE = "SOUND_READ_THREADS"
@@ -86,11 +88,15 @@ def set_read_threads(
 
     Raises
     ------
+    TypeError
+        A count is not an integer; floats and booleans are not accepted.
     ValueError
         ``threads`` or ``chunk_bytes`` below 1.
     """
     if threads is None:
         threads = default_threads()
+    threads = as_index(threads, "threads")
+    chunk_bytes = as_index(chunk_bytes, "chunk_bytes")
     if threads < 1:
         raise ValueError(f"threads must be at least 1; got {threads}")
     if chunk_bytes < 1:

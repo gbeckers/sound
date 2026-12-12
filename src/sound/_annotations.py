@@ -102,10 +102,12 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
 from ._datetimes import add_seconds
+from ._indices import as_index
 from ._sidecar import SIDECAR_SUFFIX
 from ._sound import Sound
 
@@ -150,10 +152,11 @@ _VARIANT = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class Box(NamedTuple):
-    """A stretch of time and a band: the rough box an annotation was found in.
+    """Frame interval and frequency band for an annotation's rough box.
 
-    Frames ``[start, stop)``, and the band as fractions of the sample rate,
-    ``None`` for both when it is all frequencies, as in :class:`Annotation`.
+    This is a tuple record. Frame types and interval/band ranges are checked
+    when the box is attached to an Annotation, including boxes made with
+    named-tuple factories such as _make or _replace.
     """
 
     start: int
@@ -214,7 +217,8 @@ class Annotation:
     Parameters
     ----------
     start, stop :
-        The frames ``[start, stop)``.
+        Integer frames ``[start, stop)``. Floats, numeric text and booleans
+        are rejected; use :meth:`of` for explicit endpoint widening.
     low, high :
         The band of frequencies, as fractions of the sample rate; ``None``
         for both is all frequencies.
@@ -274,8 +278,18 @@ class Annotation:
     rough: Box | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "start", as_index(self.start, "start"))
+        object.__setattr__(self, "stop", as_index(self.stop, "stop"))
+        if self.channel is not None:
+            object.__setattr__(self, "channel", as_index(self.channel, "channel"))
         if self.rough is not None:
             rough = Box(*self.rough)
+            rough = Box(
+                as_index(rough.start, "rough.start"),
+                as_index(rough.stop, "rough.stop"),
+                rough.low,
+                rough.high,
+            )
             _check_place(*rough)
             object.__setattr__(self, "rough", rough)
         flags: Iterable[str] = self.flags
@@ -459,18 +473,31 @@ def find_parent(
     return min(found, key=lambda a: a.stop - a.start, default=None)
 
 
-def _number(where: str, text: str, kind: type) -> Any:
+def _number(
+    where: str, text: str, kind: type, *, integer_limit: int | None = None
+) -> Any:
     """A number from a cell of a table; ``None`` for an empty cell."""
     text = text.strip()
     if not text:
         return None
     try:
-        value = kind(text) if kind is float else int(float(text))
-        if kind is int and value != float(text):
+        if kind is float:
+            value = float(text)
+            if not math.isfinite(value):
+                raise ValueError
+            return value
+        # Decimal cells are parsed exactly; never round through binary float.
+        exact = Decimal(text)
+        if not exact.is_finite() or exact != exact.to_integral_value():
             raise ValueError
-    except ValueError:
+    except (ValueError, InvalidOperation, OverflowError):
         raise ValueError(f"{where}: {text!r} is not a number") from None
-    return value
+    if integer_limit is not None and exact.copy_abs() > integer_limit:
+        # Reject huge channel exponents before allocating a huge Python integer.
+        raise ValueError(
+            f"{where}: channel {text}, but the recording has {integer_limit}"
+        )
+    return int(exact)
 
 
 def _whole(value: Any) -> bool:
@@ -531,11 +558,14 @@ def _from_json(item: Any) -> Annotation:
 
 def _to_json(a: Annotation) -> dict[str, Any]:
     """The object of an annotation in a file, without what is empty."""
-    item: dict[str, Any] = {"start_frame": int(a.start), "stop_frame": int(a.stop)}
+    item: dict[str, Any] = {
+        "start_frame": as_index(a.start, "start"),
+        "stop_frame": as_index(a.stop, "stop"),
+    }
     if a.low is not None and a.high is not None:
         item["low"], item["high"] = float(a.low), float(a.high)
     if a.channel is not None:
-        item["channel"] = int(a.channel)
+        item["channel"] = as_index(a.channel, "channel")
     for name in ("label", "note", "id", "level", "parent"):
         if getattr(a, name):
             item[name] = getattr(a, name)
@@ -551,8 +581,8 @@ def _to_json(a: Annotation) -> dict[str, Any]:
         item["floor_from"] = a.floor_from
     if a.rough is not None:
         rough: dict[str, Any] = {
-            "start_frame": int(a.rough.start),
-            "stop_frame": int(a.rough.stop),
+            "start_frame": as_index(a.rough.start, "rough.start"),
+            "stop_frame": as_index(a.rough.stop, "rough.stop"),
         }
         if a.rough.low is not None and a.rough.high is not None:
             rough["low"], rough["high"] = float(a.rough.low), float(a.rough.high)
@@ -1037,7 +1067,12 @@ def read_raven_selections(
         high = _number(
             f"{where}, High Freq (Hz)", cell.get("High Freq (Hz)", ""), float
         )
-        channel = _number(f"{where}, Channel", cell.get("Channel", ""), int)
+        channel = _number(
+            f"{where}, Channel",
+            cell.get("Channel", ""),
+            int,
+            integer_limit=sound.nchannels,
+        )
         if channel is not None:
             if not 1 <= channel <= sound.nchannels:
                 raise ValueError(

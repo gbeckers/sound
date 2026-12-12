@@ -15,9 +15,12 @@ A `ChannelSelector` is one of:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
+from typing import cast
 
 import numpy as np
+
+from ._indices import as_index
 
 type ChannelSelector = int | Sequence[int] | None
 
@@ -30,6 +33,8 @@ def normalize_channels(
     - ``None`` → ``None`` (all channels).
     - ``int`` / numpy integer → ``int``.
     - ``Sequence[int]`` → ``list[int]``.
+    Entries use the integer-index protocol, not int() coercion. Booleans,
+    floats and numeric text are rejected; order and duplicates are retained.
 
     Raises:
         ValueError: an entry is outside ``[0, nchannels)``.
@@ -37,23 +42,31 @@ def normalize_channels(
     """
     if channels is None:
         return None
-    if isinstance(channels, bool):
-        raise TypeError("channels must be int, Sequence[int], or None; got bool")
-    if isinstance(channels, (int, np.integer)):
-        ch = int(channels)
+    if isinstance(channels, (bool, np.bool_)):
+        raise TypeError("channels must be an integer or sequence, not a boolean")
+    if isinstance(channels, (str, bytes, bytearray, Mapping, Set)):
+        raise TypeError(
+            "channels must be an integer or an ordered sequence of integers"
+        )
+    try:
+        ch = as_index(channels, "channels")
+    except TypeError:
+        try:
+            entries = iter(cast(Iterable[object], channels))
+        except TypeError as error:
+            raise TypeError(
+                "channels must be an integer, an ordered sequence of integers, or None"
+            ) from error
+    else:
         if not 0 <= ch < nchannels:
             raise ValueError(f"channel {ch} out of range [0, {nchannels})")
         return ch
-    try:
-        ch_list = [int(c) for c in channels]
-    except (TypeError, ValueError) as e:
-        raise TypeError(
-            "channels must be int, Sequence[int], or None; "
-            f"got {type(channels).__name__}"
-        ) from e
-    for ch in ch_list:
+    ch_list = [as_index(c, f"channels[{i}]") for i, c in enumerate(entries)]
+    for i, ch in enumerate(ch_list):
         if not 0 <= ch < nchannels:
-            raise ValueError(f"channel {ch} out of range [0, {nchannels})")
+            raise ValueError(
+                f"channels[{i}]: channel {ch} out of range [0, {nchannels})"
+            )
     return ch_list
 
 
