@@ -29,7 +29,7 @@ def test_a_stretch_is_copied_and_says_where_it_is_from(make_wav, tmp_path):
     assert data_bytes(out) == ramp(300, 2, first=100).tobytes()
     assert not (tmp_path / "part.sound.yaml").exists()  # nothing is lost
     assert sorted(p.name for p in tmp_path.iterdir()) == ["part.wav", "rec.wav"]
-    with open_sound(out) as copy, open_sound(source, dtype="int16") as sound:
+    with open_sound(out) as copy, open_sound(source, dtype="native") as sound:
         assert copy.encoding == "WAVE/PCM_16"
         assert (copy.nframes, copy.nchannels, copy.samplerate) == (300, 2, 48000)
         # To the sample: 100 frames after ten past four.
@@ -48,10 +48,10 @@ def test_a_stretch_is_copied_and_says_where_it_is_from(make_wav, tmp_path):
     [
         (8, False, "float32", "WAVE/PCM_U8"),
         (16, False, "float32", "WAVE/PCM_16"),
-        (16, False, "int32", "WAVE/PCM_16"),
+        (16, False, "native", "WAVE/PCM_16"),
         (24, False, "float32", "WAVE/PCM_24"),
         (24, False, "native", "WAVE/PCM_24"),
-        (24, False, "int32", "WAVE/PCM_24"),
+        (24, False, "auto", "WAVE/PCM_24"),
         (32, False, "float64", "WAVE/PCM_32"),
         (32, False, "native", "WAVE/PCM_32"),
         (32, True, "float32", "WAVE/FLOAT"),
@@ -80,19 +80,19 @@ def test_samples_are_written_as_they_were_stored(
 def test_what_a_dtype_cannot_hold_is_written_as_it_is_given(make_wav, tmp_path):
     samples = np.array([[2**31 - 1], [-(2**31)], [12345678], [1]])
     source = make_wav("rec.wav", samples, bits=32)
-    with AudioFile(source) as sound:  # float32 cannot hold 32 bits
+    with AudioFile(source, dtype="float32") as sound:  # explicit precision reduction
         out = sound.write(tmp_path / "copy.wav")
         given = sound.read_frames()
     with AudioFile(out) as copy:
         assert copy.encoding == "WAVE/FLOAT"
         assert (copy.read_frames() == given).all()
-    # 24 bits of which only 16 are read: those 16.
+    # Quantization to a narrower encoding is now explicitly requested at write.
     source = make_wav("deep.wav", np.array([[0x123456], [-0x123456]]), bits=24)
-    with AudioFile(source, dtype="int16") as sound:
-        out = sound.write(tmp_path / "shallow.wav")
+    with AudioFile(source) as sound:
+        out = sound.write(tmp_path / "shallow.wav", encoding="PCM_16")
     with AudioFile(out, dtype="native") as copy:
         assert copy.encoding == "WAVE/PCM_16"
-        assert copy.read_frames().ravel().tolist() == [0x1234, -0x1235]
+        assert copy.read_frames().ravel().tolist() == [0x1234, -0x1234]
 
 
 def test_channels_can_be_chosen(make_wav, tmp_path):
@@ -139,8 +139,8 @@ def test_more_than_two_channels_and_other_readers(make_wav, tmp_path):
 
 
 def test_a_recording_of_several_files_becomes_one(make_wav, tmp_path):
-    a = AudioFile(make_wav("a.wav", ramp(100)), dtype="int16")
-    b = AudioFile(make_wav("b.wav", ramp(100, first=100)), dtype="int16")
+    a = AudioFile(make_wav("a.wav", ramp(100)), dtype="native")
+    b = AudioFile(make_wav("b.wav", ramp(100, first=100)), dtype="native")
     with SegmentedSound([a, b]) as sound:
         out = sound.write(tmp_path / "ab.wav", 50, 150)
     assert data_bytes(out) == ramp(100, first=50).tobytes()
@@ -151,8 +151,8 @@ def test_a_recording_of_several_files_becomes_one(make_wav, tmp_path):
 
 
 def test_gaps_are_filled_only_if_asked(make_wav, tmp_path):
-    a = AudioFile(make_wav("a.wav", np.full(100, 7)), dtype="int16")
-    b = AudioFile(make_wav("b.wav", np.full(100, 9)), dtype="int16")
+    a = AudioFile(make_wav("a.wav", np.full(100, 7)), dtype="native")
+    b = AudioFile(make_wav("b.wav", np.full(100, 9)), dtype="native")
     with SegmentedSound([a, b], [0, 150]) as sound:
         with pytest.raises(ValueError, match=r"unrecorded frames \[100, 150\)"):
             sound.write(tmp_path / "gap.wav")
@@ -161,7 +161,7 @@ def test_gaps_are_filled_only_if_asked(make_wav, tmp_path):
         out = sound.write(tmp_path / "gap.wav", 90, 160, fill=0)
         with pytest.raises(ValueError, match=r"fill=0\.5"):
             sound.write(tmp_path / "half.wav", fill=0.5)
-    with AudioFile(out, dtype="int16") as copy:
+    with AudioFile(out, dtype="native") as copy:
         assert copy.read_frames().ravel().tolist() == [7] * 10 + [0] * 50 + [9] * 10
     # A Sound that reads its gaps as a value writes them so.
     a = AudioFile(tmp_path / "a.wav")
@@ -358,7 +358,7 @@ def test_what_does_not_fit_in_4_gb_is_rf64(make_wav, tmp_path):
     assert raw[:4] == b"RF64" and raw[8:16] == b"WAVEds64"
     riffsize, datasize, nframes = struct.unpack("<QQQ", raw[20:44])
     assert (riffsize, datasize, nframes) == (len(raw) - 8, 2002, 1001)
-    with AudioFile(out, dtype="int16") as copy:
+    with AudioFile(out, dtype="native") as copy:
         assert (copy.read_frames() == ramp(1001, 3)[:, :1]).all()
         assert f"{copy.start_datetime:%H:%M:%S}" == "04:12:10"
     for path, count in ((out, 1001), (floats, 11)):

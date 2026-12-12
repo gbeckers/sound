@@ -29,7 +29,7 @@ from typing import Any
 
 import numpy as np
 
-from ._audioreaderpcm import validate_dtype
+from .._samples import SampleFormat, convert_samples, validate_dtype
 from ._mp3 import Mp3Layout, SplicedFile, scan
 
 #: Readers that may have their file open at the same time, in one process.
@@ -40,19 +40,8 @@ _INSTALL_MSG = (
     "sound that cannot be imported. Reinstall it with: pip install soundfile"
 )
 
-# When dtype="native", map the file's libsndfile subtype to one of the four
-# dtypes that libsndfile actually supports reading into. Subtypes not listed
-# (compressed codecs like ALAW/ULAW/MPEG/VORBIS/OPUS, etc.) fall back to
-# float32 — they have no meaningful integer representation.
-_NATIVE_SUBTYPE_MAP = {
-    "PCM_S8": "int16",
-    "PCM_U8": "int16",
-    "PCM_16": "int16",
-    "PCM_24": "int32",
-    "PCM_32": "int32",
-    "FLOAT": "float32",
-    "DOUBLE": "float64",
-}
+# PCM values supplied by libsndfile are left aligned in int16/int32.
+_PCM_BITS = {"PCM_S8": 8, "PCM_U8": 8, "PCM_16": 16, "PCM_24": 24, "PCM_32": 32}
 
 
 class _OpenFiles:
@@ -128,13 +117,9 @@ class SoundFileReader:
     module does not load libsndfile. If it cannot be imported, an
     :class:`ImportError` with a hint to reinstall it is raised.
 
-    Sample data is decoded to ``dtype`` on every read. ``dtype`` may be
-    ``"float32"`` (default), ``"float64"``, ``"int16"``, ``"int32"``, or
-    ``"native"`` — the last resolves to the libsndfile-supported dtype
-    closest to the file's own subtype (e.g. PCM_16 → int16, PCM_24 → int32,
-    FLOAT → float32, DOUBLE → float64); compressed subtypes fall back to
-    float32. ``dtype`` after construction always reports the resolved
-    concrete dtype.
+    Samples follow sound's shared conversion rules. PCM is decoded as
+    right-aligned codes before full-scale scaling. Other codecs decode to
+    float64 by default; native codes are unavailable for those codecs.
 
     The file is open while the reader is in use, but at most
     :data:`MAX_OPEN_FILES` readers keep theirs open at once (see the module
@@ -142,7 +127,7 @@ class SoundFileReader:
     raises :class:`ValueError`.
     """
 
-    def __init__(self, path: str | Path, dtype: str = "float32") -> None:
+    def __init__(self, path: str | Path, dtype: str = "auto") -> None:
         validate_dtype(dtype)
         try:
             import soundfile as _sf
@@ -169,9 +154,23 @@ class SoundFileReader:
             for name in ("title", "comment", "copyright", "software", "artist", "date")
             if (value := getattr(self._sf, name, None))
         }
-        if dtype == "native":
-            dtype = _NATIVE_SUBTYPE_MAP.get(self._sf.subtype, "float32")
-        self._dtype_str = dtype
+        subtype = self._sf.subtype
+        if subtype in _PCM_BITS:
+            self._source_format = SampleFormat(
+                "pcm", _PCM_BITS[subtype], subtype == "PCM_U8"
+            )
+            self._decode_dtype = "int16" if self._source_format.bits <= 16 else "int32"
+        elif subtype in ("FLOAT", "DOUBLE"):
+            self._source_format = SampleFormat(
+                "float", 32 if subtype == "FLOAT" else 64
+            )
+            self._decode_dtype = self._source_format.dtype.name
+        else:
+            # Lossy/companded/other codecs have decoder output, not accessible
+            # original PCM codes. Decode to double; make no source-exact claim.
+            self._source_format = SampleFormat("decoded", 64)
+            self._decode_dtype = "float64"
+        self._dtype = self._source_format.output_dtype(dtype)
         _open_files.used(self)
 
     @property
@@ -192,7 +191,11 @@ class SoundFileReader:
 
     @property
     def dtype(self) -> np.dtype:
-        return np.dtype(self._dtype_str)
+        return self._dtype
+
+    @property
+    def source_format(self) -> SampleFormat:
+        return self._source_format
 
     @property
     def encoding(self) -> str:
@@ -345,12 +348,21 @@ class SoundFileReader:
                 self._open()
             self._sf.seek(start)
             arr = self._sf.read(
-                frames=stop - start, dtype=self._dtype_str, always_2d=True
+                frames=stop - start, dtype=self._decode_dtype, always_2d=True
             )
             _open_files.used(self)
         if arr.shape[0] != stop - start:
             raise EOFError(f"could not read frames [{start}, {stop}) from {self._path}")
-        return arr if channels is None else arr[:, channels]
+        if channels is not None:
+            arr = arr[:, channels]
+        fmt = self._source_format
+        if fmt.kind == "pcm":
+            shift = arr.dtype.itemsize * 8 - fmt.bits
+            if shift:
+                arr = arr >> shift
+            if fmt.unsigned:
+                arr = (arr + 128).astype(np.uint8)
+        return convert_samples(arr, fmt, self._dtype)
 
     def close(self) -> None:
         """Close the file for good; safe to call more than once, from any thread.

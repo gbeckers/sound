@@ -29,6 +29,7 @@ from ._info import (
     format_info,
     format_rate,
 )
+from ._samples import SampleFormat
 from ._segmented import SegmentedSound
 from ._sidecar import (
     AUDIO_SUFFIXES,
@@ -78,6 +79,7 @@ __all__ = [
     "DateTimeLike",
     "Extent",
     "Info",
+    "SampleFormat",
     "Segment",
     "SegmentedSound",
     "Sidecar",

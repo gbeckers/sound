@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from ._datetimes import DateTimeLike
+from ._samples import composite_format
 from ._sound import Channel, Sound
 
 
@@ -23,8 +24,9 @@ class ChannelStackSound(Sound):
     Parameters
     ----------
     children :
-        Sounds that cover the same time span. All must share ``samplerate``,
-        ``nframes`` and ``dtype``.
+        Sounds that cover the same time span. All must share ``samplerate``
+        and ``nframes``. Floating representations promote to a common dtype;
+        integer children must have identical decoded-code conventions.
     start_datetime :
         Time of frame 0, with its zone or offset; as for :class:`Sound`. By
         default the first child's. The other children's
@@ -53,8 +55,11 @@ class ChannelStackSound(Sound):
         if not children:
             raise ValueError("ChannelStackSound requires at least one child")
         first = children[0]
+        sample_format, dtype = composite_format(
+            [c.sample_format for c in children], [c.dtype for c in children]
+        )
         for i, c in enumerate(children[1:], start=1):
-            for name in ("samplerate", "nframes", "dtype"):
+            for name in ("samplerate", "nframes"):
                 if getattr(c, name) != getattr(first, name):
                     raise ValueError(
                         f"{name} mismatch at child {i}: "
@@ -77,7 +82,8 @@ class ChannelStackSound(Sound):
             samplerate=first.samplerate,
             nframes=first.nframes,
             nchannels=offsets[-1] + children[-1].nchannels,
-            dtype=first.dtype,
+            dtype=dtype,
+            sample_format=sample_format,
             start_datetime=start_datetime,
             channels=channels,
             metadata=first.metadata if metadata is None else metadata,
@@ -91,7 +97,9 @@ class ChannelStackSound(Sound):
         count = stop - start
         if channels is None:
             parts = [c.read_frames(start, count) for c in self._children]
-            return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
+            return (
+                parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
+            ).astype(self.dtype, copy=False)
         # One read per child, columns placed in the requested order.
         by_child: dict[int, list[tuple[int, int]]] = {}
         for column, channel in enumerate(channels):

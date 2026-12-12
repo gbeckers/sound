@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 
 from .._datetimes import DateTimeLike, as_datetime
+from .._samples import SampleFormat, UnsupportedRepresentationError, format_for_dtype
 from .._sound import Channel, Sound
 from ._audioreaderpcm import (
     NativePCMReader,
@@ -112,15 +113,18 @@ class AudioFile(Sound):
     path :
         The audio file.
     dtype :
-        Dtype of the arrays that reads return. With ``"float32"`` (default)
-        and ``"float64"`` integer samples are scaled so that full scale is
-        [-1, 1], and floating point samples are returned as stored, which can
-        be beyond that; ``"int16"`` and ``"int32"`` use the full integer
-        range. Floating point samples read as integers are rounded to the
-        nearest integer, cut off beyond full scale, and NaN becomes 0, so
-        read floating point recordings as ``"float32"`` or ``"native"`` to
-        keep what is beyond full scale. ``"native"`` returns samples as
-        stored (24-bit PCM sign-extended into int32).
+        ``"auto"`` (default) returns full-scale-relative floats: float32
+        for PCM8/16/24 and IEEE float32, float64 for PCM32 and IEEE float64.
+        Signed PCM codes are divided by ``2**(bits - 1)``; unsigned PCM8
+        first subtracts 128. Float samples retain their values, including
+        NaN, infinity and values outside [-1, 1]. Explicit ``"float32"``
+        permits rounding, underflow and overflow; ``"float64"`` requests
+        double precision. ``"native"`` returns decoded values: PCM24 is
+        right-aligned in int32, PCM8 retains its signedness, and floats are
+        unchanged. Other codecs decode to float64 by default and have no
+        native-code representation; no claim is made to recover their
+        original pre-encoding samples. Integer dtype requests are not
+        supported; use explicit write encoding for quantization.
     samplerate :
         Overrides the rate in the file header, e.g. with a measured value.
     start_datetime :
@@ -155,7 +159,7 @@ class AudioFile(Sound):
         self,
         path: str | Path,
         *,
-        dtype: str = "float32",
+        dtype: str = "auto",
         samplerate: float | None = None,
         start_datetime: DateTimeLike | None = None,
         timezone: dt.tzinfo | str | None = None,
@@ -167,8 +171,6 @@ class AudioFile(Sound):
         self._path = Path(path)
         self._riff: RIFFWAVEMetaData | None = None
         self._reader: SamplesReader
-        # Whether reads give 24-bit samples in the low bits of an int32.
-        self._int24_as_stored = False
         tags: dict[str, str] = {}
         if self._path.stat().st_size == 0:  # OSError if it is not there
             raise UnreadableAudioError(
@@ -191,14 +193,13 @@ class AudioFile(Sound):
                 dtype=dtype,
             )
             samplerate_source = "fmt"
-            self._int24_as_stored = is_int24 and dtype == "native"
         except (RIFFWAVEError, WAVEFmtUnsupportedError) as native_error:
             # Not a WAVE file, or a WAVE codec we do not decode ourselves.
             from ._audioreaderlibsndfile import SoundFileReader
 
             try:
                 sndfile = SoundFileReader(self._path, dtype=dtype)
-            except ImportError:
+            except (ImportError, UnsupportedRepresentationError):
                 raise
             except Exception as e:
                 raise UnreadableAudioError(
@@ -251,6 +252,11 @@ class AudioFile(Sound):
             nframes=reader.nframes,
             nchannels=reader.nchannels,
             dtype=reader.dtype,
+            sample_format=(
+                reader.source_format
+                if reader.dtype.kind in "iu"
+                else format_for_dtype(reader.dtype)
+            ),
             start_datetime=start,
             channels=channels,
             metadata=descriptive,
@@ -270,6 +276,11 @@ class AudioFile(Sound):
     def encoding(self) -> str:
         """``"<container>/<codec>"``, e.g. ``"WAVE/PCM_24"`` or ``"FLAC/PCM_16"``."""
         return self._reader.encoding
+
+    @property
+    def source_format(self) -> SampleFormat:
+        """Decoded source encoding, before output representation conversion."""
+        return self._reader.source_format
 
     @property
     def nominal_samplerate(self) -> float:

@@ -44,7 +44,7 @@ def test_24_bit_native_is_sign_extended(make_wav):
     "bits, floating",
     [(8, False), (16, False), (24, False), (32, False), (32, True), (64, True)],
 )
-@pytest.mark.parametrize("dtype", ["float32", "float64", "int16", "int32"])
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_decoding_matches_libsndfile(make_wav, bits, floating, dtype):
     rng = np.random.default_rng(bits)
     if floating:
@@ -57,53 +57,14 @@ def test_decoding_matches_libsndfile(make_wav, bits, floating, dtype):
     ours = AudioFile(path, dtype=dtype).read_frames()
     theirs = sf.read(str(path), dtype=dtype, always_2d=True)[0]
     assert ours.dtype == theirs.dtype
-    if floating and dtype.startswith("int"):
-        # libsndfile truncates floats to -1, 0, 1 here; we scale to full range.
-        fullscale = 32767 if dtype == "int16" else 2147483647
-        stored = data.astype(f"f{bits // 8}").astype("float64")
-        assert np.abs(ours - stored * fullscale).max() <= 1
-    else:
-        np.testing.assert_array_equal(ours, theirs)
+    np.testing.assert_array_equal(ours, theirs)
 
 
-# Float samples read as integers: (sample, int16, int32 from float64,
-# int32 from float32). float32 cannot hold 2**31 - 1; its largest value below
-# 2**31 is 2**31 - 128, and 2147483647.0 in float32 is 2**31.
-TOP32 = 2**31 - 128
-FLOAT_TO_INT = [
-    (0.0, 0, 0, 0),
-    (1.0, 32767, 2147483647, TOP32),
-    (-1.0, -32767, -2147483647, -(2**31)),
-    (1.5, 32767, 2147483647, TOP32),  # beyond full scale: cut off
-    (-1.5, -32768, -(2**31), -(2**31)),
-    (0.5, 16384, 1073741824, 2**30),  # 16383.5, 1073741823.5: ties to even
-    (-0.75, -24575, -1610612735, -(3 * 2**29)),  # -24575.25 rounds up
-    (0.99999994, 32767, 2147483518, TOP32),  # 32766.998: rounded, not cut
-    (float("nan"), 0, 0, 0),
-    (float("inf"), 32767, 2147483647, TOP32),
-    (float("-inf"), -32768, -(2**31), -(2**31)),
-]
-
-
-@pytest.mark.parametrize("bits", [32, 64])
 @pytest.mark.parametrize("dtype", ["int16", "int32"])
-def test_float_samples_read_as_integers(make_wav, bits, dtype):
-    values = np.array([row[0] for row in FLOAT_TO_INT])
-    column = 1 if dtype == "int16" else 2 if bits == 64 else 3
-    expected = np.array([row[column] for row in FLOAT_TO_INT], dtype=dtype)
-    path = make_wav("f.wav", values, bits=bits, floating=True)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")  # no overflow in a cast
-        got = AudioFile(path, dtype=dtype).read_frames()[:, 0]
-    np.testing.assert_array_equal(got, expected)
-
-
-def test_full_scale_float32_never_turns_negative(make_wav):
-    rng = np.random.default_rng(0)
-    values = np.concatenate([rng.uniform(0.999, 4.0, 5000), [1.0, 0.99999994]])
-    path = make_wav("f.wav", values, bits=32, floating=True)
-    got = AudioFile(path, dtype="int32").read_frames()
-    assert got.min() > 0 and got.max() == TOP32
+def test_integer_conversion_requires_explicit_quantization(make_wav, dtype):
+    path = make_wav("f.wav", np.array([0.5]), bits=32, floating=True)
+    with pytest.raises(ValueError, match="dtype must be one of"):
+        AudioFile(path, dtype=dtype)
 
 
 def test_reads_do_not_keep_the_file_open(make_wav):
@@ -492,7 +453,7 @@ def test_threads_can_read_one_recording(tmp_path, suffix):
     path = tmp_path / f"a.{suffix}"
     sf.write(str(path), data, 8000, subtype="PCM_16")
     starts = rng.integers(0, 49_000, size=400)
-    with open_sound(path, dtype="int16") as snd:
+    with open_sound(path, dtype="native") as snd:
 
         def read(start):
             return snd.read_frames(int(start), 1000, channels=int(start) % 2)

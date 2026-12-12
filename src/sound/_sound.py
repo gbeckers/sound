@@ -41,6 +41,7 @@ from ._datetimes import (
     as_seconds,
     seconds_between,
 )
+from ._samples import SampleFormat, format_for_dtype
 
 if TYPE_CHECKING:
     from ._info import Info
@@ -93,6 +94,10 @@ class Sound(ABC):
         Number of channels.
     dtype :
         Dtype of the arrays that reads return.
+    sample_format :
+        Meaning of returned samples. Defaults to floating amplitude for float
+        arrays, or full-width integer PCM codes for integer arrays. Give
+        ``SampleFormat("pcm", 24)`` for right-aligned PCM24 in int32.
     start_datetime :
         Wall-clock time of frame 0, as a ``datetime``, ISO 8601 text or
         ``numpy.datetime64`` (see :data:`DateTimeLike`). It must say its time
@@ -114,6 +119,7 @@ class Sound(ABC):
         nframes: int,
         nchannels: int,
         dtype: np.dtype | str,
+        sample_format: SampleFormat | None = None,
         start_datetime: DateTimeLike | None = None,
         channels: Sequence[Channel | str] | None = None,
         metadata: Mapping[str, Any] | None = None,
@@ -130,6 +136,9 @@ class Sound(ABC):
         self._nframes = int(nframes)
         self._nchannels = int(nchannels)
         self._dtype = np.dtype(dtype)
+        self._sample_format = sample_format or format_for_dtype(self._dtype)
+        if self._sample_format.dtype != self._dtype:
+            raise ValueError("sample_format does not match the output dtype")
         self._start_datetime: datetime | None = None
         self._channels: tuple[Channel, ...] = ()
         self._metadata: Mapping[str, Any] = MappingProxyType({})
@@ -197,6 +206,17 @@ class Sound(ABC):
     def dtype(self) -> np.dtype:
         """Dtype of the arrays that reads return."""
         return self._dtype
+
+    @property
+    def sample_format(self) -> SampleFormat:
+        """Meaning of returned samples; PCM codes carry their meaningful bit depth.
+
+        Floating arrays contain full-scale-relative amplitude (or the values
+        of a floating source). Integer arrays contain decoded PCM codes.
+        Custom integer Sounds default to the full width of their dtype; pass
+        sample_format explicitly for, e.g., PCM24 codes stored in int32.
+        """
+        return self._sample_format
 
     @property
     def channels(self) -> tuple[Channel, ...]:
@@ -430,6 +450,8 @@ class Sound(ABC):
         channels: ChannelSelector = None,
         *,
         fill: float | None = None,
+        encoding: str | None = None,
+        clip: bool = False,
         overwrite: bool = False,
         sidecar: bool | None = None,
         progress: Callable[[int, int], object] | None = None,
@@ -440,13 +462,13 @@ class Sound(ABC):
         recording that consists of many. Nothing is changed in the files that
         the Sound reads.
 
-        The samples are copied, not converted: the new file has the encoding
-        of the files that are read (16-, 24- or 32-bit integers, or floating
-        point). The exception is a Sound whose ``dtype`` cannot hold the
-        samples of its files exactly, which is so for 32-bit integer and
-        64-bit float files read as ``float32``: what such a Sound gives is
-        written, as 32-bit float. A file that would be larger than 4 GB is
-        written as RF64.
+        By default samples are copied exactly in a shared source encoding
+        that the Sound can represent, or as floating values otherwise. Give
+        ``encoding`` explicitly to convert: PCM uses full-scale scaling and
+        rounding to nearest, ties to even, without dither. Non-finite values
+        cannot be written as integer PCM. Out-of-range rounded codes raise
+        unless ``clip=True`` explicitly enables saturation. A file larger
+        than 4 GB is written as RF64.
 
         The file says what a WAVE file can say: when the stretch started (in
         its ``bext`` chunk, to the sample), the names of the channels, and
@@ -472,6 +494,13 @@ class Sound(ABC):
             Value to write where nothing was recorded, e.g. ``0``. By default
             that of the Sound if it has one, and otherwise a stretch with a
             gap in it is not written.
+        encoding :
+            Explicit output encoding: ``"PCM_U8"``, ``"PCM_16"``,
+            ``"PCM_24"``, ``"PCM_32"``, ``"FLOAT"`` or ``"DOUBLE"``.
+            Authorizes quantization to PCM or precision changes to float.
+        clip :
+            Saturate out-of-range PCM codes. Requires an explicit integer
+            encoding; never replaces NaN or infinity.
         overwrite :
             Replace an existing file, and the sidecar that is named after it.
             A file that this Sound reads is never replaced.
@@ -512,6 +541,8 @@ class Sound(ABC):
             stop,
             channels,
             fill=fill,
+            encoding=encoding,
+            clip=clip,
             overwrite=overwrite,
             sidecar=sidecar,
             progress=progress,

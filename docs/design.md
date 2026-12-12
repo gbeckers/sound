@@ -118,8 +118,8 @@ The kinds in the library:
 | Class | Is | Children must share |
 |---|---|---|
 | {class}`~sound.AudioFile` | one audio file | – |
-| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames, dtype |
-| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels, dtype |
+| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames; compatible sample representation |
+| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation |
 
 They nest: a recording of several files is a `SegmentedSound` of segments,
 each an `AudioFile` or a `ChannelStackSound` of `AudioFile`s.
@@ -135,9 +135,11 @@ them a moment apart. When the children's channels have the same names, as
 mono files that all call their channel `ch0` do, the channels are renamed
 `ch0`, `ch1`, ….
 
-The children of both must agree exactly. Files that differ in sample rate or
-bit depth, or channel files of one segment that differ by a few frames, are an
-error, not something that is fixed up.
+Sample rates and the relevant dimensions must agree exactly. Floating
+representations promote to a common dtype without changing their amplitude
+convention; every read returns that dtype. Decoded integer codes must have
+identical meaningful bit depth and signedness, and cannot mix with amplitude
+floats. No resampling or implicit integer quantization is performed.
 
 **Channels.** Each channel is a {class}`~sound.Channel`: a name and, for
 calibration, a `scale` and `unit` (a sample normalized to full scale, times
@@ -214,10 +216,40 @@ get help first, so that their length is right. What happens in each case, and
 what it means for frame numbers, is described in
 [How audio files are read](reading-files.md).
 
-`dtype` decides what reads return. With `float32` (the default) or `float64`,
-integer samples are scaled so that full scale is [-1, 1] and float samples are
-returned as stored. `int16` and `int32` use the full integer range. `native`
-returns the samples as stored, with 24-bit samples sign-extended into int32.
+### Sample conversion contract
+
+`dtype="auto"` returns float32 for PCM8/16/24 and IEEE float32, and float64
+for PCM32 and IEEE float64. Selection depends only on source encoding, not
+sample contents. Explicit float32 permits precision reduction, overflow and
+underflow; explicit float64 requests double precision.
+
+Signed PCM amplitude is `code / 2**(bits - 1)`. Unsigned PCM8 subtracts 128
+first. The scale is fixed by the encoding; no peak normalization is performed.
+The positive PCM endpoint is below +1. Floating samples retain their values,
+including values outside full scale, signed zero, NaN and infinity.
+
+`dtype="native"` retains decoded codes, with PCM24 right-aligned in int32,
+PCM8 retaining signedness, and floats retaining their precision. Integer dtype
+conversion requests are not supported. Other libsndfile codecs decode to
+float64 by default, offer explicit float32 conversion, and reject native-code
+requests. For these codecs, float64 describes decoder output precision, not
+recovered original precision or a lossless guarantee.
+
+`_samples.py` owns `SampleFormat`, dtype selection, full-scale scaling,
+composite compatibility and PCM quantization. Backends decode bytes and adapt
+their code conventions before using these rules. In particular libsndfile's
+left-aligned integer results are converted back to right-aligned codes.
+`AudioFile.source_format` describes decoded source values; `Sound.sample_format`
+describes returned values, including meaningful bits for integer containers.
+
+WAVE extensible files whose valid bits differ from container width are rejected
+explicitly, without falling back to another interpretation. Support for those
+layouts requires a separate decision and tests. Existing equal-width extensible
+PCM and IEEE float remain supported.
+
+Conversion tests use analytically known codes and hand-packed WAVE fixtures.
+Backend comparisons and other-container round trips supplement those checks;
+libsndfile is not the definition of expected numerical behavior.
 
 A file that exists but is not audio that can be read raises
 {class}`~sound.UnreadableAudioError`, a `ValueError`; a missing file raises
@@ -406,10 +438,16 @@ docstring of `sound._annotations`.
 {meth}`~sound.Sound.write` writes frames `[start, stop)` of any Sound to a new
 WAVE file. The files that are read are never changed or replaced.
 
-- **Samples are copied, not converted.** The new file has the encoding of the
-  files that are read, where the Sound's `dtype` holds their samples exactly.
-  `float32` does not hold those of 32-bit integer or 64-bit float files; of
-  those, what the Sound gives is written, as 32-bit float.
+- **Samples are copied exactly by default.** A shared source encoding is
+  preserved when the returned representation holds it exactly; otherwise the
+  returned floating representation is written. Automatic reads preserve PCM32
+  and float64 precision. Default PCM copying rejects values off its sample grid.
+- **Encoding conversion is explicit.** `encoding` on `write` authorizes
+  quantization or float precision changes. PCM uses
+  `roundEven(amplitude * 2**(bits - 1))`. Rounded codes outside the target
+  range raise unless `clip=True` explicitly enables saturation. Non-finite
+  values always raise for integer PCM. There is no implicit dither or NaN
+  replacement. Encoding conversion and clipping policy are added to coding history.
 - **A file over 4 GB is written as RF64,** not BW64: the two differ only in
   their first four bytes here, and libsndfile reads RF64 but not the same
   file marked BW64.
@@ -471,7 +509,8 @@ inspector of `soundexplorer`, so that all three say the same.
   what the files say. Recognising the naming schemes of particular recorders
   is not done.
 - **One recording, one format.** All files of a recording must have the same
-  sample rate and dtype, and the channel files of a segment the same number of
-  frames.
+  sample rate and compatible sample representation, and the channel files of
+  a segment the same number of frames. Floating representations may differ in
+  precision and are promoted to a common dtype.
 - **Clock drift** between recorders that each keep their own clock is not
   corrected.

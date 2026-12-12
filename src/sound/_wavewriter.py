@@ -5,12 +5,11 @@ file gets a ``bext`` chunk, which makes it a Broadcast Wave Format file, a
 ``LIST-INFO`` chunk and an ``iXML`` chunk; one that would be larger than 4 GB
 is written as RF64.
 
-Samples are written in the encoding of the files that the Sound reads, where
-the Sound hands them over without loss, so that what is written is a copy and
-not a conversion. A Sound gives the samples of 16- and 24-bit files exactly as
-``float32``, its default, but not those of 32-bit integer or 64-bit float
-files: of those it writes what it gives, as 32-bit float. Open them with
-``dtype="float64"`` or ``"native"`` to copy them bit for bit.
+By default samples are copied in an exact shared source encoding, or as
+floating values when no shared encoding can represent them. Explicit encoding
+conversion authorizes quantization or precision reduction. PCM quantization
+uses powers of two, rounding ties to even, no dither, and no clipping unless
+explicitly enabled. Source meaningful bits are independent of container dtype.
 
 What a WAVE file cannot say goes into a sidecar next to it. Which that is, is
 not decided by rule but by looking: the new file is opened, and whatever it
@@ -32,6 +31,7 @@ import numpy as np
 
 from ._channels import ChannelSelector, normalize_channels
 from ._datetimes import seconds_between
+from ._samples import SampleFormat, convert_samples, quantize_pcm
 from ._sidecar import (
     _METADATA_TYPES,
     SIDECAR_SUFFIX,
@@ -58,16 +58,10 @@ _ENCODINGS: Final = {
 _EXACT: Final = {
     "float32": ("PCM_U8", "PCM_16", "PCM_24", "FLOAT"),
     "float64": tuple(_ENCODINGS),
-    "int16": ("PCM_U8", "PCM_16"),
-    "int32": ("PCM_U8", "PCM_16", "PCM_24", "PCM_32"),
-    "uint8": ("PCM_U8",),
 }
 _OWN: Final = {
     "float32": "FLOAT",
     "float64": "DOUBLE",
-    "int16": "PCM_16",
-    "int32": "PCM_32",
-    "uint8": "PCM_U8",
 }
 
 # Above this many bytes a file is RF64: sizes no longer fit in 32 bits.
@@ -95,44 +89,46 @@ def _leaves(sound: Sound) -> list[Sound]:
     return [leaf for child in children for leaf in _leaves(child)]
 
 
-def _choose_encoding(sound: Sound, leaves: Sequence[Sound]) -> tuple[str, bool]:
-    """The encoding to write ``sound`` in, and whether its int32 holds 24 bits.
-
-    The latter is so for 24-bit files that are read as stored
-    (``dtype="native"``): the sample is in the low bits.
-    """
+def _choose_encoding(sound: Sound, leaves: Sequence[Sound]) -> str:
+    """Preserve a shared exact encoding, else write the returned representation."""
+    fmt = sound.sample_format
+    if fmt.kind == "pcm":
+        return "PCM_U8" if fmt.bits == 8 else f"PCM_{fmt.bits}"
     name = sound.dtype.name
     if name not in _OWN:
         raise ValueError(f"cannot write samples of dtype {name} to a WAVE file")
-    if name == "int32" and all(getattr(x, "_int24_as_stored", False) for x in leaves):
-        return "PCM_24", True
     stored = {
         x.encoding.split("/")[-1] if isinstance(x, AudioFile) else None for x in leaves
     }
     encoding = stored.pop() if len(stored) == 1 else None
-    return (encoding if encoding in _EXACT[name] else _OWN[name]), False
+    return encoding if encoding in _EXACT[name] else _OWN[name]
 
 
-def _encode(block: np.ndarray, encoding: str, low24: bool) -> bytes:
-    """Frames as a Sound gives them, as the bytes of ``encoding``."""
+def _encode(
+    block: np.ndarray,
+    encoding: str,
+    sample_format: SampleFormat,
+    *,
+    clip: bool = False,
+    exact: bool = False,
+) -> bytes:
+    """Encode amplitude or decoded PCM codes under the shared conversion rules."""
+    amplitude = block
+    if sample_format.kind == "pcm":
+        amplitude = convert_samples(block, sample_format, np.dtype("float64"))
     if encoding == "FLOAT":
-        return block.astype("<f4", copy=False).tobytes()
+        return amplitude.astype("<f4", copy=False).tobytes()
     if encoding == "DOUBLE":
-        return block.astype("<f8", copy=False).tobytes()
+        return amplitude.astype("<f8", copy=False).tobytes()
     bits = _ENCODINGS[encoding][1]
-    full = 1 << (bits - 1)
-    if block.dtype.kind == "f":
-        if not np.isfinite(block).all():
-            raise ValueError(
-                f"samples that are not finite cannot be written as {encoding}"
-            )
-        scaled = np.rint(block.astype(np.float64) * full)
-        values = np.clip(scaled, -full, full - 1).astype("<i4")
-    elif block.dtype == np.uint8:
-        values = block.astype("<i4") - 128
-    else:
-        held = 24 if low24 else 8 * block.dtype.itemsize
-        values = block.astype("<i4") >> (held - bits)
+    values = quantize_pcm(amplitude, bits, clip=clip)
+    if exact and not np.array_equal(
+        values.astype(np.float64) * 2.0 ** (1 - bits), amplitude
+    ):
+        raise ValueError(
+            "samples cannot be copied exactly to the chosen PCM encoding; "
+            "give encoding explicitly to authorize quantization"
+        )
     if bits == 8:
         return (values + 128).astype("u1").tobytes()
     if bits == 16:
@@ -389,6 +385,8 @@ def write_wave(
     channels: ChannelSelector = None,
     *,
     fill: float | None = None,
+    encoding: str | None = None,
+    clip: bool = False,
     overwrite: bool = False,
     sidecar: bool | None = None,
     progress: Progress | None = None,
@@ -428,7 +426,21 @@ def write_wave(
                 f"{existing} already exists; pass overwrite=True to replace it"
             )
 
-    encoding, low24 = _choose_encoding(sound, leaves)
+    explicit_encoding = encoding is not None
+    if encoding is None:
+        encoding = _choose_encoding(sound, leaves)
+    elif encoding not in _ENCODINGS:
+        raise ValueError(
+            f"encoding must be one of {tuple(_ENCODINGS)}; got {encoding!r}"
+        )
+    if clip and (not explicit_encoding or not encoding.startswith("PCM_")):
+        raise ValueError("clip=True requires an explicit integer PCM encoding")
+
+    def encode(block: np.ndarray) -> bytes:
+        return _encode(
+            block, encoding, sound.sample_format, clip=clip, exact=not explicit_encoding
+        )
+
     pieces = _pieces(sound, start, stop)
     silence = b""
     if not all(recorded for _, _, recorded in pieces):
@@ -443,7 +455,7 @@ def write_wave(
         if sound.dtype.kind in "iu" and fill != int(fill):
             raise ValueError(f"fill={fill!r} cannot be stored in dtype {sound.dtype}")
         one = np.full((1, len(which)), fill, dtype=sound.dtype)
-        silence = _encode(one, encoding, low24)
+        silence = encode(one)
 
     samplerate = max(1, round(sound.samplerate))
     nframes = stop - start
@@ -475,6 +487,13 @@ def write_wave(
         samplerate=samplerate,
         coding_history=_coding_history(
             sound, leaves, start, stop, encoding, len(which), samplerate
+        )
+        + (
+            f"T=explicit encoding {encoding}; clip={clip}"
+            + ("; PCM rounding ties-to-even" if encoding.startswith("PCM_") else "")
+            + "\r\n"
+            if explicit_encoding
+            else ""
         ),
     )
     chunks += _info_chunk({key: value for key, value in info.items() if value})
@@ -502,7 +521,7 @@ def write_wave(
                     count = min(blockframes, end - at)
                     if recorded:
                         block = sound.read_frames(at, count, selected)
-                        f.write(_encode(block, encoding, low24))
+                        f.write(encode(block))
                     else:
                         f.write(silence * count)
                     done += count

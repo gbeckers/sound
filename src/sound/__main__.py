@@ -13,7 +13,7 @@ from ._benchmark import (
     run_cli,
 )
 from ._info import describe_path, format_info
-from .audiofile._audioreaderpcm import VALID_DTYPES
+from ._samples import VALID_DTYPES
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -79,7 +79,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     bench.add_argument(
         "--dtype",
-        default="float32",
+        default="auto",
         choices=VALID_DTYPES,
         help="dtype to read as (default: %(default)s)",
     )
