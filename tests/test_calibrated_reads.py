@@ -141,17 +141,19 @@ def test_nested_overrides_and_fill_are_scaled_once():
 
 def test_pcm_sidecar_and_export_preserve_amplitudes(make_wav, tmp_path):
     path = make_wav("mic.wav", np.array([-16384, 0, 8192], dtype="int16"))
-    write_sidecar(path, channels=[Channel("mic", 4, "Pa")])
-    with open_sound(path, dtype="native") as snd:
+    sidecar = write_sidecar(path, channels=[Channel("mic", 4, "Pa")])
+    with open_sound(sidecar, dtype="native") as snd:
         assert snd.is_calibrated
         with pytest.raises(ValueError, match="floating"):
             snd.read_frames(calibrated=True)
-    with open_sound(path) as snd:
+    with open_sound(path) as raw:
+        assert not raw.is_calibrated
+    with open_sound(sidecar) as snd:
         np.testing.assert_array_equal(
             snd.read_frames(calibrated=True), [[-2], [0], [1]]
         )
         export = snd.write(tmp_path / "out.wav")
-    with open_sound(export) as reopened:
+    with open_sound(export.source_path) as reopened:
         np.testing.assert_array_equal(reopened.read_frames(), [[-0.5], [0], [0.25]])
         np.testing.assert_array_equal(
             reopened.read_frames(calibrated=True), [[-2], [0], [1]]

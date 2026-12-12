@@ -255,8 +255,8 @@ def test_the_table_follows_the_sample_rate_of_the_recording(make_wav, tmp_path):
     assert row["snap"] == "threshold_db=12.0 hop=32 decay_db=none"
 
     # The same file, of a recording that was really ten times as fast.
-    write_sidecar(wav, samplerate=480000, channels=["left", Channel("right")])
-    with open_sound(wav) as sound:
+    sidecar = write_sidecar(wav, samplerate=480000, channels=["left", Channel("right")])
+    with open_sound(sidecar) as sound:
         song = annotation_table(annotations, sound)[0]
     assert (song["start_s"], song["stop_s"]) == (0.025, 0.05)
     assert (song["low_hz"], song["high_hz"]) == (30000, 60000)
@@ -347,8 +347,8 @@ def test_file_samplerate_of_a_file_with_its_own_sidecar(make_wav):
     path = make_wav("night.wav", ramp(1000), 48000)
     with open_sound(path) as sound:
         assert file_samplerate(sound) == sound.samplerate == 48000
-    write_sidecar([path], samplerate=47999.3)
-    with open_sound(path) as sound:
+    sidecar = write_sidecar([path], samplerate=47999.3)
+    with open_sound(sidecar) as sound:
         assert sound.samplerate == 47999.3
         assert file_samplerate(sound) == 48000
 

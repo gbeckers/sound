@@ -330,7 +330,7 @@ def test_a_piece_written_after_a_change_has_the_local_time_in_its_bext(
     start = datetime(2025, 10, 26, 1, 30, tzinfo=AMSTERDAM)  # 23:30 UTC
     with AudioFile(source, start_datetime=start) as snd:
         out = snd.write(tmp_path / "late.wav", 3 * 3600 * 10)  # 3 h in
-    with AudioFile(out, timezone="Europe/Amsterdam") as piece:
+    with AudioFile(out.audio_path, timezone="Europe/Amsterdam") as piece:
         assert piece.sources["start_datetime"].startswith("bext")
         assert piece.start_datetime.replace(tzinfo=None) == datetime(
             2025, 10, 26, 3, 30

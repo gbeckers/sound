@@ -704,8 +704,8 @@ def write_sidecar(
 
         write_sidecar("rec.wav", samplerate=47998.7)
 
-    writes ``rec.sound.yaml`` next to it, which :func:`open_sound` then uses
-    whenever ``rec.wav`` is opened.
+    writes ``rec.sound.yaml`` next to it. Pass the returned sidecar path to
+    :func:`open_sound` to use the measured rate.
 
     Parameters
     ----------
@@ -953,16 +953,10 @@ def sound_from_sidecar(
 def open_sound(path: str | Path, *, dtype: str = "auto") -> Sound:
     """Open a recording from a sidecar or from a single audio file.
 
-    A ``.yaml`` / ``.yml`` path is read as a sidecar, which is how a recording
-    made of several files is opened.
-
-    Any other path is an audio file. If ``<stem>.sound.yaml`` exists next to
-    it and describes that file alone, the two are a pair and the sidecar's
-    overrides apply; without one the file is opened as it is. Opening an audio
-    file never returns more than that file.
-
-    The result's :attr:`~sound.Sound.source_path` is the sidecar that was
-    applied, if any, and else the audio file.
+    Pass a ``.yaml`` or ``.yml`` path to apply that description to its listed
+    files. Any other path opens the audio file alone, ignoring neighboring
+    sidecars. In either case :attr:`~sound.Sound.source_path` is the supplied
+    path. Both paths check for unfinished paired saves.
 
     Parameters
     ----------
@@ -975,9 +969,6 @@ def open_sound(path: str | Path, *, dtype: str = "auto") -> Sound:
     ------
     SaveInProgressError
         An active or interrupted paired save needs to finish or be recovered.
-    ValueError
-        ``path`` is an audio file and the sidecar named after it describes
-        something else. Open that sidecar instead, or rename it.
     """
     path = Path(path)
     check_pending_save(path)
@@ -985,26 +976,10 @@ def open_sound(path: str | Path, *, dtype: str = "auto") -> Sound:
         sound = sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
         sound._source_path = path
         return sound
-    sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
-    if not sidecar_path.exists():
-        sound = AudioFile(path, dtype=dtype)
-        try:
-            check_pending_save(path)
-        except BaseException:
-            sound.close()
-            raise
-        return sound
-    sidecar = load_sidecar(sidecar_path)
-    listed = [f for segment in sidecar.segments for f in segment.files]
-    if (
-        len(listed) != 1
-        or (sidecar_path.parent / listed[0]).resolve() != path.resolve()
-    ):
-        raise ValueError(
-            f"{sidecar_path} is named after {path.name} but describes "
-            f"{', '.join(listed)}. To open that recording, open the sidecar "
-            f"itself; to open {path.name} alone, rename the sidecar."
-        )
-    sound = sound_from_sidecar(sidecar, sidecar_path.parent, dtype=dtype)
-    sound._source_path = sidecar_path
+    sound = AudioFile(path, dtype=dtype)
+    try:
+        check_pending_save(path)
+    except BaseException:
+        sound.close()
+        raise
     return sound

@@ -41,7 +41,8 @@ with open_sound("recording.wav") as snd:
 
     stop = min(snd.nframes, round(10 * snd.samplerate))
     samples = snd.read_frames(0, stop)  # NumPy array: frames × channels
-    snd.write("excerpt.wav", stop=stop)
+    result = snd.write("excerpt.wav", stop=stop)
+    print(result.source_path)  # Reopen this path to include any exported sidecar.
 
     for block in snd.iter_blocks(1_000_000):
         ...  # Process the whole recording in blocks of at most 1,000,000 frames.
@@ -60,7 +61,8 @@ python -m sound info recording.wav
 
 ## Recordings spanning several files
 
-A YAML sidecar describes which files form a recording. Save this example as
+An audio path opens that file alone. To apply a YAML sidecar, pass its path
+to `open_sound()`, even when it describes just one file. Save this example as
 `night.sound.yaml` beside two stereo WAVE files:
 
 ```yaml
@@ -111,8 +113,10 @@ in separate JSON files.
 
 Opening recordings and editing sidecars leave source audio unchanged. Exports
 write new WAVE files with timing and metadata, using a companion sidecar for
-information that cannot be represented in the audio file. Sidecars and
-annotations are text files that can be inspected with a text editor and tracked
+information that cannot be represented in the audio file. The returned
+`WriteResult` gives the WAVE path in `audio_path` and the optional YAML path
+in `sidecar_path`. Use `open_sound(result.source_path)` for the saved recording.
+Sidecars and annotations are text files you can inspect in an editor and track
 in version control.
 
 The [Python guide](docs/library.md) explains sample representations, time-based

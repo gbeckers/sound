@@ -108,7 +108,7 @@ def test_auto_pcm_roundtrip_is_exact(make_wav, tmp_path, bits):
     codes = signed + 128 if bits == 8 else signed
     source = make_wav("source.wav", codes, bits=bits)
     with AudioFile(source) as sound:
-        output = sound.write(tmp_path / "copy.wav")
+        output = sound.write(tmp_path / "copy.wav").audio_path
     with AudioFile(output, dtype="native") as sound:
         np.testing.assert_array_equal(sound.read_frames()[:, 0], codes)
         assert sound.sample_format == SampleFormat("pcm", bits, bits == 8)
@@ -134,7 +134,7 @@ def test_other_containers_have_the_same_pcm_amplitude_and_native_codes(
     with AudioFile(path, dtype="native") as sound:
         np.testing.assert_array_equal(sound.read_frames()[:, 0], codes)
         assert sound.sample_format == SampleFormat("pcm", bits)
-        output = sound.write(tmp_path / "copy.wav")
+        output = sound.write(tmp_path / "copy.wav").audio_path
     with AudioFile(output, dtype="float64") as sound:
         np.testing.assert_array_equal(sound.read_frames()[:, 0], codes / full)
 
@@ -250,7 +250,9 @@ def test_explicit_write_quantizes_and_clips_only_when_requested(make_wav, tmp_pa
         with pytest.raises(ValueError, match="clip=True"):
             sound.write(tmp_path / "strict.wav", encoding="PCM_16")
         assert not (tmp_path / "strict.wav").exists()
-        clipped = sound.write(tmp_path / "clipped.wav", encoding="PCM_16", clip=True)
+        clipped = sound.write(
+            tmp_path / "clipped.wav", encoding="PCM_16", clip=True
+        ).audio_path
         with pytest.raises(ValueError, match="explicit integer PCM"):
             sound.write(tmp_path / "implicit.wav", clip=True)
     with AudioFile(clipped, dtype="native") as sound:
@@ -262,7 +264,7 @@ def test_explicit_write_quantizes_and_clips_only_when_requested(make_wav, tmp_pa
 def test_native_integer_to_float_write_scales_using_meaningful_bits(make_wav, tmp_path):
     source = make_wav("codes.wav", np.array([-(2**23), -1, 0, 1, 2**23 - 1]), bits=24)
     with AudioFile(source, dtype="native") as sound:
-        output = sound.write(tmp_path / "float.wav", encoding="FLOAT")
+        output = sound.write(tmp_path / "float.wav", encoding="FLOAT").audio_path
     with AudioFile(output) as sound:
         np.testing.assert_array_equal(
             sound.read_frames()[:, 0], np.array([-(2**23), -1, 0, 1, 2**23 - 1]) / 2**23
@@ -274,7 +276,9 @@ def test_default_pcm_copy_rejects_fill_off_the_original_sample_grid(make_wav, tm
     with AudioFile(source) as part, SegmentedSound([part, part], [0, 4]) as sound:
         with pytest.raises(ValueError, match="give encoding explicitly"):
             sound.write(tmp_path / "implicit.wav", fill=0.1)
-        output = sound.write(tmp_path / "explicit.wav", fill=0.1, encoding="PCM_16")
+        output = sound.write(
+            tmp_path / "explicit.wav", fill=0.1, encoding="PCM_16"
+        ).audio_path
     with AudioFile(output, dtype="native") as sound:
         np.testing.assert_array_equal(
             sound.read_frames()[:, 0], [0, 0, 3277, 3277, 0, 0]
@@ -288,7 +292,7 @@ def test_explicit_pcm_write_uses_rounding_instead_of_arithmetic_shift(
     codes = np.array([-640, -384, -128, 128, 384, 640])
     source = make_wav("pcm24.wav", codes, bits=24)
     with AudioFile(source, dtype="native") as sound:
-        output = sound.write(tmp_path / "pcm16.wav", encoding="PCM_16")
+        output = sound.write(tmp_path / "pcm16.wav", encoding="PCM_16").audio_path
     with AudioFile(output, dtype="native") as sound:
         np.testing.assert_array_equal(sound.read_frames()[:, 0], [-2, -2, 0, 0, 2, 2])
 
@@ -297,7 +301,7 @@ def test_nan_float_recording_can_be_copied_but_not_quantized(make_wav, tmp_path)
     values = np.array([np.nan, np.inf, -np.inf, -0.0, 1.5], dtype=np.float32)
     source = make_wav("float.wav", values, bits=32, floating=True)
     with AudioFile(source) as sound:
-        copy = sound.write(tmp_path / "copy.wav")
+        copy = sound.write(tmp_path / "copy.wav").audio_path
         with pytest.raises(ValueError, match="non-finite"):
             sound.write(tmp_path / "pcm.wav", encoding="PCM_24", clip=True)
     with AudioFile(copy) as sound:

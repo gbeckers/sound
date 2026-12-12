@@ -30,8 +30,9 @@ with open_sound("recording.wav") as snd:
     samples = snd.read_frames(0, count)  # NumPy array: frames × channels
 ```
 
-A frame contains one sample per channel. To read a recording spread across
-several files, open its `.sound.yaml` sidecar through the same API. Reads do
+A frame contains one sample per channel. An audio path opens that file alone.
+Open a `.sound.yaml` path explicitly to use a measured sample rate, calibration,
+or a description of several files. Reads do
 not require loading or converting the whole recording first.
 
 Opening recordings and editing sidecars leave source audio unchanged. Exports

@@ -51,7 +51,7 @@ from ._sidecar import (
     strict_yaml_loader,
     write_sidecar,
 )
-from ._sound import Channel, Extent, Sound
+from ._sound import Channel, Extent, Sound, WriteResult
 from .audiofile import (
     AudioFile,
     AudioMetadata,
@@ -88,6 +88,7 @@ __all__ = [
     "Sidecar",
     "Sound",
     "UnreadableAudioError",
+    "WriteResult",
     "annotation_table",
     "annotations_path",
     "arrange_files",

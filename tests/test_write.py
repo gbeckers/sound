@@ -2,13 +2,21 @@
 
 import datetime as dt
 import struct
+from dataclasses import FrozenInstanceError
 
 import numpy as np
 import pytest
 import soundfile
 from conftest import bext_chunk, ramp
 
-from sound import AudioFile, Channel, SegmentedSound, load_sidecar, open_sound
+from sound import (
+    AudioFile,
+    Channel,
+    SegmentedSound,
+    WriteResult,
+    load_sidecar,
+    open_sound,
+)
 from sound._wavewriter import write_wave
 
 
@@ -25,13 +33,20 @@ def test_a_stretch_is_copied_and_says_where_it_is_from(make_wav, tmp_path):
     )
     with open_sound(source) as sound:
         out = sound.write(tmp_path / "part.wav", 100, 400)
-    assert out == tmp_path / "part.wav"
-    assert data_bytes(out) == ramp(300, 2, first=100).tobytes()
+    assert isinstance(out, WriteResult)
+    assert out.source_path == out.audio_path == tmp_path / "part.wav"
+    assert out.sidecar_path is None
+    with pytest.raises(FrozenInstanceError):
+        out.audio_path = source
+    assert data_bytes(out.audio_path) == ramp(300, 2, first=100).tobytes()
     assert not (tmp_path / "part.sound.yaml").exists()  # nothing is lost
     assert sorted(
         p.name for p in tmp_path.iterdir() if not p.name.endswith(".lock")
     ) == ["part.wav", "rec.wav"]
-    with open_sound(out) as copy, open_sound(source, dtype="native") as sound:
+    with (
+        open_sound(out.source_path) as copy,
+        open_sound(source, dtype="native") as sound,
+    ):
         assert copy.encoding == "WAVE/PCM_16"
         assert (copy.nframes, copy.nchannels, copy.samplerate) == (300, 2, 48000)
         # To the sample: 100 frames after ten past four.
@@ -74,9 +89,9 @@ def test_samples_are_written_as_they_were_stored(
     source = make_wav("rec.wav", samples, bits=bits, floating=floating)
     with AudioFile(source, dtype=dtype) as sound:
         out = sound.write(tmp_path / "copy.wav")
-    with AudioFile(out) as copy:
+    with AudioFile(out.audio_path) as copy:
         assert copy.encoding == encoding
-    assert data_bytes(out) == data_bytes(source)
+    assert data_bytes(out.audio_path) == data_bytes(source)
 
 
 def test_what_a_dtype_cannot_hold_is_written_as_it_is_given(make_wav, tmp_path):
@@ -85,14 +100,14 @@ def test_what_a_dtype_cannot_hold_is_written_as_it_is_given(make_wav, tmp_path):
     with AudioFile(source, dtype="float32") as sound:  # explicit precision reduction
         out = sound.write(tmp_path / "copy.wav")
         given = sound.read_frames()
-    with AudioFile(out) as copy:
+    with AudioFile(out.audio_path) as copy:
         assert copy.encoding == "WAVE/FLOAT"
         assert (copy.read_frames() == given).all()
     # Quantization to a narrower encoding is now explicitly requested at write.
     source = make_wav("deep.wav", np.array([[0x123456], [-0x123456]]), bits=24)
     with AudioFile(source) as sound:
         out = sound.write(tmp_path / "shallow.wav", encoding="PCM_16")
-    with AudioFile(out, dtype="native") as copy:
+    with AudioFile(out.audio_path, dtype="native") as copy:
         assert copy.encoding == "WAVE/PCM_16"
         assert copy.read_frames().ravel().tolist() == [0x1234, -0x1234]
 
@@ -102,11 +117,11 @@ def test_channels_can_be_chosen(make_wav, tmp_path):
     with AudioFile(source) as sound:
         out = sound.write(tmp_path / "two.wav", channels=[2, 0])
         one = sound.write(tmp_path / "one.wav", 10, 20, channels=1)
-    assert data_bytes(out) == ramp(100, 3)[:, [2, 0]].tobytes()
-    assert data_bytes(one) == ramp(100, 3)[10:20, 1].tobytes()
+    assert data_bytes(out.audio_path) == ramp(100, 3)[:, [2, 0]].tobytes()
+    assert data_bytes(one.audio_path) == ramp(100, 3)[10:20, 1].tobytes()
     # Channels without names of their own need no sidecar to stay so.
     assert not list(tmp_path.glob("*.yaml"))
-    with AudioFile(one) as copy:
+    with AudioFile(one.audio_path) as copy:
         assert copy.channel_names == ("ch0",)
     # Names are written into the file itself.
     with AudioFile(source, channels=["left", "mid", "right"]) as sound:
@@ -130,7 +145,7 @@ def test_more_than_two_channels_and_other_readers(make_wav, tmp_path):
             two = sound.write(tmp_path / f"two{bits}.wav", channels=[0, 1])
             given = sound.read_frames()
         for out, columns in ((four, slice(None)), (two, slice(0, 2))):
-            with soundfile.SoundFile(out) as f:
+            with soundfile.SoundFile(out.audio_path) as f:
                 assert (f.subtype, f.channels, f.samplerate) == (
                     subtype,
                     4 if out is four else 2,
@@ -145,8 +160,8 @@ def test_a_recording_of_several_files_becomes_one(make_wav, tmp_path):
     b = AudioFile(make_wav("b.wav", ramp(100, first=100)), dtype="native")
     with SegmentedSound([a, b]) as sound:
         out = sound.write(tmp_path / "ab.wav", 50, 150)
-    assert data_bytes(out) == ramp(100, first=50).tobytes()
-    with AudioFile(out) as copy:
+    assert data_bytes(out.audio_path) == ramp(100, first=50).tobytes()
+    with AudioFile(out.audio_path) as copy:
         assert copy.embedded_metadata.coding_history.endswith(
             "frames 50-150 of a.wav ... b.wav (2 files)"
         )
@@ -163,14 +178,14 @@ def test_gaps_are_filled_only_if_asked(make_wav, tmp_path):
         out = sound.write(tmp_path / "gap.wav", 90, 160, fill=0)
         with pytest.raises(ValueError, match=r"fill=0\.5"):
             sound.write(tmp_path / "half.wav", fill=0.5)
-    with AudioFile(out, dtype="native") as copy:
+    with AudioFile(out.audio_path, dtype="native") as copy:
         assert copy.read_frames().ravel().tolist() == [7] * 10 + [0] * 50 + [9] * 10
     # A Sound that reads its gaps as a value writes them so.
     a = AudioFile(tmp_path / "a.wav")
     b = AudioFile(tmp_path / "b.wav")
     with SegmentedSound([a, b], [0, 150], fill=0) as sound:
         out = sound.write(tmp_path / "filled.wav")
-        with AudioFile(out) as copy:
+        with AudioFile(out.audio_path) as copy:
             assert (copy.read_frames() == sound.read_frames()).all()
 
 
@@ -186,7 +201,7 @@ def test_what_the_file_cannot_say_goes_into_a_sidecar(make_wav, tmp_path):
         "notes": "Wind after six.",
         "copyright": "CC BY 4.0",
     }
-    write_sidecar(
+    description = write_sidecar(
         source,
         samplerate=47998.7,
         start=dt.datetime.fromisoformat("2025-05-03T04:12:10.250+02:00"),
@@ -194,9 +209,11 @@ def test_what_the_file_cannot_say_goes_into_a_sidecar(make_wav, tmp_path):
         metadata=metadata,
         usermetadata={"experiment": "playback-07"},
     )
-    with open_sound(source) as sound:
+    with open_sound(description) as sound:
         out = sound.write(tmp_path / "part.wav", 24000, 36000)
-        with open_sound(out) as copy:
+        assert out.source_path == out.sidecar_path == tmp_path / "part.sound.yaml"
+        assert out.audio_path == tmp_path / "part.wav"
+        with open_sound(out.source_path) as copy:
             assert copy.samplerate == sound.samplerate == 47998.7
             assert copy.start_datetime == sound.datetime_at(24000)
             assert copy.start_datetime.utcoffset() == dt.timedelta(hours=2)
@@ -208,7 +225,7 @@ def test_what_the_file_cannot_say_goes_into_a_sidecar(make_wav, tmp_path):
     assert written.metadata == metadata
     # And the file by itself says what it can: the time on the clock there,
     # and the texts as far as their characters go.
-    with AudioFile(out) as alone:
+    with AudioFile(out.audio_path) as alone:
         assert f"{alone.start_datetime:%H:%M:%S}" == "04:12:10"
         embedded = alone.embedded_metadata
         assert embedded.description == "Dawn chorus, reed bed"
@@ -220,16 +237,21 @@ def test_what_the_file_cannot_say_goes_into_a_sidecar(make_wav, tmp_path):
         assert alone.metadata["location"] == metadata["location"]
 
     # Asked for or declined, whatever there is to say.
-    with open_sound(source) as sound:
+    with open_sound(description) as sound:
         bare = sound.write(tmp_path / "bare.wav", sidecar=False)
+    assert bare.sidecar_path is None
+    assert bare.source_path == bare.audio_path
     assert not (tmp_path / "bare.sound.yaml").exists()
     with AudioFile(make_wav("plain.wav", ramp(10))) as sound:
-        sound.write(tmp_path / "described.wav", sidecar=True)
+        forced = sound.write(tmp_path / "described.wav", sidecar=True)
+    assert (
+        forced.source_path == forced.sidecar_path == tmp_path / "described.sound.yaml"
+    )
     assert load_sidecar(tmp_path / "described.sound.yaml").to_dict() == {
         "sound": 1,
         "segments": ["described.wav"],
     }
-    with open_sound(bare) as copy:
+    with open_sound(bare.source_path) as copy:
         assert copy.samplerate == 47999 and copy.channels[0].scale is None
 
 
@@ -250,19 +272,19 @@ def test_names_place_and_notes_are_in_the_file_in_any_script(make_wav, tmp_path)
     ) as sound:
         out = sound.write(tmp_path / "copy.wav")
         assert not list(tmp_path.glob("*.yaml"))  # the file says it all
-        with AudioFile(out) as copy:
+        with AudioFile(out.audio_path) as copy:
             assert copy.channel_names == sound.channel_names
             assert copy.metadata == sound.metadata
             assert copy.embedded_metadata.sources["comment"] == "iXML/NOTE"
             xml = copy.riff.get_metadatachunk("iXML")
             assert xml.get("TRACK_LIST/TRACK_COUNT") == "2"
             assert xml.get("LOCATION/LOCATION_GPS") == "52.45, -5.36"
-    assert soundfile.info(str(out)).frames == 10
+    assert soundfile.info(str(out.audio_path)).frames == 10
     # A recordist in a script that the file has no place for: a sidecar.
     with AudioFile(source, metadata={"recordist": "Χρήστος"}) as sound:
         out = sound.write(tmp_path / "greek.wav")
     assert (tmp_path / "greek.sound.yaml").exists()
-    with open_sound(out) as copy:
+    with open_sound(out.source_path) as copy:
         assert copy.metadata["recordist"] == "Χρήστος"
 
 
@@ -317,12 +339,13 @@ def test_nothing_is_replaced_unasked_and_no_source_ever(make_wav, tmp_path):
         assert other.read_bytes() == make_wav("again.wav", ramp(5)).read_bytes()
         sound.write(other, overwrite=True)  # with a sidecar for the name
         assert (tmp_path / "other.sound.yaml").exists()
-        # A sidecar by the name would be taken to describe the new file.
+        # The companion path is protected even when the audio is absent.
         other.unlink()
         with pytest.raises(FileExistsError, match=r"other\.sound\.yaml"):
             sound.write(other)
     with AudioFile(source) as sound:  # nothing to say: the old one goes
-        sound.write(other, overwrite=True)
+        result = sound.write(other, overwrite=True)
+        assert result.sidecar_path is None and result.source_path == other
     assert not (tmp_path / "other.sound.yaml").exists()
     with open_sound(other) as copy:
         assert copy.nframes == 100 and copy.channel_names == ("ch0",)
@@ -358,14 +381,14 @@ def test_what_does_not_fit_in_4_gb_is_rf64(make_wav, tmp_path):
             tmp_path / "bigfloat.wav",
             _riff_limit=10,
         )
-    raw = out.read_bytes()
+    raw = out.audio_path.read_bytes()
     assert raw[:4] == b"RF64" and raw[8:16] == b"WAVEds64"
     riffsize, datasize, nframes = struct.unpack("<QQQ", raw[20:44])
     assert (riffsize, datasize, nframes) == (len(raw) - 8, 2002, 1001)
-    with AudioFile(out, dtype="native") as copy:
+    with AudioFile(out.audio_path, dtype="native") as copy:
         assert (copy.read_frames() == ramp(1001, 3)[:, :1]).all()
         assert f"{copy.start_datetime:%H:%M:%S}" == "04:12:10"
-    for path, count in ((out, 1001), (floats, 11)):
+    for path, count in ((out.audio_path, 1001), (floats.audio_path, 11)):
         with soundfile.SoundFile(path) as f:
             assert f.format == "RF64" and len(f) == count
             heard = f.read(dtype="float32").ravel() * 32768

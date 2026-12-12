@@ -208,8 +208,12 @@ usermetadata:
   experiment: playback-07
 """,
     )
-    for path in (wav, tmp_path / "rec.sound.yaml"):  # the sidecar is found either way
-        snd = open_sound(path, dtype="native")
+    with open_sound(wav, dtype="native") as raw:
+        assert raw.samplerate == 48000
+        assert raw.start_datetime == datetime(2025, 5, 3, 4, 12, 10, tzinfo=UTC)
+        assert not raw.is_calibrated
+        assert "usermetadata" not in raw.metadata
+    with open_sound(tmp_path / "rec.sound.yaml", dtype="native") as snd:
         assert isinstance(snd, AudioFile)
         assert snd.samplerate == 47998.7 and snd.nominal_samplerate == 48000.0
         assert snd.start_datetime == datetime(2025, 6, 1, 10, tzinfo=UTC)
@@ -360,7 +364,7 @@ def test_write_sidecar_overrides_samplerate(make_wav):
     assert load_sidecar(path) == Sidecar(
         segments=(Segment(("rec.wav",)),), samplerate=47998.7
     )
-    snd = open_sound(wav)
+    snd = open_sound(path)
     assert snd.samplerate == 47998.7 and snd.nominal_samplerate == 48000.0
 
 
@@ -380,7 +384,7 @@ def test_write_sidecar_takes_start_in_every_form(make_wav, start):
     assert "start: '2026-12-10T19:49:00'" in path.read_text()
     assert load_sidecar(path).start == datetime(2026, 12, 10, 19, 49)
     # Without an offset it is in the sidecar's timezone, CET in December.
-    snd = open_sound(wav)
+    snd = open_sound(path)
     assert snd.start_datetime == datetime(2026, 12, 10, 18, 49, tzinfo=UTC)
 
 
@@ -388,7 +392,7 @@ def test_write_sidecar_keeps_the_offset_of_a_start_text(make_wav):
     wav = make_wav("rec.wav", ramp(100))
     path = write_sidecar(wav, start="2026-12-10T19:49:00.250+01:00")
     assert "start: '2026-12-10T19:49:00.250000+01:00'" in path.read_text()
-    assert open_sound(wav).start_datetime == datetime(
+    assert open_sound(path).start_datetime == datetime(
         2026, 12, 10, 18, 49, 0, 250000, tzinfo=UTC
     )
 
@@ -498,7 +502,7 @@ def test_a_fixed_offset_survives_writing_and_reading(make_wav, offset):
     path = write_sidecar(wav, start="2025-06-01T12:00:00", timezone=offset)
     assert load_sidecar(path).timezone == offset
     assert yaml.safe_load(path.read_text())["timezone"] == offset  # quoted if need be
-    assert open_sound(wav).start_datetime.utcoffset() == as_tzinfo(offset).utcoffset(
+    assert open_sound(path).start_datetime.utcoffset() == as_tzinfo(offset).utcoffset(
         None
     )
 
@@ -580,23 +584,32 @@ def test_audio_file_does_not_open_a_sidecar_that_describes_more(make_wav, tmp_pa
     first = make_wav("r1.wav", ramp(100))
     make_wav("r2.wav", ramp(50, 1, 100))
     sidecar = write(tmp_path, "sound: 1\nsegments: [r1.wav, r2.wav]\n", "r1.sound.yaml")
-    with pytest.raises(
-        ValueError, match=r"named after r1\.wav but describes r1\.wav, r2\.wav"
-    ):
-        open_sound(first)
-    assert open_sound(sidecar).nframes == 150  # the sidecar itself still opens
+    with open_sound(first) as raw, open_sound(sidecar) as combined:
+        assert raw.nframes == 100
+        assert combined.nframes == 150
 
 
-def test_audio_file_does_not_open_a_sidecar_that_describes_another(make_wav, tmp_path):
-    make_wav("rec.wav", ramp(100))
-    other = tmp_path / "rec.flac"
-    other.write_bytes(b"")
-    write(tmp_path, "sound: 1\nsegments: [rec.wav]\n")
-    with pytest.raises(
-        ValueError, match=r"named after rec\.flac but describes rec\.wav"
-    ):
-        open_sound(other)
-    assert open_sound(tmp_path / "rec.wav").nframes == 100
+def test_audio_ignores_unrelated_and_malformed_sidecars(make_wav, tmp_path):
+    wav = make_wav("rec.wav", ramp(100))
+    other = make_wav("other.wav", ramp(50))
+    sidecar = write_sidecar(other, path=tmp_path / "rec.sound.yaml")
+    with open_sound(wav) as raw, open_sound(sidecar) as described:
+        assert raw.nframes == 100
+        assert described.nframes == 50
+    sidecar.write_text("invalid: [", encoding="utf-8")
+    with open_sound(wav) as raw:
+        assert raw.nframes == 100
+    with pytest.raises(ValueError, match="YAML"):
+        open_sound(sidecar)
+
+
+def test_select_alternative_descriptions_explicitly(make_wav, tmp_path):
+    wav = make_wav("rec.wav", ramp(10))
+    default = write_sidecar(wav, samplerate=47998.7)
+    alternative = write_sidecar(wav, path=tmp_path / "other.yml", samplerate=48001.5)
+    for path, rate in [(wav, 48000), (default, 47998.7), (alternative, 48001.5)]:
+        with open_sound(path) as snd:
+            assert (snd.source_path, snd.path, snd.samplerate) == (path, wav, rate)
 
 
 # --- save_sidecar -----------------------------------------------------------
@@ -819,7 +832,9 @@ def test_source_path_of_an_audio_file_is_the_path_as_given(make_wav, monkeypatch
 def test_source_path_of_a_paired_sidecar(make_wav):
     wav = make_wav("rec.wav", ramp(100))
     sidecar = write_sidecar(wav, samplerate=47998.7, channels=["mic"])
-    with open_sound(wav) as snd:
+    with open_sound(wav) as raw:
+        assert raw.source_path == raw.path == wav
+    with open_sound(sidecar) as snd:
         assert isinstance(snd, AudioFile)
         assert snd.source_path == sidecar
         assert snd.path == wav

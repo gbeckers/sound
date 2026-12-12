@@ -240,10 +240,10 @@ def test_writing_uses_shared_coverage_and_outer_fill(tmp_path):
     with pytest.raises(ValueError, match="include unrecorded"):
         stack.write(tmp_path / "strict.wav")
     assert child.reads == []
-    output = stack.write(tmp_path / "explicit.wav", fill=0)
+    output = stack.write(tmp_path / "explicit.wav", fill=0).audio_path
     outer = SegmentedSound([stack], fill=-1)
-    overridden = outer.write(tmp_path / "override.wav", fill=0)
-    default = outer.write(tmp_path / "default.wav")
+    overridden = outer.write(tmp_path / "override.wav", fill=0).audio_path
+    default = outer.write(tmp_path / "default.wav").audio_path
     for path, fill in ((output, 0), (overridden, 0), (default, -1)):
         with AudioFile(path, dtype="native") as written:
             expected = np.tile(values, (1, 2))

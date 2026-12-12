@@ -23,7 +23,14 @@ Settings control decoding work, not the numerical interpretation of samples.
 .. autofunction:: sound.get_read_threads
 ```
 
-## Save recovery
+## Export and save recovery
+
+{meth}`~sound.Sound.write` returns the paths published by an export.
+
+```{eval-rst}
+.. autoclass:: sound.WriteResult
+   :members:
+```
 
 See [Recovering an interrupted save](library.md#recovering-an-interrupted-save)
 for the workflow and limits of paired audio/sidecar publication.

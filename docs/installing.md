@@ -31,7 +31,11 @@ Inspect timing, channels, metadata, and WAVE chunks without writing Python:
 
 ```sh
 python -m sound info recording.wav
+python -m sound info recording.sound.yaml
 ```
+
+The first command reports the audio file's own information. The second
+applies the named sidecar. The same choice applies to `python -m sound benchmark`.
 
 ## Graphical tools
 

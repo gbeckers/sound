@@ -110,8 +110,9 @@ def test_unreadable_chunk_is_reported_not_raised(make_wav):
 
 def test_describe_overrides(make_wav):
     wav = make_wav("rec.wav", ramp(48000))
-    write_sidecar(wav, samplerate=47998.7, channels=["mic"])
-    info = describe_path(wav)
+    sidecar = write_sidecar(wav, samplerate=47998.7, channels=["mic"])
+    assert describe_path(wav).label == wav.name
+    info = describe_path(sidecar)
     assert info.find("Sidecar").value.endswith("rec.sound.yaml")
     assert info.find("Recording", "sample rate").value == (
         "47,998.7 Hz (file header says 48,000 Hz)"
@@ -182,6 +183,15 @@ def test_command_line(rich_wav, capsys):
     assert "      'fmt': 16 bytes\n" in out
     assert main(["info", "--no-chunks", str(rich_wav)]) == 0
     assert "RIFF chunks" not in capsys.readouterr().out
+
+
+def test_command_line_uses_only_requested_description(make_wav, capsys):
+    wav = make_wav("rec.wav", ramp(10))
+    sidecar = write_sidecar(wav, samplerate=47998.7)
+    assert main(["info", str(wav), str(sidecar)]) == 0
+    raw, described = capsys.readouterr().out.split("rec.sound.yaml: AudioFile")
+    assert "48,000 Hz" in raw and "47,998.7 Hz" not in raw
+    assert "47,998.7 Hz" in described
 
 
 def test_command_line_reports_failures_and_carries_on(rich_wav, tmp_path, capsys):
@@ -313,7 +323,7 @@ def test_info_html_closes_segments(make_wav):
 def test_describe_names_the_sidecar_it_was_opened_from(make_wav):
     wav = make_wav("rec.wav", ramp(48000))
     sidecar = write_sidecar(wav, channels=["mic"])
-    with open_sound(wav) as snd:
+    with open_sound(sidecar) as snd:
         info = snd.describe()
     assert (info.label, info.value) == ("rec.sound.yaml", "AudioFile")
     assert info.children[0] == Info("Sidecar", str(sidecar))

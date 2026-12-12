@@ -8,7 +8,7 @@ are read from disk when you ask for them, as NumPy arrays of shape
 ## Opening
 
 {func}`~sound.open_sound` opens a single audio file, or a sidecar
-(`.sound.yaml`) that describes a recording of several files:
+(`.sound.yaml`) that describes a recording of one or more files:
 
 ```python
 from sound import open_sound
@@ -25,20 +25,32 @@ with open_sound("night.wav") as snd:
 The channels are named `ch0`, `ch1`, … unless the file names its tracks, as
 many field recorders do (in an iXML chunk), or a sidecar names them.
 
-If a sidecar named after the audio file lies next to it (`night.sound.yaml`
-for `night.wav`), what it says is applied: a corrected sample rate, a start
-time, channel names.
+### Choosing a recording description
 
-{attr}`~sound.Sound.source_path` says which file the recording's description
-came from: the sidecar, if one was applied, and else the audio file. Opening
-it again gives the same recording. For an {class}`~sound.AudioFile` it can
-differ from `path`, the file the samples are read from:
+**Migration from automatic discovery.** Opening `night.wav` now reads the
+audio file alone, even if `night.sound.yaml` exists beside it. Pass the YAML
+path explicitly to use its measured sample rate, start time, calibration,
+or other overrides. This applies to single-file recordings too. Check existing
+analysis scripts that use time or frequency coordinates, since the header
+rate can differ from the measured rate.
+
+For example, suppose `night.wav` has a nominal rate of 48000 Hz and its
+sidecar gives a measured rate of 47998.7 Hz.
 
 ```python
-with open_sound("dawn.wav") as snd:    # dawn.sound.yaml lies next to it
-    print(snd.source_path)             # dawn.sound.yaml
-    print(snd.path)                    # dawn.wav
+from sound import open_sound
+
+with open_sound("night.wav") as raw, open_sound("night.sound.yaml") as corrected:
+    print(raw.samplerate, corrected.samplerate)  # 48000.0 47998.7
+    print(corrected.source_path)                 # night.sound.yaml
+    print(corrected.path)                        # night.wav
 ```
+
+{attr}`~sound.Sound.source_path` records the path passed to `open_sound()`.
+An {class}`~sound.AudioFile` also has a `path` identifying the audio itself.
+You can keep several YAML descriptions of the same files and choose one by
+name. A malformed neighboring sidecar cannot prevent opening the audio.
+Both audio and YAML paths still check for interrupted saves.
 
 Only what was opened has a `source_path`. The files that make up a recording
 keep their own, and a recording put together in code, such as a
@@ -213,7 +225,7 @@ one second of pressure samples as follows.
 ```python
 from sound import open_sound
 
-with open_sound("mic.wav") as snd:
+with open_sound("mic.sound.yaml") as snd:
     mic = snd.channels[0]
     if mic.is_calibrated and mic.unit == "Pa":
         count = min(snd.nframes, round(snd.samplerate))
@@ -498,8 +510,8 @@ selection table of Raven, or of a tool that writes its format, is read with
 
 The file holds frames and fractions of the sample rate;
 {func}`~sound.annotation_table` converts them with the sample rate and start
-time that the recording has now, so a rate corrected in the sidecar is taken
-into account. `pandas.DataFrame(annotation_table(path, snd))` makes a table
+time of the open recording. Open the YAML path to use a corrected rate.
+`pandas.DataFrame(annotation_table(path, snd))` makes a table
 of it.
 
 Times written by programs that know nothing of sidecars, such as Praat
@@ -535,11 +547,21 @@ with open_sound("night.sound.yaml") as snd:
     rate = snd.samplerate
 
     # Ten seconds, starting an hour in.
-    snd.write("call.wav", round(3600 * rate), round(3610 * rate))
+    result = snd.write("call.wav", round(3600 * rate), round(3610 * rate))
 
     # The first channel of a recording of many files, as one file.
     snd.write("night_left.wav", channels=[0])
+
+with open_sound(result.source_path) as excerpt:
+    print(excerpt.samplerate, excerpt.channels)
 ```
+
+**Migration from a single output path.** `write()` now returns a frozen
+{class}`~sound.WriteResult`. Use `result.audio_path` wherever a WAVE path
+is required. `result.sidecar_path` is the YAML path or `None`.
+`result.source_path` selects the sidecar if written, otherwise the WAVE file.
+Use it to reopen the recording with all saved overrides. Passing `sidecar=False`
+omits any information that only the sidecar could store.
 
 - By default samples are copied exactly in a shared source encoding, or
   written as floating values when no shared encoding can represent them.
@@ -555,9 +577,8 @@ with open_sound("night.sound.yaml") as snd:
   the description, recordist, notes, copyright and location of the recording.
   What a WAVE file cannot say, such as a time zone, a measured sample rate,
   the scale and unit of a channel, or the microphones, is written to a
-  sidecar next to it (`call.sound.yaml`), so that {func}`~sound.open_sound`
-  gives it back as it was. Without anything of the kind no sidecar is
-  written.
+  sidecar next to it (`call.sound.yaml`). By default the writer creates a
+  sidecar only when needed.
 - An existing file is replaced only with `overwrite=True`, and a file that
   the recording itself reads never.
 - Gaps at any nesting depth are written using the root Sound's fill, or an
@@ -587,6 +608,7 @@ sidecar. Once the writer has stopped:
 from sound import recover_save, open_sound
 
 recover_save("export.wav")  # export.sound.yaml is accepted too
+# Inspect the recovered audio if it exists. Open the YAML for its overrides.
 with open_sound("export.wav") as snd:
     print(snd.describe())
 ```

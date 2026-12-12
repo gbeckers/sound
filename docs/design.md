@@ -531,11 +531,11 @@ complete description that gives the same recording every time.
 ### Opening
 
 {func}`~sound.open_sound` opens a `.yaml` or `.yml` file as a sidecar. Any
-other file is audio: if `<stem>.sound.yaml` lies next to it and lists that
-file alone, the two are a pair and the sidecar is applied; if that sidecar
-describes something else, `open_sound` raises rather than guess which was
-meant. Without a sidecar the file is opened as it is. Opening an audio file
-never gives more than that file.
+other path opens the audio file alone. Neighboring sidecars are ignored,
+including malformed ones. The path therefore identifies which description
+was used, even when several descriptions refer to the same audio. The naming
+convention still determines companion paths for exports and recovery.
+Pending-save checks apply to both kinds of input.
 
 {func}`~sound.sound_from_sidecar` builds the recording: every file is opened
 as an `AudioFile` with the sidecar's sample rate and time zone, each segment
@@ -618,8 +618,11 @@ WAVE file. The files that are read are never changed or replaced.
   than UTC, a sample rate that is not a whole number, scale and unit of
   channels, other metadata. Which of these are needed is not decided by rule
   but by looking: the new file is opened, and whatever it says differently
-  from the Sound goes into the sidecar. `open_sound` on the new file then
-  gives back what the Sound says. Without differences no sidecar is written.
+  from the Sound goes into the sidecar. Without differences no sidecar is
+  written by default. After commit, the frozen `WriteResult` records the
+  published `audio_path` and optional `sidecar_path`. Its `source_path` selects
+  the written sidecar when present and the audio path otherwise. It never
+  searches the directory for a description.
 - **Gaps** are written only with an explicit write fill or the root Sound's
   fill, never an inherited child fill. A write fill overrides root fill for
   every gap. Coverage drives both writing and Raven time conversion, so child
@@ -714,7 +717,7 @@ inspector of `soundexplorer`, so that all three say the same.
 ## Conventions
 
 - **Raise rather than guess.** Overlapping segments, files that do not fit
-  together, a sidecar that describes another file, unknown keys, a later
+  together, unknown keys, a later
   format version, a read past the end or into a gap without `fill`: all
   raise, with a message that says what to change.
 - **Warn about the file, not the code.** A file that is damaged but can be

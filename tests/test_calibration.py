@@ -190,7 +190,7 @@ def test_explicit_calibration_survives_audio_and_sidecar_save(audio, tmp_path):
     combined = SegmentedSound([a, b], channels=replacement)
     expected = combined.read_frames()
     output = combined.write(tmp_path / "combined.wav")
-    with open_sound(output, dtype="native") as reopened:
+    with open_sound(output.source_path, dtype="native") as reopened:
         assert reopened.channels == replacement
         np.testing.assert_array_equal(reopened.read_frames(), expected)
     sidecar_path = tmp_path / "parts.sound.yaml"

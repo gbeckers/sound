@@ -380,8 +380,8 @@ def describe(sound: Sound, *, chunks: bool = True) -> Info:
 def describe_path(path: str | Path, *, chunks: bool = True) -> Info:
     """Open the audio file or sidecar at ``path`` and describe it.
 
-    As :func:`describe` of what :func:`~sound.open_sound` gives, so an audio
-    file with a sidecar next to it is described under the sidecar's name.
+    Follows :func:`~sound.open_sound`. Pass a sidecar path explicitly to
+    include its overrides.
     Anything the library warns about while opening, such as a truncated file,
     is reported in a ``Warnings`` section.
     """

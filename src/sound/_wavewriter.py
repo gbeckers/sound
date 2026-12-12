@@ -40,7 +40,7 @@ from ._sidecar import (
     Sidecar,
     _sidecar_text,
 )
-from ._sound import Channel, Sound, _check_fill
+from ._sound import Channel, Sound, WriteResult, _check_fill
 from .audiofile._audioreader import AudioFile
 
 _SUFFIXES: Final = (".wav", ".wave", ".bwf")
@@ -392,7 +392,7 @@ def write_wave(
     sidecar: bool | None = None,
     progress: Progress | None = None,
     _riff_limit: int = _RIFF_LIMIT,
-) -> Path:
+) -> WriteResult:
     """Write frames ``[start, stop)`` of ``sound`` to a new WAVE file.
 
     See :meth:`Sound.write <sound.Sound.write>`, which is this function.
@@ -545,4 +545,4 @@ def write_wave(
                 stream.flush()
                 os.fsync(stream.fileno())
         transaction.commit(sidecar=new_sidecar is not None)
-        return path
+        return WriteResult(path, sidecar_path if new_sidecar is not None else None)

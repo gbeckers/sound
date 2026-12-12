@@ -27,8 +27,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="show everything known about audio files or sidecars",
         description=(
             "Show shape, timing, channels, metadata and, for WAVE files, the "
-            "contents of every chunk. An audio file with a sidecar named "
-            "after it is shown with the sidecar's overrides applied."
+            "contents of every chunk. Pass a sidecar path explicitly to "
+            "include its overrides."
         ),
     )
     info.add_argument("paths", nargs="+", metavar="FILE", help="audio file or sidecar")

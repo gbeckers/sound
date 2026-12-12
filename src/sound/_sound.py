@@ -53,6 +53,23 @@ _ONE_SECOND = timedelta(seconds=1)
 
 
 @dataclass(frozen=True)
+class WriteResult:
+    """Paths published by :meth:`~sound.Sound.write`.
+
+    ``audio_path`` is the exported WAVE file. ``sidecar_path`` is the YAML
+    description if one was written, otherwise ``None``.
+    """
+
+    audio_path: Path
+    sidecar_path: Path | None
+
+    @property
+    def source_path(self) -> Path:
+        """Path to pass to :func:`~sound.open_sound` for the saved description."""
+        return self.sidecar_path if self.sidecar_path is not None else self.audio_path
+
+
+@dataclass(frozen=True)
 class Extent:
     """A half-open frame range, ``[start, stop)``, recorded in every channel."""
 
@@ -364,7 +381,7 @@ class Sound(ABC):
         """The file this recording's description comes from, or ``None``.
 
         For a recording opened with :func:`~sound.open_sound` this is the
-        sidecar that was applied, if there was one, and else the audio file;
+        supplied audio or sidecar path.
         ``open_sound(sound.source_path)`` opens the same recording again. An
         :class:`~sound.AudioFile` opened directly has its own path.
 
@@ -703,7 +720,7 @@ class Sound(ABC):
         overwrite: bool = False,
         sidecar: bool | None = None,
         progress: Callable[[int, int], object] | None = None,
-    ) -> Path:
+    ) -> WriteResult:
         """Write frames ``[start, stop)`` to a new WAVE file.
 
         The whole Sound by default, so this also makes one file of a
@@ -727,7 +744,7 @@ class Sound(ABC):
         written to a sidecar next to it, ``<stem>.sound.yaml``: a time zone
         other than UTC, a sample rate that is not a whole number, the scale
         and unit of a channel, and the rest of the metadata.
-        :func:`~sound.open_sound` then gives back what this Sound says.
+        Use ``open_sound(result.source_path)`` to reopen the saved description.
         Without anything of the kind no sidecar is written.
 
         Parameters
@@ -763,8 +780,8 @@ class Sound(ABC):
 
         Returns
         -------
-        Path
-            The path of the file that was written.
+        WriteResult
+            The audio path, optional sidecar path and path to reopen the export.
 
         Raises
         ------
@@ -821,9 +838,8 @@ class Sound(ABC):
         value. Values are formatted text for reading; for numbers to compute
         with, use this sound's properties.
 
-        A sound does not remember how it was opened, so unlike
-        :func:`sound.describe_path` this says nothing of a sidecar it was
-        opened through, nor of warnings raised while opening it.
+        This includes the source path when known. Only
+        :func:`sound.describe_path` captures warnings raised while opening it.
 
         Parameters
         ----------

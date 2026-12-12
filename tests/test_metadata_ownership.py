@@ -264,7 +264,7 @@ def test_audiofile_override_and_save_reopen_preserve_owned_metadata(make_wav, tm
         snd.metadata["usermetadata"]["trials"].clear()
         output = snd.write(tmp_path / "export.wav")
         assert snd.metadata == expected
-    with open_sound(output) as reopened:
+    with open_sound(output.source_path) as reopened:
         assert reopened.metadata["location"] == expected["location"]
         assert reopened.metadata["usermetadata"] == expected["usermetadata"]
         assert reopened.embedded_metadata is reopened.embedded_metadata

@@ -246,7 +246,7 @@ def test_committed_cleanup_failure_keeps_new_consistent_pair(recording, monkeypa
             with pytest.raises(SaveRecoveryError, match="cleanup failed"):
                 sound.write(audio, overwrite=True)
     recover_save(sidecar)
-    with open_sound(audio) as sound:
+    with open_sound(sidecar) as sound:
         assert sound.nframes == 20
         assert sound.channels[0].scale == 2
     assert not list(audio.parent.glob("*.backup"))
@@ -328,7 +328,7 @@ def test_process_death_is_detected_and_recoverable(recording, point, state):
         load_sidecar(sidecar)
     recover_save(sidecar)
     if point == "committed":
-        with open_sound(audio) as sound:
+        with open_sound(sidecar) as sound:
             assert sound.nframes == 20
             assert sound.channels[0].scale == 2
         assert set(visible(audio.parent)) == {source.name, audio.name, sidecar.name}
@@ -520,7 +520,7 @@ def test_flush_failures_leave_original_or_committed_pair(
     if audio.read_bytes() == before[audio.name]:
         assert visible(audio.parent) == before
     else:
-        with open_sound(audio) as sound:
+        with open_sound(sidecar) as sound:
             assert sound.nframes == 20 and sound.channels[0].scale == 2
     assert failed == (calls >= fail_at)
 
