@@ -83,6 +83,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=VALID_DTYPES,
         help="dtype to read as (default: %(default)s)",
     )
+    bench.add_argument(
+        "--threads",
+        type=int,
+        nargs="+",
+        metavar="N",
+        help=(
+            "decoding threads to compare with serial reading, each at least 2 "
+            "(default: the number in use)"
+        ),
+    )
+    bench.add_argument(
+        "--chunk-kib",
+        type=float,
+        metavar="KIB",
+        help="chunk size for pipelined reads in KiB (default: the size in use)",
+    )
     args = parser.parse_args(argv)
     if args.command == "benchmark":
         return run_cli(
@@ -93,6 +109,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_output_mb=args.max_output_mb,
             seed=args.seed,
             dtype=args.dtype,
+            threads=args.threads,
+            chunk_kib=args.chunk_kib,
         )
 
     failed = False

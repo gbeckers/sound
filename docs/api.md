@@ -9,6 +9,10 @@ Everything here is imported from `sound`, for example
 .. autofunction:: sound.open_sound
 
 .. autoexception:: sound.UnreadableAudioError
+
+.. autofunction:: sound.set_read_threads
+
+.. autofunction:: sound.get_read_threads
 ```
 
 ## Recordings

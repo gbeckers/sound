@@ -169,6 +169,41 @@ was applied.
 The reader of uncompressed WAVE opens the file anew for each read; the reader
 for libsndfile reads one thread at a time, with a lock.
 
+**Open files.** Opening a file through libsndfile costs time on every read
+(about 0.1 ms for a FLAC file, much more for an MP3), so its reader keeps the
+file open. At most `MAX_OPEN_FILES` (64) of these readers keep their file open
+in one process; the one used least recently is closed when another opens, and
+reopens itself when read again. Without this, a recording of a few hundred
+FLAC files could exceed the operating system's limit on open files, which is
+1024 on many Linux systems and 256 on macOS. A reader that is reading is never
+closed to make room, so the limit can be exceeded briefly when more readers
+than that read at once; this avoids any thread waiting for another reader's
+lock while holding its own. Reopening checks that the frame count, rate,
+channels and encoding are as before, and refuses to read a file that changed.
+An MP3 that got a frame count when it was first opened is reopened with the
+same one, without being scanned again.
+
+**Large reads are pipelined.** A read of uncompressed WAVE of at least two
+chunks (1 MiB each by default) that needs decoding (24-bit samples, or a
+dtype other than the stored one) is read in chunks, one after the other from one
+open file, by the calling thread, while a shared pool of threads decodes each
+chunk into its own part of the result (`audiofile/_pipeline.py`). Decoding,
+such as unpacking 24-bit samples and converting to float, is most of the time
+of a read from a fast disk, and NumPy releases the GIL while it works. The
+storage still sees one sequential read, which matters for spinning disks and
+network drives. Each chunk goes through the same `_decode` as a serial read,
+and every step of it is element by element, so the result is identical; tests
+compare the two for every format and dtype. Raw bytes go through a ring of
+two buffers per thread, so a read needs little memory beyond its result. The
+pool is reset in a child process after `fork`. Settings are process-wide:
+`set_read_threads`, or `SOUND_READ_THREADS` at import; the default is the CPU
+count, at most 4, which was fastest or close to it for stereo files in the
+measurements of December 2026 (an internal NVMe SSD, a USB SSD and a NAS over
+wifi). `python -m sound benchmark` compares the methods on a user's own
+storage. Reads that return samples as stored, such as float32 recordings read
+as float32, are not pipelined: they gained nothing from it in the same
+measurements, on any of the three storages.
+
 ## Reading files
 
 {class}`~sound.AudioFile` reads uncompressed WAVE (RIFF, RF64, BW64; PCM or

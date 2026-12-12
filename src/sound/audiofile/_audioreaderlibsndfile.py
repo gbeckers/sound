@@ -7,19 +7,33 @@ OGG, MP3, …) or WAVE files using a codec other than PCM / IEEE float.
 ``soundfile`` is a dependency of ``sound``, but it is imported only when this
 reader is first used: importing it loads the libsndfile library, which reading
 uncompressed WAVE does not need.
+
+Open files
+    libsndfile reads through an open file, and opening one costs time on
+    every read (more so for MP3). Each reader therefore keeps its file open,
+    but at most :data:`MAX_OPEN_FILES` readers in a process do so at once:
+    the one used least recently is closed when another opens, and reopens
+    itself when it is read again. A recording made of thousands of FLAC
+    files thus does not run into the operating system's limit on open files.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
 import threading
+import weakref
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ._audioreaderpcm import validate_dtype
-from ._mp3 import SplicedFile, scan
+from ._mp3 import Mp3Layout, SplicedFile, scan
+
+#: Readers that may have their file open at the same time, in one process.
+MAX_OPEN_FILES = 64
 
 _INSTALL_MSG = (
     "Reading this file requires the 'soundfile' package, a dependency of "
@@ -41,6 +55,71 @@ _NATIVE_SUBTYPE_MAP = {
 }
 
 
+class _OpenFiles:
+    """The readers that have their file open, least recently used first.
+
+    Readers are held by weak reference, so this does not keep them alive.
+    A reader is closed to make room only if its lock can be taken without
+    waiting: one that is reading is passed over, so the limit can be
+    exceeded briefly by readers that are all busy, and no thread ever waits
+    for another reader's lock while holding its own.
+    """
+
+    def __init__(self) -> None:
+        # Reentrant: a reader that is garbage collected while this thread
+        # holds the lock closes itself, which takes the lock again.
+        self._lock = threading.RLock()
+        self._readers: OrderedDict[int, weakref.ref[SoundFileReader]] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._readers)
+
+    def used(self, reader: SoundFileReader) -> None:
+        """Note that ``reader`` has its file open and was just used.
+
+        Then close the files of the readers used least recently, as far as
+        needed to stay within :data:`MAX_OPEN_FILES`.
+        """
+        key = id(reader)
+        with self._lock:
+            ref = self._readers.get(key)
+            if ref is not None and ref() is reader:
+                self._readers.move_to_end(key)
+            else:  # new, or an id reused after a reader was collected
+                self._readers.pop(key, None)
+                self._readers[key] = weakref.ref(reader)
+            excess = len(self._readers) - MAX_OPEN_FILES
+            oldest_first = [(k, r) for k, r in self._readers.items() if k != key]
+        for k, r in oldest_first:
+            if excess <= 0:
+                break
+            other = r()
+            if other is None:  # collected without closing
+                self._drop(k, r)
+                excess -= 1
+            elif other._close_file_if_idle():
+                excess -= 1
+
+    def forget(self, reader: SoundFileReader) -> None:
+        """Note that ``reader`` no longer has its file open."""
+        with self._lock:
+            ref = self._readers.get(id(reader))
+            if ref is not None and ref() in (reader, None):
+                del self._readers[id(reader)]
+
+    def _drop(self, key: int, ref: weakref.ref[SoundFileReader]) -> None:
+        with self._lock:
+            if self._readers.get(key) is ref:
+                del self._readers[key]
+
+    def reset_after_fork(self) -> None:
+        self._lock = threading.RLock()
+
+
+_open_files = _OpenFiles()
+os.register_at_fork(after_in_child=_open_files.reset_after_fork)
+
+
 class SoundFileReader:
     """Seekable wrapper over :class:`soundfile.SoundFile`.
 
@@ -56,8 +135,10 @@ class SoundFileReader:
     float32. ``dtype`` after construction always reports the resolved
     concrete dtype.
 
-    Unlike the native reader this one keeps the file open until
-    :meth:`close` is called.
+    The file is open while the reader is in use, but at most
+    :data:`MAX_OPEN_FILES` readers keep theirs open at once (see the module
+    docstring). If the file has changed when it is opened again, reading
+    raises :class:`ValueError`.
     """
 
     def __init__(self, path: str | Path, dtype: str = "float32") -> None:
@@ -68,8 +149,11 @@ class SoundFileReader:
             raise ImportError(_INSTALL_MSG) from e
         # First, so that close(), also from __del__, works when this fails.
         self._lock = threading.Lock()
+        self._closed = False
+        self._soundfile_module: Any = _sf
         self._path = Path(path)
         self._spliced: SplicedFile | None = None
+        self._layout: Mp3Layout | None = None  # set if a frame count is added
         self._sf: Any = _sf.SoundFile(str(self._path), mode="r")
         if self._sf.subtype == "MPEG_LAYER_III":
             self._give_frame_count(_sf)
@@ -77,9 +161,17 @@ class SoundFileReader:
         self._nchannels = self._sf.channels
         self._samplerate = self._sf.samplerate
         self._encoding = f"{self._sf.format}/{self._sf.subtype}"
+        # What reopening must find again, or the file has changed.
+        self._identity = self._identity_of(self._sf)
+        self._tags = {
+            name: value
+            for name in ("title", "comment", "copyright", "software", "artist", "date")
+            if (value := getattr(self._sf, name, None))
+        }
         if dtype == "native":
             dtype = _NATIVE_SUBTYPE_MAP.get(self._sf.subtype, "float32")
         self._dtype_str = dtype
+        _open_files.used(self)
 
     @property
     def path(self) -> Path:
@@ -109,12 +201,56 @@ class SoundFileReader:
     @property
     def tags(self) -> dict[str, str]:
         """String tags that libsndfile exposes (title, comment, date, …)."""
-        tags = {}
-        for name in ("title", "comment", "copyright", "software", "artist", "date"):
-            value = getattr(self._sf, name, None)
-            if value:
-                tags[name] = value
-        return tags
+        return dict(self._tags)
+
+    @staticmethod
+    def _identity_of(sndfile: Any) -> tuple[Any, ...]:
+        return (len(sndfile), sndfile.samplerate, sndfile.channels, sndfile.subtype)
+
+    def _open(self) -> None:
+        """Open the file again, as it was opened first. Call with the lock."""
+        _sf = self._soundfile_module
+        spliced = None
+        if self._layout is not None:
+            spliced = SplicedFile.with_info_frame(self._path, self._layout)
+        try:
+            sndfile = _sf.SoundFile(
+                spliced if spliced is not None else str(self._path), mode="r"
+            )
+        except BaseException:
+            if spliced is not None:
+                spliced.close()
+            raise
+        if self._identity_of(sndfile) != self._identity:
+            sndfile.close()
+            if spliced is not None:
+                spliced.close()
+            raise ValueError(f"{self._path} has changed since it was opened")
+        self._sf, self._spliced = sndfile, spliced
+
+    def _close_file(self) -> None:
+        """Close the open file, if any. Call with the lock."""
+        if self._sf is not None:
+            self._sf.close()
+            self._sf = None
+        if self._spliced is not None:
+            self._spliced.close()
+            self._spliced = None
+        _open_files.forget(self)
+
+    def _close_file_if_idle(self) -> bool:
+        """Close the file to make room, unless a read is under way.
+
+        Returns whether a file was closed.
+        """
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            was_open = self._sf is not None
+            self._close_file()
+            return was_open
+        finally:
+            self._lock.release()
 
     def _give_frame_count(self, _sf: Any) -> None:
         """Reopen an MP3 that stores no frame count with one added.
@@ -153,7 +289,7 @@ class SoundFileReader:
             spliced.close()
             return
         plain.close()
-        self._sf, self._spliced = sndfile, spliced
+        self._sf, self._spliced, self._layout = sndfile, spliced, layout
 
     def _decodable_length(self) -> int:
         """Number of frames that can really be read.
@@ -202,29 +338,28 @@ class SoundFileReader:
     def read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
         """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
         with self._lock:  # one place in the file for all who read from it
-            if self._sf is None:
+            if self._closed:
                 raise ValueError(f"{self._path} is closed")
+            if self._sf is None:
+                self._open()
             self._sf.seek(start)
             arr = self._sf.read(
                 frames=stop - start, dtype=self._dtype_str, always_2d=True
             )
+            _open_files.used(self)
         if arr.shape[0] != stop - start:
             raise EOFError(f"could not read frames [{start}, {stop}) from {self._path}")
         return arr if channels is None else arr[:, channels]
 
     def close(self) -> None:
-        """Close the file; safe to call more than once and from any thread.
+        """Close the file for good; safe to call more than once, from any thread.
 
         A read in progress in another thread finishes first. Reads after
         closing raise :class:`ValueError`.
         """
         with self._lock:
-            if self._sf is not None:
-                self._sf.close()
-                self._sf = None
-            if self._spliced is not None:
-                self._spliced.close()
-                self._spliced = None
+            self._closed = True
+            self._close_file()
 
     def __enter__(self) -> SoundFileReader:
         return self

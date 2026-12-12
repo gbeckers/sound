@@ -116,7 +116,10 @@ class AudioFile(Sound):
         and ``"float64"`` integer samples are scaled so that full scale is
         [-1, 1], and floating point samples are returned as stored, which can
         be beyond that; ``"int16"`` and ``"int32"`` use the full integer
-        range, and cut off what is beyond it; ``"native"`` returns samples as
+        range. Floating point samples read as integers are rounded to the
+        nearest integer, cut off beyond full scale, and NaN becomes 0, so
+        read floating point recordings as ``"float32"`` or ``"native"`` to
+        keep what is beyond full scale. ``"native"`` returns samples as
         stored (24-bit PCM sign-extended into int32).
     samplerate :
         Overrides the rate in the file header, e.g. with a measured value.

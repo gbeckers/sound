@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 from conftest import ramp
 
-from sound import AudioFile, ChannelStackSound, Extent, SegmentedSound
+from sound import (
+    AudioFile,
+    ChannelStackSound,
+    Extent,
+    SegmentedSound,
+    get_read_threads,
+)
 from sound.__main__ import main
 from sound._benchmark import (
     Benchmark,
@@ -24,16 +30,18 @@ class CountingSound(SegmentedSound):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.reads: list[tuple[int, int]] = []
+        self.settings: list[tuple[int, int]] = []
 
     def _read(self, start, stop, channels):
         self.reads.append((start, stop))
+        self.settings.append(get_read_threads())
         return super()._read(start, stop, channels)
 
 
 @pytest.fixture
 def long_wav(make_wav):
-    """20 s of int16 stereo at 1000 Hz."""
-    return make_wav("long.wav", ramp(20000, 2), 1000)
+    """100 s of int16 stereo at 1000 Hz."""
+    return make_wav("long.wav", ramp(100_000, 2), 1000)
 
 
 # --- choosing parts --------------------------------------------------------
@@ -71,13 +79,15 @@ def test_reads_are_of_separate_parts_and_skip_gaps(make_wav):
     a = AudioFile(make_wav("a.wav", ramp(3000, 1), 100), dtype="native")
     b = AudioFile(make_wav("b.wav", ramp(3000, 1), 100), dtype="native")
     snd = CountingSound([a, b], [0, 5000])  # no fill: a read in the gap raises
-    bench = Benchmark(snd, [1, 3], repeats=3, gap_seconds=1, seed=1)
+    bench = Benchmark(snd, [1, 3], repeats=3, gap_seconds=1, seed=1, threads=[2])
     timings = list(bench.run())
-    assert [(t.seconds, t.nframes, len(t.times)) for t in timings] == [
-        (1, 100, 3),
-        (3, 300, 3),
+    assert [(t.method, t.seconds, t.nframes, len(t.times)) for t in timings] == [
+        ("serial", 1, 100, 3),
+        ("2 threads", 1, 100, 3),
+        ("serial", 3, 300, 3),
+        ("2 threads", 3, 300, 3),
     ]
-    assert len(snd.reads) == 6
+    assert len(snd.reads) == 12
     reads = sorted(snd.reads)
     for (_, stop), (start, _) in itertools.pairwise(reads):
         assert stop + 100 <= start  # one second apart at least
@@ -85,10 +95,25 @@ def test_reads_are_of_separate_parts_and_skip_gaps(make_wav):
 
 def test_warm_reads_repeat_one_part_after_reading_it_first(long_wav):
     snd = CountingSound([AudioFile(long_wav)])
-    bench = Benchmark(snd, [2], repeats=4, warm=True, seed=3)
-    (timing,) = bench.run()
-    assert len(timing.times) == 4
-    assert len(snd.reads) == 5 and len(set(snd.reads)) == 1
+    bench = Benchmark(snd, [2], repeats=4, warm=True, seed=3, threads=[2])
+    serial, pipelined = bench.run()
+    assert len(serial.times) == len(pipelined.times) == 4
+    assert len(snd.reads) == 9 and len(set(snd.reads)) == 1
+
+
+def test_each_method_reads_with_its_settings_and_they_are_restored(long_wav):
+    before = get_read_threads()
+    snd = CountingSound([AudioFile(long_wav)])
+    bench = Benchmark(snd, [1], repeats=2, seed=0, threads=[3, 5], chunk_bytes=999)
+    list(bench.run())
+    assert snd.settings == [(1, 999), (3, 999), (5, 999)] * 2
+    assert get_read_threads() == before
+
+
+def test_one_cpu_compares_nothing(long_wav, monkeypatch):
+    monkeypatch.setattr("sound._benchmark.default_threads", lambda: 1)
+    monkeypatch.setattr("sound._benchmark.get_read_threads", lambda: (1, 1 << 20))
+    assert list(Benchmark(AudioFile(long_wav), [1]).method_threads) == ["serial"]
 
 
 def test_the_seed_fixes_the_parts(long_wav):
@@ -104,8 +129,8 @@ def test_the_seed_fixes_the_parts(long_wav):
 def test_a_recording_too_short_is_refused_before_reading(long_wav):
     snd = CountingSound([AudioFile(long_wav)])
     with pytest.raises(ValueError, match="too short"):
-        Benchmark(snd, [10], repeats=2, gap_seconds=1)
-    Benchmark(snd, [10], repeats=2, warm=True)  # warm needs only one part
+        Benchmark(snd, [40], repeats=2, gap_seconds=1)
+    Benchmark(snd, [40], repeats=2, warm=True)  # warm needs only one part
     assert snd.reads == []
 
 
@@ -120,7 +145,8 @@ def test_reads_larger_than_the_limit_are_refused(long_wav):
     ("kwargs", "message"),
     [
         ({"repeats": 0}, "repeats"),
-        ({"methods": ["turbo"]}, "unknown methods"),
+        ({"threads": [1]}, "at least 2"),
+        ({"chunk_bytes": 0}, "chunk_bytes"),
         ({"seconds": [0.0001]}, "shorter than one frame"),
     ],
 )
@@ -161,12 +187,15 @@ def test_timing_rate_uses_stored_bytes_when_known():
 def test_command_prints_a_row_per_length_and_writes_nothing(long_wav, capsys):
     before = sorted(long_wav.parent.iterdir())
     args = ["benchmark", str(long_wav), "--seconds", "0.5", "1", "--repeats", "2"]
-    assert main([*args, "--seed", "4"]) == 0
+    assert main([*args, "--seed", "4", "--threads", "2", "3", "--chunk-kib", "4"]) == 0
     out = capsys.readouterr().out
     assert str(long_wav) in out and "seed 4" in out
     assert "PCM_16" in out and "read as float32" in out
-    rows = [line for line in out.splitlines() if "serial" in line]
-    assert len(rows) == 2 and "0.5 s" in rows[0] and " 1 s" in rows[1]
+    words = " ".join(out.split())
+    assert "chunks of 4 KiB decoded by 2, 3 threads" in words
+    rows = [line for line in out.splitlines() if " s  " in line and "MB" in line]
+    assert [r.split()[4] for r in rows] == ["serial", "2", "3"] * 2
+    assert "0.5 s" in rows[0] and " 1 s" in rows[3]
     assert sorted(long_wav.parent.iterdir()) == before
 
 

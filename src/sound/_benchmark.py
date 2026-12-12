@@ -31,20 +31,14 @@ import secrets
 import sys
 import textwrap
 import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from ._sound import Extent, Sound
-
-#: Reading methods to compare, by name: each makes a context in which
-#: ``read_frames`` reads that way. Only the library's current way exists now.
-METHODS: dict[str, Callable[[], AbstractContextManager[object]]] = {
-    "serial": nullcontext,
-}
+from .audiofile._pipeline import default_threads, get_read_threads, read_threads
 
 DEFAULT_SECONDS = (10.0, 60.0, 600.0)
 DEFAULT_REPEATS = 5
@@ -102,15 +96,21 @@ class Benchmark:
         Seed for the random place where the parts start; ``None`` picks one.
     gap_seconds :
         Distance between parts in cold runs.
-    methods :
-        Names from :data:`METHODS`; all by default.
+    threads :
+        Numbers of decoding threads to compare with serial reading, each at
+        least 2. By default the number in effect, or if that is 1 the
+        default number (see :func:`sound.set_read_threads`). Pipelining
+        applies to uncompressed WAVE; other files read the same way in every
+        method.
+    chunk_bytes :
+        Chunk size for the pipelined reads; by default the one in effect.
 
     Raises
     ------
     ValueError
         A length or repeat count below 1 frame or 1, a read larger than
-        ``max_output_bytes``, an unknown method, or a recording too short to
-        hold every part.
+        ``max_output_bytes``, a thread count below 2, a chunk size below 1,
+        or a recording too short to hold every part.
     """
 
     def __init__(
@@ -123,14 +123,23 @@ class Benchmark:
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
         seed: int | None = None,
         gap_seconds: float = DEFAULT_GAP_SECONDS,
-        methods: Sequence[str] | None = None,
+        threads: Sequence[int] | None = None,
+        chunk_bytes: int | None = None,
     ) -> None:
         if repeats < 1:
             raise ValueError(f"repeats must be at least 1; got {repeats}")
-        methods = tuple(METHODS) if methods is None else tuple(methods)
-        unknown = [m for m in methods if m not in METHODS]
-        if unknown or not methods:
-            raise ValueError(f"unknown methods {unknown}; choose from {list(METHODS)}")
+        current_threads, current_chunk = get_read_threads()
+        if threads is None:
+            n = current_threads if current_threads > 1 else default_threads()
+            threads = [n] if n > 1 else []  # one CPU: serial only
+        if any(t < 2 for t in threads):
+            raise ValueError(f"thread counts must be at least 2; got {list(threads)}")
+        self.chunk_bytes = current_chunk if chunk_bytes is None else chunk_bytes
+        if self.chunk_bytes < 1:
+            raise ValueError(f"chunk_bytes must be at least 1; got {chunk_bytes}")
+        #: Thread count of each method by name; 1 is serial.
+        self.method_threads = {"serial": 1} | {f"{t} threads": t for t in threads}
+        methods = tuple(self.method_threads)
         framebytes = sound.nchannels * sound.dtype.itemsize
         lengths = []
         for s in seconds:
@@ -209,6 +218,16 @@ class Benchmark:
                 f"from a random place (seed {self.seed}); {dropped}. A cache on a "
                 f"network server is not affected by this."
             )
+        if len(self.method_threads) > 1:
+            lines.append(
+                f"  methods: serial, and pipelined in chunks of "
+                f"{_binary_size(self.chunk_bytes)} decoded by "
+                + ", ".join(f"{t}" for t in list(self.method_threads.values())[1:])
+                + " threads. Pipelining applies to uncompressed WAVE only, and"
+                f" to reads of at least two chunks ({_binary_size(2 * self.chunk_bytes)}"
+                " in the file) that need decoding; other reads, such as float32"
+                " read as float32, are the same in every method."
+            )
         lines.append(
             f"  {platform.platform()}, Python {platform.python_version()}, "
             f"NumPy {np.__version__}, {os.cpu_count()} CPUs; "
@@ -232,7 +251,7 @@ class Benchmark:
             if self.warm:  # every read of this length is of the same part
                 self.sound.read_frames(reads[0][1], n)
             for method, start in reads:
-                with METHODS[method]():
+                with read_threads(self.method_threads[method], self.chunk_bytes):
                     if not self.warm and self.can_drop_cache:
                         drop_cached(self.paths)
                     t = time.perf_counter()
@@ -271,6 +290,14 @@ class Benchmark:
             f"  {t.seconds:>6g} s  {stored:>10}  {t.method:<10}  "
             f"{_ms(t.median):>7} ms  {span:>14} ms  {t.rate:>6,.0f} {unit}"
         )
+
+
+def _binary_size(nbytes: int) -> str:
+    if nbytes >= 2**20:
+        return f"{nbytes / 2**20:g} MiB"
+    if nbytes >= 2**10:
+        return f"{nbytes / 2**10:g} KiB"
+    return f"{nbytes} bytes"
 
 
 def _mb(nbytes: float) -> str:
@@ -411,6 +438,8 @@ def run_cli(
     max_output_mb: float,
     seed: int | None,
     dtype: str,
+    threads: Sequence[int] | None = None,
+    chunk_kib: float | None = None,
 ) -> int:
     """``python -m sound benchmark``: print the header, then rows as they come."""
     from ._sidecar import open_sound
@@ -429,6 +458,8 @@ def run_cli(
                 warm=warm,
                 max_output_bytes=int(max_output_mb * 1e6),
                 seed=seed,
+                threads=threads,
+                chunk_bytes=None if chunk_kib is None else round(chunk_kib * 1024),
             )
         except ValueError as e:
             print(f"{path}: {e}", file=sys.stderr)

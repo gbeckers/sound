@@ -14,6 +14,7 @@ from typing import Protocol
 
 import numpy as np
 
+from . import _pipeline
 from ._waveformat import waveformatid
 from ._wavemetadatachunks import FmtChunk, FmtChunkWAVEFORMATEXTENSIBLE
 
@@ -82,7 +83,7 @@ def _convert_native_dtype(
     float outputs lie in [-1, 1]; int outputs occupy the high bits
     of the target type. The one deliberate difference: float samples read
     as integers are scaled to the full integer range here, where libsndfile
-    by default truncates them to -1, 0 or 1.
+    by default truncates them to -1, 0 or 1 (see :func:`_float_to_int`).
     """
     src = arr.dtype
     target = np.dtype(target)
@@ -107,7 +108,7 @@ def _convert_native_dtype(
             shift = 8 if is_int24 else 16
             return (arr >> shift).astype(np.int16)
         if src == np.float32 or src == np.float64:
-            return np.clip(arr * 32767.0, -32768, 32767).astype(np.int16)
+            return _float_to_int(arr, np.dtype(np.int16))
         return arr.astype(np.int16)
     if target == np.int32:
         if src == np.uint8:
@@ -119,8 +120,33 @@ def _convert_native_dtype(
             # convention) so the int32 range matches what soundfile would give.
             return (arr << 8).astype(np.int32)
         if src == np.float32 or src == np.float64:
-            return np.clip(arr * 2147483647.0, -2147483648, 2147483647).astype(np.int32)
+            return _float_to_int(arr, np.dtype(np.int32))
     raise ValueError(f"unsupported conversion: {src} -> {target}")
+
+
+def _float_to_int(arr: np.ndarray, target: np.dtype) -> np.ndarray:
+    """Scale float samples to the full range of ``target`` (int16 or int32).
+
+    Full scale (1.0) becomes the largest integer, ``2**15 - 1`` or
+    ``2**31 - 1``, and each sample is rounded to the nearest integer, ties
+    to even. Values beyond full scale, which floating point recordings can
+    hold, are cut off at the ends of the range; NaN becomes 0.
+
+    The arithmetic is done in the dtype of ``arr``. float32 cannot hold
+    ``2**31 - 1``: its largest value below ``2**31`` is ``2**31 - 128``, so
+    that is where float32 samples read as int32 are cut off. The 24 bits
+    of precision of float32 do not reach the steps that this loses.
+    """
+    info = np.iinfo(target)
+    floattype = arr.dtype.type
+    top = floattype(info.max)
+    if int(top) > info.max:  # rounded up past the range: step back one
+        top = np.nextafter(top, floattype(0))
+    scaled = arr * floattype(info.max)
+    np.copyto(scaled, 0, where=np.isnan(scaled))  # infinities are cut off below
+    np.rint(scaled, out=scaled)
+    np.clip(scaled, floattype(info.min), top, out=scaled)
+    return scaled.astype(target)
 
 
 # Microsoft KSDATAFORMAT subtype GUIDs for WAVE_FORMAT_EXTENSIBLE
@@ -250,6 +276,11 @@ class NativePCMReader:
             else np.dtype(self._sampledtype.newbyteorder("="))
         )
         self._encoding = _native_encodingstring(self._sampledtype, is_int24)
+        # Samples that are returned as stored need no decoding to speak of;
+        # pipelining such reads did not make them faster in measurements.
+        self._nothing_to_decode = not is_int24 and self._dtype == np.dtype(
+            self._sampledtype.newbyteorder("=")
+        )
 
     @property
     def samplerate(self) -> int:
@@ -300,15 +331,51 @@ class NativePCMReader:
         return raw
 
     def read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
-        """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
-        raw = self._read_bytes(
-            self._offset + start * self._framesize, (stop - start) * self._framesize
+        """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array.
+
+        A large read from a file that needs decoding (24-bit samples, or a
+        dtype other than the stored one) is pipelined: read in chunks in this
+        thread and decoded in a pool of threads (see
+        :func:`sound.set_read_threads`). The result is the same either way.
+        """
+        nframes = stop - start
+        position = self._offset + start * self._framesize
+        source = self._source
+        nbytes = nframes * self._framesize
+        if (
+            isinstance(source, bytes)
+            or self._nothing_to_decode
+            or (pipeline := _pipeline.plan(nbytes)) is None
+        ):
+            return self._decode(self._read_bytes(position, nbytes), nframes, channels)
+        pool, threads, chunk_bytes = pipeline
+        width = self._nchannels if channels is None else len(channels)
+        out = np.empty((nframes, width), dtype=self._dtype)
+        _pipeline.pipelined_read(
+            source,
+            position,
+            nframes,
+            self._framesize,
+            out,
+            lambda raw, n: self._decode(raw, n, channels),
+            pool,
+            threads,
+            chunk_bytes,
         )
+        return out
+
+    def _decode(
+        self, raw: np.ndarray, nframes: int, channels: list[int] | None
+    ) -> np.ndarray:
+        """Turn ``nframes`` frames of raw bytes into samples of ``dtype``.
+
+        May return a view of ``raw``.
+        """
         if self._is_int24:
             samples = _int24_to_int32(raw)
         else:
             samples = raw.view(self._sampledtype)
-        frames = samples.reshape(stop - start, self._nchannels)
+        frames = samples.reshape(nframes, self._nchannels)
         if channels is not None:
             frames = frames[:, channels]
         frames = frames.astype(frames.dtype.newbyteorder("="), copy=False)

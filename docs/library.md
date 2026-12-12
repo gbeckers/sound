@@ -169,7 +169,25 @@ which is what a spectrogram of a long recording needs.
 Several threads may read from the same open recording at the same time, for
 example a player and a program that computes something. Uncompressed WAVE
 files are opened anew for each read, and other formats are read one thread at
-a time.
+a time. A recording may consist of thousands of files of any format: at most
+64 files that are not uncompressed WAVE are kept open at once, the ones used
+most recently.
+
+Large reads of uncompressed WAVE files that need decoding, such as 16- and
+24-bit files read as float, are decoded by several threads at once, which
+makes them faster: on a fast disk, reading ten minutes of 24-bit stereo
+took about 2.5 times less time in our measurements. The values read are the
+same either way. If you already read in several processes or threads of your
+own, you may want each to use one CPU:
+
+```python
+import sound
+sound.set_read_threads(1)        # read serially
+sound.set_read_threads()         # back to the default
+```
+
+or set the environment variable `SOUND_READ_THREADS=1` before starting
+Python, which also reaches worker processes.
 
 How fast a recording reads depends on where it is stored (an internal SSD, a
 USB disk, a network drive) and on its encoding. To find out for your own
@@ -179,7 +197,8 @@ recording:
 python -m sound benchmark night.sound.yaml --seconds 10 60 600
 ```
 
-This times reads of those lengths and prints the median, the range and the
+This times reads of those lengths, serially and with the threads in use (or
+the numbers given with `--threads`), and prints the median, the range and the
 rate in megabytes per second. Every read is of a part of the recording that
 the run has not read before, and on Linux the computer's file cache is emptied
 for its files before each read, so the times show the storage rather than

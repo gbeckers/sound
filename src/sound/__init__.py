@@ -50,7 +50,13 @@ from ._sidecar import (
     write_sidecar,
 )
 from ._sound import Channel, Extent, Sound
-from .audiofile import AudioFile, AudioMetadata, UnreadableAudioError
+from .audiofile import (
+    AudioFile,
+    AudioMetadata,
+    UnreadableAudioError,
+    get_read_threads,
+    set_read_threads,
+)
 
 try:
     __version__ = version("sound")
@@ -91,6 +97,7 @@ __all__ = [
     "format_duration",
     "format_info",
     "format_rate",
+    "get_read_threads",
     "load_sidecar",
     "new_annotation_id",
     "open_sound",
@@ -100,6 +107,7 @@ __all__ = [
     "read_raven_selections",
     "relative_file_name",
     "save_sidecar",
+    "set_read_threads",
     "sound_from_sidecar",
     "strict_yaml_loader",
     "write_annotations",
