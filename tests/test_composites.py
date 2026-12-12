@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+import soundfile as sf
 from conftest import bext_chunk, ramp
 
 from sound import AudioFile, Channel, ChannelStackSound, Extent, SegmentedSound
@@ -197,3 +198,34 @@ def test_nested_composition(files):
     expected = np.concatenate([ramp(150), ramp(150, 1, 1000)], axis=1)
     np.testing.assert_array_equal(snd.read_frames(), expected)
     np.testing.assert_array_equal(snd.read_frames(90, 20, 1), expected[90:110, 1])
+
+
+# --- SegmentedSound, one child used more than once --------------------------
+
+
+@pytest.mark.parametrize("suffix", [".wav", ".flac"])  # native and libsndfile
+def test_child_may_appear_more_than_once(tmp_path, suffix):
+    """A stimulus series: two sounds repeated in some order, with pauses."""
+    standard_data, oddball_data = ramp(30, 1, 0), ramp(20, 1, 1000)
+    sf.write(str(tmp_path / f"s{suffix}"), standard_data, 48000, subtype="PCM_16")
+    sf.write(str(tmp_path / f"o{suffix}"), oddball_data, 48000, subtype="PCM_16")
+    standard = AudioFile(tmp_path / f"s{suffix}", dtype="native")
+    oddball = AudioFile(tmp_path / f"o{suffix}", dtype="native")
+    order = [standard, standard, oddball, standard, oddball]
+    offsets = [0, 40, 80, 110, 150]
+    snd = SegmentedSound(order, offsets, fill=0)
+
+    expected = np.zeros((170, 1), dtype=np.int16)
+    for child, offset in zip(order, offsets, strict=True):
+        data = standard_data if child is standard else oddball_data
+        expected[offset : offset + len(data)] = data
+    assert snd.nframes == 170
+    np.testing.assert_array_equal(snd.read_frames(), expected)
+    np.testing.assert_array_equal(snd.read_frames(25, 100), expected[25:125])
+
+    snd.close()  # closes each repeated child more than once
+    snd.close()
+    if suffix == ".flac":  # the native reader holds no handle between reads
+        for child in (standard, oddball):
+            with pytest.raises(ValueError, match="closed"):
+                child.read_frames(0, 1)

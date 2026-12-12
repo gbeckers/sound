@@ -66,12 +66,13 @@ class SoundFileReader:
             import soundfile as _sf
         except ImportError as e:
             raise ImportError(_INSTALL_MSG) from e
+        # First, so that close(), also from __del__, works when this fails.
+        self._lock = threading.Lock()
         self._path = Path(path)
         self._spliced: SplicedFile | None = None
         self._sf: Any = _sf.SoundFile(str(self._path), mode="r")
         if self._sf.subtype == "MPEG_LAYER_III":
             self._give_frame_count(_sf)
-        self._lock = threading.Lock()
         self._nframes = self._decodable_length()
         self._nchannels = self._sf.channels
         self._samplerate = self._sf.samplerate
@@ -200,9 +201,9 @@ class SoundFileReader:
 
     def read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
         """Return frames ``[start, stop)`` as an owned ``(stop - start, n)`` array."""
-        if self._sf is None:
-            raise ValueError(f"{self._path} is closed")
         with self._lock:  # one place in the file for all who read from it
+            if self._sf is None:
+                raise ValueError(f"{self._path} is closed")
             self._sf.seek(start)
             arr = self._sf.read(
                 frames=stop - start, dtype=self._dtype_str, always_2d=True
@@ -212,12 +213,18 @@ class SoundFileReader:
         return arr if channels is None else arr[:, channels]
 
     def close(self) -> None:
-        if self._sf is not None:
-            self._sf.close()
-            self._sf = None
-        if self._spliced is not None:
-            self._spliced.close()
-            self._spliced = None
+        """Close the file; safe to call more than once and from any thread.
+
+        A read in progress in another thread finishes first. Reads after
+        closing raise :class:`ValueError`.
+        """
+        with self._lock:
+            if self._sf is not None:
+                self._sf.close()
+                self._sf = None
+            if self._spliced is not None:
+                self._spliced.close()
+                self._spliced = None
 
     def __enter__(self) -> SoundFileReader:
         return self

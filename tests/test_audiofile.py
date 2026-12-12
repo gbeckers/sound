@@ -1,5 +1,6 @@
 """AudioFile: decoding, embedded metadata, overrides."""
 
+import threading
 import warnings
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -193,6 +194,61 @@ def test_flac_goes_through_libsndfile(tmp_path):
         np.testing.assert_array_equal(af.read_frames(), data)
         np.testing.assert_array_equal(af.read_frames(50, 10, 1), data[50:60, 1])
         assert af.read_strided_frames(0, 16, 8).shape == (24, 16, 2)
+
+
+def test_libsndfile_reads_from_many_threads(tmp_path):
+    """Concurrent reads of one file each get their own frames.
+
+    The reader shares one libsndfile handle and seeks before every read, so
+    without its lock reads could return frames from another thread's
+    position, or fail inside libsndfile. Passing does not prove the lock
+    works: a race may also just not happen during the test.
+    """
+    data = ramp(20000, 2)
+    path = tmp_path / "a.flac"
+    sf.write(str(path), data, 44100, subtype="PCM_16")
+    starts = [(i * 997) % 19000 for i in range(400)]
+    wrong = []
+    with AudioFile(path, dtype="native") as af:
+
+        def read(start):
+            try:
+                ok = np.array_equal(
+                    af.read_frames(start, 1000), data[start : start + 1000]
+                )
+            except Exception as e:  # an exception in a thread would go unseen
+                ok = False
+                wrong.append((start, repr(e)))
+            if not ok:
+                wrong.append(start)
+
+        threads = [
+            threading.Thread(target=lambda part=starts[k::8]: [read(s) for s in part])
+            for k in range(8)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    assert wrong == []
+
+
+def test_libsndfile_close_waits_for_a_read_in_progress(tmp_path):
+    path = tmp_path / "a.flac"
+    sf.write(str(path), ramp(200, 1), 44100, subtype="PCM_16")
+    af = AudioFile(path, dtype="native")
+    reader = af._reader
+    with reader._lock:  # stand in for a read that is under way
+        closer = threading.Thread(target=af.close)
+        closer.start()
+        closer.join(timeout=0.2)
+        assert closer.is_alive(), "close() did not wait for the read"
+        assert reader._sf is not None
+    closer.join(timeout=5)
+    assert not closer.is_alive() and reader._sf is None
+    with pytest.raises(ValueError, match="is closed"):
+        af.read_frames(0, 10)
+    af.close()  # closing again is harmless
 
 
 def headerless_mp3(path, signal, *, tagsize=0, **encoding):
