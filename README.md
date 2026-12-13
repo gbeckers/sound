@@ -134,7 +134,8 @@ on the installed backend. Audio export writes WAVE files.
 - [Installing](docs/installing.md)
 - [Reading recordings in Python](docs/library.md)
 - [How audio files are read](docs/reading-files.md)
-- [Library design and sidecar format](docs/design.md)
+- [Sound sidecar file format](docs/sidecar-format.md)
+- [Library design](docs/design.md)
 - [API reference](docs/api.md)
 
 The documentation can also be built as a website with Sphinx; see the

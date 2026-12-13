@@ -49,8 +49,8 @@ return physical quantities on request.
 - [How audio files are read](reading-files.md): native WAVE reading, fallback
   formats, and limitations of MP3 timing.
 - [API reference](api.md): classes, functions, arguments, and exceptions.
-- [Library design](design.md): numerical conventions, sidecar schema, and
-  implementation decisions.
+- [Sound sidecar file format](sidecar-format.md) defines the fields and their interpretation.
+- [Library design](design.md) explains numerical conventions and implementation decisions.
 
 `sound` provides recording access for Python programs and notebooks rather
 than signal analysis. For graphical browsing and sidecar editing, see
@@ -69,6 +69,7 @@ library
 :maxdepth: 2
 
 api
+sidecar-format
 reading-files
 ```
 

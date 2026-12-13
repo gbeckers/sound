@@ -95,6 +95,8 @@ description.
 
 ## Sidecars
 
+See the [Sound sidecar file format](sidecar-format.md) for the version 1 specification.
+
 ```{eval-rst}
 .. autoclass:: sound.Sidecar
    :members:

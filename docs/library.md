@@ -107,6 +107,11 @@ updated = replace(sidecar, usermetadata=data["usermetadata"])
 save_sidecar(updated, "night.sound.yaml")
 ```
 
+If the existing file is invalid or uses an unsupported format version,
+`save_sidecar` raises `ValueError` and leaves it untouched. Use
+`dump_sidecar` only when you intend to replace the entire file and discard
+its comments.
+
 `AudioFile.embedded_metadata` remains cached. Its `location` and provenance
 `sources` mappings are immutable.
 
@@ -587,9 +592,9 @@ omits any information that only the sidecar could store.
   coverage remains unchanged. Exporting fills creates stored WAVE samples;
   reopening that output reports full coverage and does not retain a gap mask.
 
-The format of sidecars is described in
-[the design document](design.md#sidecars); {func}`~sound.load_sidecar` and
-{func}`~sound.write_sidecar` read and write them from Python.
+See the [Sound sidecar file format](sidecar-format.md) for all fields and
+examples. Use {func}`~sound.load_sidecar` and {func}`~sound.write_sidecar` to
+read and write descriptions from Python.
 
 All classes and functions are listed in the [reference](api.md).
 

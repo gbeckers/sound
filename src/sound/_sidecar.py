@@ -6,60 +6,8 @@ start time, channel descriptions and descriptive metadata. By convention it is
 named ``<stem>.sound.yaml`` and lives next to the audio; paths in it are
 relative to its own directory.
 
-Schema (version 1)::
-
-    sound: 1                      # schema version, required
-
-    segments:                     # required, at least one, in time order
-      - [day1_001_A.wav, day1_001_B.wav]    # two files, channels stacked
-      - [day1_002_A.wav, day1_002_B.wav]    # no start: abuts the previous one
-      - files: [day2_001_A.wav, day2_001_B.wav]
-        start: 2025-05-04T04:10:00+02:00    # explicit start: a gap may precede
-
-    timing: contiguous            # contiguous (default) | embedded
-    fill: 0                       # value for gap frames; omit: gap reads raise
-
-    samplerate: 47998.7           # Hz; replaces the rate in the file headers
-    start: 2025-05-03T04:12:10.250+02:00    # time of frame 0
-    timezone: Europe/Amsterdam    # applied to timestamps without an offset;
-                                  # or a fixed offset such as "+01:00"
-    channels:                     # one entry per channel
-      - name: left
-        scale: 0.0012             # normalized sample × scale = value in unit
-        unit: Pa
-      - right                     # just a name
-
-    metadata:                     # known keys only
-      recordist: ...
-      description: ...
-      location: {description: ..., latitude: ..., longitude: ..., elevation: ...}
-      recorder: ...
-      microphones: [...]
-      technique: ...
-      notes: ...
-      copyright: ...
-    usermetadata:                 # free-form, never validated
-      anything: goes
-
-A segment is one or more simultaneous files whose channels are stacked. It is
-written as a file name, a list of file names, or a mapping with ``files`` and
-an optional ``start``. Where a segment sits on the timeline is decided by the
-first of these that applies:
-
-1. its own ``start``;
-2. with ``timing: embedded``, the timestamp embedded in its first file;
-3. otherwise it directly follows the previous segment.
-
-Top-level ``start`` is the start of the first segment. A ``start`` is an ISO
-8601 date and time; without an offset it is in ``timezone``. A date alone,
-without a time of day, is refused.
-
-``timezone`` is an IANA name, whose clock follows that zone's changes for
-daylight saving time, or a fixed offset from UTC written ``±HH:MM``, east
-positive (``"+01:00"`` is UTC+1; note that ``Etc/GMT-1`` means the same).
-A fixed offset suits a recorder that keeps its clock unchanged all year. Quote
-it: some YAML readers take an unquoted ``+10:00`` for the number 600. Unknown keys raise, so a typo such as
-``samplerates`` is not silently ignored.
+See the Sound sidecar file format specification (docs/sidecar-format.md)
+for the versioned schema and its interpretation.
 """
 
 from __future__ import annotations
@@ -206,6 +154,8 @@ class Segment:
 def _parse_channel(i: int, item: Any) -> Channel:
     where = f"channels[{i}]"
     if isinstance(item, str):
+        if not item:
+            raise ValueError(f"`{where}` needs a `name`")
         return Channel(item)
     if not isinstance(item, Mapping):
         raise ValueError(f"`{where}` must be a name or a mapping; got {item!r}")
@@ -294,6 +244,11 @@ class Sidecar:
         metadata = _check_types(
             "metadata", object.__getattribute__(self, "metadata"), _METADATA_TYPES
         )
+        microphones = metadata.get("microphones", ())
+        if isinstance(microphones, str) or not all(
+            isinstance(m, str) for m in microphones
+        ):
+            raise ValueError("`metadata.microphones` must be a list of strings")
         if "location" in metadata:
             _check_types("metadata.location", metadata["location"], _LOCATION_TYPES)
         usermetadata = object.__getattribute__(self, "usermetadata")
@@ -322,7 +277,7 @@ class Sidecar:
         for key in ("sound", "segments"):
             if key not in data:
                 raise ValueError(f"sidecar is missing the required key `{key}`")
-        if data["sound"] != SCHEMA_VERSION:
+        if type(data["sound"]) is not int or data["sound"] != SCHEMA_VERSION:
             raise ValueError(
                 f"unsupported sidecar version: {data['sound']!r}. This version "
                 f"of `sound` reads version {SCHEMA_VERSION}."
@@ -356,8 +311,8 @@ class Sidecar:
             start=None if start is None else _parse_datetime("start", start),
             timezone=timezone,
             channels=channels,
-            metadata=data.get("metadata") or {},
-            usermetadata=data.get("usermetadata") or {},
+            metadata=data.get("metadata", {}),
+            usermetadata=data.get("usermetadata", {}),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -399,21 +354,54 @@ class Sidecar:
 # ---------------------------------------------------------------------------
 
 
+_FLOAT = re.compile(
+    r"""^(?:[-+]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+(?=[eE]))(?:[eE][-+]?[0-9]+)?
+        |[-+]?\.(?:inf|Inf|INF)
+        |\.(?:nan|NaN|NAN))$""",
+    re.VERBOSE,
+)
+
+
 def strict_yaml_loader() -> Any:
     """A YAML loader without the implicit conversions that corrupt sidecars.
 
     PyYAML follows YAML 1.1, which turns ``14:12:10`` into the integer 51130,
     ``no`` into ``False`` and ``007`` into 7, and builds datetimes itself.
-    Here only plain decimal numbers, ``true``/``false`` and ``null`` are
-    converted; everything else stays text, and timestamps are parsed by
-    :class:`Sidecar`.
+    Sidecars use decimal numbers, special floats, booleans and nulls.
+    Timestamps remain text until parsed by :class:`Sidecar`. Keys must be
+    unique strings. Anchors, aliases, merges and explicit tags are rejected.
     """
 
     class StrictLoader(yaml.SafeLoader):
-        pass
+        def compose_node(self, parent, index):
+            event = self.peek_event()
+            if isinstance(event, yaml.AliasEvent) or event.anchor is not None:
+                raise yaml.YAMLError(
+                    f"anchors and aliases are forbidden {event.start_mark}"
+                )
+            if event.tag is not None:
+                raise yaml.YAMLError(f"explicit tags are forbidden {event.start_mark}")
+            return super().compose_node(parent, index)
+
+        def construct_mapping(self, node, deep=False):
+            # Do not let SafeLoader flatten merge keys or overwrite duplicates.
+            result = {}
+            for key_node, value_node in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    raise yaml.YAMLError(
+                        f"merge keys are forbidden {key_node.start_mark}"
+                    )
+                key = self.construct_object(key_node, deep=deep)
+                if not isinstance(key, str):
+                    raise yaml.YAMLError(f"expected a string key {key_node.start_mark}")
+                if key in result:
+                    raise yaml.YAMLError(f"duplicate key {key!r} {key_node.start_mark}")
+                result[key] = self.construct_object(value_node, deep=deep)
+            return result
 
     replaced = {
-        f"tag:yaml.org,2002:{name}" for name in ("timestamp", "int", "float", "bool")
+        f"tag:yaml.org,2002:{name}"
+        for name in ("timestamp", "int", "float", "bool", "value")
     }
     StrictLoader.yaml_implicit_resolvers = {
         first: [(tag, regexp) for tag, regexp in resolvers if tag not in replaced]
@@ -431,12 +419,7 @@ def strict_yaml_loader() -> Any:
     )
     StrictLoader.add_implicit_resolver(
         "tag:yaml.org,2002:float",
-        re.compile(
-            r"""^(?:[-+]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+(?=[eE]))(?:[eE][-+]?[0-9]+)?
-                |[-+]?\.(?:inf|Inf|INF)
-                |\.(?:nan|NaN|NAN))$""",
-            re.VERBOSE,
-        ),
+        _FLOAT,
         list("-+0123456789."),
     )
     return StrictLoader
@@ -456,7 +439,10 @@ def load_sidecar(path: str | Path) -> Sidecar:
     """
     path = Path(path)
     check_pending_save(path)
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"sidecar {path} must be UTF-8") from e
     check_pending_save(path)
     try:
         data = yaml.load(text, Loader=strict_yaml_loader())
@@ -470,10 +456,36 @@ def load_sidecar(path: str | Path) -> Sidecar:
         raise ValueError(f"sidecar {path}: {e}") from e
 
 
+class _SidecarDumper(yaml.SafeDumper):
+    def ignore_aliases(self, data):
+        # Shared lists in Python must become independent YAML sequences.
+        return True
+
+
+# Also quote strings like "1e3" that SafeDumper alone would emit unquoted.
+_SidecarDumper.add_implicit_resolver(
+    "tag:yaml.org,2002:float", _FLOAT, list("-+0123456789.")
+)
+
+
 def _sidecar_text(sidecar: Sidecar) -> str:
-    return yaml.safe_dump(
-        sidecar.to_dict(), sort_keys=False, default_flow_style=False, allow_unicode=True
+    text = yaml.dump(
+        sidecar.to_dict(),
+        Dumper=_SidecarDumper,
+        sort_keys=False,
+        default_flow_style=False,
+        allow_unicode=True,
     )
+    _validate_output(text)
+    return text
+
+
+def _validate_output(text: str) -> None:
+    """Check the serialized form before publishing, including user metadata."""
+    try:
+        Sidecar.from_dict(yaml.load(text, Loader=strict_yaml_loader()))
+    except yaml.YAMLError as e:
+        raise ValueError(f"cannot write sidecar: {e}") from e
 
 
 def _write_sidecar(sidecar: Sidecar, path: Path, *, overwrite: bool) -> None:
@@ -492,6 +504,21 @@ def dump_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     _write_sidecar(sidecar, Path(path), overwrite=True)
 
 
+def _same_yaml_value(old: Any, new: Any) -> bool:
+    """Keep scalar types distinct even inside collections (True == 1 == 1.0)."""
+    if type(old) is not type(new):
+        return False
+    if isinstance(old, Mapping):
+        return old.keys() == new.keys() and all(
+            _same_yaml_value(old[k], new[k]) for k in old
+        )
+    if isinstance(old, list):
+        return len(old) == len(new) and all(
+            _same_yaml_value(a, b) for a, b in zip(old, new, strict=True)
+        )
+    return old == new
+
+
 def _merge_into(document: MutableMapping, old: Mapping, new: Mapping) -> None:
     """Make ``document`` say ``new`` by changing only what differs from ``old``.
 
@@ -502,7 +529,7 @@ def _merge_into(document: MutableMapping, old: Mapping, new: Mapping) -> None:
     for key in [k for k in document if k not in new]:
         del document[key]
     for key, value in new.items():
-        if key in document and key in old and old[key] == value:
+        if key in document and key in old and _same_yaml_value(old[key], value):
             continue
         if (
             isinstance(value, Mapping)
@@ -523,6 +550,8 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
     needs the ``ruamel.yaml`` package (``pip install ruamel.yaml``); without
     it the file is rewritten from scratch, with a warning. A hidden writer
     lock is retained. An unfinished paired save must be recovered first.
+    Invalid or unsupported existing files raise ValueError. Use
+    :func:`dump_sidecar` for intentional replacement.
     """
     with destination_lock(path):
         check_pending_save(path)
@@ -530,12 +559,7 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
         if not path.exists():
             _write_text(path, _sidecar_text(sidecar))
             return
-        try:
-            old = load_sidecar(path).to_dict()
-        except ValueError:
-            # Not a sidecar we can read: nothing in it is worth preserving.
-            _write_text(path, _sidecar_text(sidecar))
-            return
+        old = load_sidecar(path).to_dict()
         try:
             from ruamel.yaml import YAML
         except ImportError:
@@ -555,7 +579,9 @@ def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
 
         stream = StringIO()
         yaml.dump(document, stream)
-        _write_text(path, stream.getvalue())
+        text = stream.getvalue()
+        _validate_output(text)
+        _write_text(path, text)
 
 
 def default_sidecar_path(segments: Sequence[Sequence[str | Path]]) -> Path:
@@ -776,8 +802,8 @@ def write_sidecar(
             if channels is None
             else tuple(Channel(c) if isinstance(c, str) else c for c in channels)
         ),
-        metadata=metadata or {},
-        usermetadata=usermetadata or {},
+        metadata={} if metadata is None else metadata,
+        usermetadata={} if usermetadata is None else usermetadata,
     )
     _write_sidecar(sidecar, path, overwrite=overwrite)
     return path

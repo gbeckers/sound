@@ -148,7 +148,7 @@ def test_atomic_sidecar_failure_preserves_original(
             def broken_dump(*args, **kwargs):
                 raise ValueError("injected serializer failure")
 
-            monkeypatch.setattr(_sidecar.yaml, "safe_dump", broken_dump)
+            monkeypatch.setattr(_sidecar.yaml, "dump", broken_dump)
     elif failure == "flush":
 
         def fail(*args):

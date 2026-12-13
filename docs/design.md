@@ -437,96 +437,15 @@ from: a chunk such as `"fmt"`, `"bext/timereference"` or `"iXML/TRACK_LIST"`,
 
 ## Sidecars
 
-A sidecar is a YAML file that says which audio files make up a recording, how
-they sit on its timeline, and what to use instead of what the files say about
-themselves. It is named `<stem>.sound.yaml` by convention, and file names in
-it are relative to its own folder. The schema, version 1, with every key:
+A sidecar describes a recording independently of the files that hold its
+samples. Explicit file lists keep the recording stable when other files
+are added to the folder. The same audio can have several interpretations,
+for example with the nominal and measured sample rates.
 
-```yaml
-sound: 1                      # schema version, required
-
-segments:                     # required, at least one, in time order
-  - [day1_001_A.wav, day1_001_B.wav]    # two files, channels stacked
-  - [day1_002_A.wav, day1_002_B.wav]    # no start: follows the previous one
-  - files: [day2_001_A.wav, day2_001_B.wav]
-    start: 2025-05-04T04:10:00+02:00    # its own start: a gap may precede it
-
-timing: contiguous            # contiguous (default) | embedded
-fill: 0                       # value for gap frames; omit: gap reads raise
-
-samplerate: 47998.7           # Hz; replaces the rate in the file headers
-start: 2025-05-03T04:12:10.250+02:00    # time of frame 0
-timezone: Europe/Amsterdam    # for times without an offset; or "+01:00"
-channels:                     # one entry per channel of the whole recording
-  - name: left
-    scale: 0.0012             # normalized sample × scale = value in unit
-    unit: Pa
-  - right                     # just a name
-
-metadata:                     # these keys only
-  recordist: ...
-  description: ...
-  location: {description: ..., latitude: ..., longitude: ..., elevation: ...}
-  recorder: ...
-  microphones: [...]
-  technique: ...
-  notes: ...
-  copyright: ...
-usermetadata:                 # free-form, never checked
-  anything: goes
-```
-
-The module docstring of `sound._sidecar` holds the same schema; the two should
-agree.
-
-### Rules
-
-**Segments.** A segment is written as a file name, a list of file names whose
-channels are stacked, or a mapping with `files` and an optional `start`.
-
-**Where a segment sits on the timeline**, by the first of these that applies:
-
-1. its own `start` (for the first segment, the top-level `start`);
-2. with `timing: embedded`, the start time embedded in its first file;
-3. otherwise, it directly follows the previous segment.
-
-The first segment without a `start` takes the time embedded in its first file,
-whatever `timing` is; that is the start of the recording, or there is none.
-`timing: embedded` is for triggered recorders, whose many files are placed by
-their own timestamps without a `start` for each; a file without a timestamp is
-then an error. A segment with a `start` in a recording without a start time is
-an error too.
-
-Offsets are computed once, when the recording is opened, as
-`round((segment start − recording start) × samplerate)` with the sample rate
-in use, and the elapsed time counted in UTC. Segments that overlap after this
-rounding are an error, to be fixed with an explicit `start`; nothing is
-guessed. Every segment then gets the start time that its place on the timeline
-implies, which need not be what its file says; where that differs, the source
-of its start time becomes `"sidecar"`.
-
-**Overrides.** `samplerate`, `start`, `timezone`, `channels` and every key of
-`metadata` replace the corresponding descriptions from the files. They are
-explicit assertions rather than measurements verified against the files;
-normal shape, coverage and representation checks still apply. Explicit channel
-descriptions replace inherited calibration comparison without rescaling samples.
-The metadata of the recording is that of its first file, updated with
-the sidecar's. Giving both the top-level `start` and a `start` on the first
-segment is an error.
-
-**Strictness.** Unknown keys, at the top level, in `metadata` or in
-`location`, raise: a typo such as `samplerates` is not silently ignored. A
-sidecar of a later schema version is not read.
-
-**YAML.** PyYAML follows YAML 1.1, which turns `14:12:10` into the integer
-51130, `no` into `False` and `007` into 7, and builds datetimes itself. The
-loader (`strict_yaml_loader`) converts only plain decimal numbers,
-`true`/`false` and `null`; everything else stays text, and times are parsed by
-`Sidecar`. A fixed offset such as `+10:00` is best quoted all the same, for
-other YAML readers.
-
-**Files are listed, never matched by a pattern**, so that a sidecar is a
-complete description that gives the same recording every time.
+The [Sound sidecar file format](sidecar-format.md) defines the schema,
+timing rules, calibration and metadata precedence. The reader uses a
+restricted YAML loader so that identifiers like `007` and times like
+`14:12:10` remain text. It checks the description before opening files.
 
 ### Opening
 
@@ -558,7 +477,8 @@ closed again.
 - {func}`~sound.dump_sidecar` writes a sidecar from scratch, without comments.
   {func}`~sound.save_sidecar` updates an existing one and rewrites only what
   changed, so that comments and layout survive; that needs `ruamel.yaml`, and
-  without it the file is rewritten, with a warning.
+  without it the file is rewritten, with a warning. An invalid or unsupported
+  existing file is left intact and the update fails.
 
 ## Annotations
 

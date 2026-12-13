@@ -699,11 +699,35 @@ def test_save_sidecar_values_survive_both_yaml_readers(tmp_path):
     assert load_sidecar(path) == new
 
 
-def test_save_sidecar_replaces_a_file_that_is_not_a_sidecar(tmp_path):
-    path = write(tmp_path, "just: some other yaml\n")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "just: some other yaml",
+        "sound: 2\nsegments: [b.wav]",
+        "sound: 1\nsound: 1\nsegments: [b.wav]",
+    ],
+)
+def test_save_sidecar_preserves_unreadable_existing_file(tmp_path, text):
+    path = write(tmp_path, text)
     sc = Sidecar(segments=(Segment(("a.wav",)),))
-    save_sidecar(sc, path)
+    with pytest.raises(ValueError):
+        save_sidecar(sc, path)
+    assert path.read_text(encoding="utf-8") == text
+    dump_sidecar(sc, path)
     assert load_sidecar(path) == sc
+
+
+def test_save_sidecar_changes_scalar_types_inside_user_metadata(tmp_path):
+    pytest.importorskip("ruamel.yaml")
+    path = write(
+        tmp_path, "sound: 1\nsegments: [a.wav]\nusermetadata: {items: [1, true, 1.0]}\n"
+    )
+    updated = dataclasses.replace(
+        load_sidecar(path), usermetadata={"items": [True, 1.0, 1]}
+    )
+    save_sidecar(updated, path)
+    items = load_sidecar(path).usermetadata["items"]
+    assert [type(item) for item in items] == [bool, float, int]
 
 
 # --- arranging files and folders into one recording ------------------------
