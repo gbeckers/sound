@@ -1,0 +1,15 @@
+{
+  "format": "sound-annotations",
+  "version": 1,
+  "source": "repeat.sound.yaml",
+  "layout": {
+    "kind": "sequence",
+    "nframes": 200,
+    "files": [{"path": "call.wav", "nframes": 100, "nchannels": 1}],
+    "segments": [
+      {"offset": 0, "files": [0]},
+      {"offset": 90, "files": [0]}
+    ]
+  },
+  "annotations": []
+}

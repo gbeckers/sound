@@ -1,0 +1,22 @@
+{
+  "format": "sound-annotations",
+  "version": 1,
+  "source": "sequence.sound.yaml",
+  "layout": {
+    "kind": "sequence",
+    "nframes": 192000,
+    "files": [
+      {"path": "standard.wav", "nframes": 12000, "nchannels": 1},
+      {"path": "deviant.wav", "nframes": 12000, "nchannels": 1}
+    ],
+    "segments": [
+      {"offset": 24000, "files": [0]},
+      {"offset": 72000, "files": [0]},
+      {"offset": 120000, "files": [1]}
+    ]
+  },
+  "annotations": [
+    {"id": "t2", "start_frame": 72000, "stop_frame": 84000, "label": "standard"},
+    {"id": "p3", "start_frame": 120000, "stop_frame": null, "label": "deviant onset"}
+  ]
+}

@@ -135,6 +135,8 @@ See the [Sound sidecar file format](sidecar-format.md) for the version 1 specifi
 
 ## Annotations
 
+See the [Sound annotation file format](annotation-format.md) for the version 1 specification.
+
 ```{eval-rst}
 .. automodule:: sound._annotations
    :no-members:

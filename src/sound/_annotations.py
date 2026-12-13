@@ -1,77 +1,10 @@
 """Annotations mark points and intervals in a sound.
 
-A UTF-8 JSON file holds one annotation per line, in document order. For
-example, a stimulus and a marker at its onset can share a start frame::
-
-    {
-     "format": "sound-annotations",
-     "version": 1,
-     "usermetadata": {"experiment": "oddball"},
-     "annotations": [
-      {"start_frame": 48000, "stop_frame": 60000, "id": "a", "label": "call"},
-      {"start_frame": 48000, "stop_frame": null, "id": "b", "parent": "a", "label": "onset"}
-     ]
-    }
-
-A reader rejects later versions. A bound document also contains both
-``source`` and ``layout``. The source and all audio paths are relative to the
-annotation file and use forward slashes. For example, a single mono file
-used twice in a sequence has the following layout::
-
-    {
-     "kind": "sequence",
-     "nframes": 96000,
-     "files": [{"path": "call.wav", "nframes": 12000, "nchannels": 1}],
-     "segments": [{"offset": 0, "files": [0]}, {"offset": 48000, "files": [0]}]
-    }
-
-``kind`` is ``recording`` or ``sequence``. The file list names each audio file
-once. Each segment lists zero-based file indices in channel order at a
-nonnegative integer frame offset. Simultaneous files have equal lengths.
-Segments are ordered, do not overlap and all have the same total number of
-channels. The total frame count includes trailing gaps or silence.
-
-The following keys describe each annotation.
-
-``start_frame`` and ``stop_frame``
-    Nonnegative integer positions. Intervals include the start and exclude
-    the stop, which must be greater than the start. Points explicitly use
-    JSON ``null`` for the stop. Both keys are required.
-``id`` and ``parent``
-    An ID is unique within its document. An optional parent names another
-    annotation in that document. References may point forward. Cycles and
-    missing parents are errors. Reading a legacy row without an ID derives
-    one from its position and content. Saving makes that ID persistent.
-``low`` and ``high``
-    Optional frequency band as fractions of the sample rate from 0 to 0.5.
-    Omit both for all frequencies.
-``channel``
-    Optional zero-based channel index. Omit for all channels.
-``label``, ``note``, ``level``, ``annotator`` and ``flags``
-    Short name, description, level (such as song or syllable), author and
-    a list of single-word markers. All are optional.
-``usermetadata`` and ``extensions``
-    Optional JSON objects on individual annotations or the whole document.
-    The former holds user properties. The latter maps application names to
-    objects whose interpretation belongs to those applications. Keys are
-    strings and numbers must be finite.
-
-For compatibility, the reader and writer retain the original Soundlab
-fields ``edges``, ``snap``, ``floor_db``, ``floor_from`` and ``rough``, and
-document-level ``snap``. Unknown keys are preserved when editing a complete
-:class:`~sound.AnnotationFile`.
-
-Several people can annotate one recording each in a file of their own,
-``night.wav.hanna.annot.json`` beside ``night.wav``: see the ``variant`` of
-:func:`~sound.annotations_path`.
-
-Time in frames and frequency in fractions of the sample rate preserve
-sample coordinates across rate corrections when segment offsets stay fixed. Multiply by the sample rate for hertz and divide by it for seconds,
-or let :func:`~sound.annotation_table` do so.
-
-Frames are counted in the recording as it is arranged: if files are added
-before an annotation, or a gap before it changes, it is no longer where it
-was.
+See the Sound annotation file format specification (docs/annotation-format.md)
+for the version 1 JSON fields, coordinate conventions and layout checks.
+Use :func:`~sound.read_annotation_file` to preserve the entire document
+when editing. The list from :func:`~sound.read_annotations` omits the
+source association and other document properties.
 """
 
 from __future__ import annotations
@@ -205,14 +138,17 @@ def _check_place(start: Any, stop: Any, low: Any, high: Any) -> None:
         )
 
 
-def _json_value(value: Any, where: str) -> Any:
-    """Copy JSON data without quietly converting keys, tuples or nonfinite numbers."""
+def _json_value(value: Any, where: str, *, legacy: bool = False) -> Any:
+    """Copy JSON values, retaining tuple-to-array support for snap and extra."""
     if isinstance(value, Mapping):
         if any(not isinstance(key, str) for key in value):
             raise ValueError(f"{where} needs string keys")
-        return {key: _json_value(v, f"{where}.{key}") for key, v in value.items()}
-    if isinstance(value, list):
-        return [_json_value(v, where) for v in value]
+        return {
+            key: _json_value(v, f"{where}.{key}", legacy=legacy)
+            for key, v in value.items()
+        }
+    if isinstance(value, list) or (legacy and isinstance(value, tuple)):
+        return [_json_value(v, where, legacy=legacy) for v in value]
     if (
         value is None
         or isinstance(value, (str, int))
@@ -220,6 +156,14 @@ def _json_value(value: Any, where: str) -> Any:
     ):
         return value
     raise ValueError(f"{where} needs finite JSON values, got {value!r}")
+
+
+def _legacy_mapping(value: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """Check all keys before json.dumps can coerce them into duplicate strings."""
+    try:
+        return _json_value(value, name, legacy=True)
+    except RecursionError:
+        raise ValueError(f"{name} contains cyclic or excessively deep data") from None
 
 
 class _AnnotationMetadata:
@@ -377,7 +321,7 @@ class Annotation(_AnnotationMetadata):
             raise ValueError(f"`floor_db` must be a number; got {self.floor_db!r}")
         for name in ("id", "level", "parent", "annotator", "floor_from"):
             value = getattr(self, name)
-            if value != value.strip() or "\n" in value:
+            if value != value.strip() or len(value.splitlines()) > 1:
                 raise ValueError(
                     f"`{name}` has no spaces at its ends and no line breaks; "
                     f"got {value!r}"
@@ -762,7 +706,7 @@ def _to_json(a: Annotation) -> dict[str, Any]:
     if a.edges:
         item["edges"] = a.edges
     if a.snap is not None:
-        item["snap"] = dict(a.snap)
+        item["snap"] = _legacy_mapping(a.snap, "snap")
     if a.floor_db is not None:
         item["floor_db"] = float(a.floor_db)
     if a.floor_from:
@@ -778,10 +722,28 @@ def _to_json(a: Annotation) -> dict[str, Any]:
     if a.annotator:
         item["annotator"] = a.annotator
     item.update(a._metadata_json())
-    for name, value in a.extra.items():
+    for name, value in _legacy_mapping(a.extra, "extra").items():
         if name not in item and name not in _KEYS:
             item[name] = value
     return item
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous JSON before the decoder discards repeated keys."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _finite_number(text: str) -> float:
+    """Check both nonstandard constants and overflowing exponents."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"expected a finite number, got {text}")
+    return value
 
 
 def read_annotation_file(
@@ -807,8 +769,13 @@ def read_annotation_file(
     path = Path(path)
     try:
         with open(path, encoding="utf-8-sig") as f:
-            data = json.load(f)
-    except json.JSONDecodeError as e:
+            data = json.load(
+                f,
+                object_pairs_hook=_unique_object,
+                parse_constant=_finite_number,
+                parse_float=_finite_number,
+            )
+    except ValueError as e:
         raise ValueError(f"{path}: not JSON: {e}") from None
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ValueError(f"{path}: not a file of annotations (no format {FORMAT!r})")
@@ -827,7 +794,7 @@ def read_annotation_file(
     for number, item in enumerate(items, 1):
         try:
             annotations.append(_from_json(item, number))
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise ValueError(f"{path}, annotation {number}: {e}") from None
     try:
         document = AnnotationFile(
@@ -915,11 +882,11 @@ def write_annotations(
         f' "version": {VERSION},',
     ]
     if snap is not None:
-        lines.append(f' "snap": {_dumps(snap)},')
+        lines.append(f' "snap": {_dumps(_legacy_mapping(snap, "snap"))},')
     for name, value in metadata.items():
         lines.append(f" {_dumps(name)}: {_dumps(value)},")
     _check_source_keys(extra or {})
-    for name, value in (extra or {}).items():
+    for name, value in _legacy_mapping(extra or {}, "extra").items():
         if name not in _FILE_KEYS:
             lines.append(f" {_dumps(name)}: {_dumps(value)},")
     items = [f"  {_dumps(_to_json(a))}" for a in annotations]

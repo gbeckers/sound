@@ -1,0 +1,27 @@
+{
+  "format": "sound-annotations",
+  "version": 1,
+  "source": "night.wav",
+  "layout": {
+    "kind": "recording",
+    "nframes": 96000,
+    "files": [
+      {"path": "night.wav", "nframes": 96000, "nchannels": 2}
+    ],
+    "segments": [
+      {"offset": 0, "files": [0]}
+    ]
+  },
+  "usermetadata": {"site": "Reed bed"},
+  "annotations": [
+    {"id": "s1", "start_frame": 24000, "stop_frame": 72000, "level": "song"},
+    {
+      "id": "a1", "parent": "s1", "level": "syllable", "label": "A",
+      "start_frame": 48000, "stop_frame": 52800,
+      "low": 0.0625, "high": 0.125, "channel": 1,
+      "annotator": "Gabriël", "flags": ["overlap"],
+      "usermetadata": {"individual": "bird_03"},
+      "extensions": {"example": {"method": "manual", "version": 1}}
+    }
+  ]
+}
