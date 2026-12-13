@@ -1,0 +1,26 @@
+sound: 1
+segments:
+  - [take1/left.wav, take1/right.wav]
+  - [take2/left.wav, take2/right.wav]
+samplerate: 47998.7
+start: "2025-05-03T04:12:10.250"
+timezone: Europe/Amsterdam
+channels:
+  - {name: left, scale: 0.0012, unit: Pa}
+  - {name: right, scale: -0.0011, unit: Pa}
+metadata:
+  recordist: Gabriël
+  description: Dawn chorus
+  location:
+    description: Reed bed
+    latitude: 52.45
+    longitude: 5.36
+    elevation: -4
+  recorder: Field recorder
+  microphones: [A, B]
+  technique: Spaced pair
+  notes: Light wind
+  copyright: "© 2025"
+usermetadata:
+  site: "007"
+  reviewed: false

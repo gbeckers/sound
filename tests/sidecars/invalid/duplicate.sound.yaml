@@ -1,0 +1,4 @@
+sound: 1
+segments: [night.wav]
+samplerate: 48000
+samplerate: 44100

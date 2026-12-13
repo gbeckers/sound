@@ -1,0 +1,3 @@
+sound: 1
+segments: [night.wav]
+channels: [{name: mic, scale: "2.0", unit: Pa}]

@@ -1,0 +1,4 @@
+sound: 1
+timing: embedded
+timezone: "+02:00"
+segments: [trigger1.wav, trigger2.wav]
