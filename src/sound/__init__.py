@@ -2,6 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from ._annotation_source import AnnotationSource, SourceComparison
 from ._annotations import (
     Annotation,
     AnnotationFile,
@@ -73,6 +74,7 @@ __all__ = [
     "TIMING_EMBEDDED",
     "Annotation",
     "AnnotationFile",
+    "AnnotationSource",
     "AudioFile",
     "AudioMetadata",
     "Box",
@@ -89,6 +91,7 @@ __all__ = [
     "Sidecar",
     "Silence",
     "Sound",
+    "SourceComparison",
     "UnreadableAudioError",
     "WriteResult",
     "annotation_table",

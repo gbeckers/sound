@@ -493,18 +493,25 @@ closed again.
 An {class}`~sound.Annotation` marks a point (`stop=None`) or an interval
 `[start, stop)` in frames, optionally with a band of frequencies (as fractions of the
 sample rate, 0 to 0.5) and a channel, and with a label, a note and a structure
-(`id`, `level`, `parent`, `flags`). The annotations of a recording are kept in
-`<stem>.annot.json` next to it; `night.wav` and `night.sound.yaml` share
-`night.annot.json`. Each annotator may keep a file of their own,
-`<stem>.<variant>.annot.json`. The format is described in full in the module
-docstring of `sound._annotations`.
+(`id`, `level`, `parent`, `flags`). Use the complete source filename to
+distinguish `night.wav.annot.json` from `night.sound.yaml.annot.json`.
+An optional variant precedes the suffix, as in `night.wav.hanna.annot.json`.
+See [the annotation reference](api.md#annotations) for the JSON format.
 
-- **Frames and fractions, not seconds and hertz,** so that annotations stay
-  where they are in the sound when a sidecar corrects the sample rate. Frames
-  are counted in the recording as it is arranged: adding files before an
-  annotation, or changing a gap before it, moves it.
-  {func}`~sound.annotation_table` converts to seconds, hertz and times with
-  the sample rate and start time that the recording has now.
+- **Source association.** A bound document records the source path and the
+  resolved arrangement of files, frames and channels when it was created.
+  Paths are relative to the annotation document. Moving the entire directory
+  tree preserves this association. A filename alone cannot establish it.
+- **Coordinate compatibility.** The layout includes the sound kind, total
+  frame count, file paths and dimensions, segment offsets and channel order.
+  Recording gaps and sequence silence have different meanings. Sample rate,
+  calibration and channel labels are excluded. Changing a rate can still
+  move a timestamped segment, which changes its resolved offset.
+  {func}`~sound.annotation_table` converts frames and frequency fractions
+  using the current rate and start time.
+- **Limits.** Layout comparison reads no samples. It cannot detect replacement
+  audio with the same path and dimensions or establish whether previous
+  measurements remain valid after changes to calibration or timing.
 - **One annotation per line** in the file, so that a change shows as a change
   to one line in git or diff.
 - **Stable identity.** Each annotation has an ID unique within its file.

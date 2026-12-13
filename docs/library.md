@@ -508,9 +508,10 @@ with open_sound("night.wav") as snd:
         snd, 12.62, seconds=True, channel=0, label="peak", parent=call.id,
     )
 
+    document = AnnotationFile.from_sound(snd, [call, peak])
+
 path = annotations_path("night.wav", "example")
-document = AnnotationFile((call, peak))
-document.write(path)  # creates or replaces night.example.annot.json
+document.write(path)  # creates or replaces night.wav.example.annot.json
 ```
 
 Frames count from zero. An interval includes its start and excludes its stop.
@@ -534,7 +535,7 @@ The original document is unchanged in memory. Use `dataclasses.replace`
 to change the collection itself, for example to append a new annotation
 with `replace(document, annotations=(*document.annotations, new))`.
 {func}`~sound.read_annotations` returns just the list for analysis and
-omits document-level information.
+omits document-level information, including the source association.
 
 A `parent` must reference another annotation in the document. Cycles are
 invalid. Levels such as `song` and `syllable` are free text. The library
@@ -548,11 +549,66 @@ with string keys, lists, strings, finite numbers, booleans and null values.
 The library copies these mappings on input and returns independent snapshots.
 See the [annotation reference](api.md#annotations) for the JSON representation.
 
-Each person annotating a recording can keep a file of their own,
-`annotations_path("night.wav", "hanna")` (`night.hanna.annot.json`), and a
-selection table of Raven, or of a tool that writes its format, is read with
-{func}`~sound.read_raven_selections`. Raven interchange loses annotation
-identity, relationships and extensions. The exporter rejects points. Pass
+### Checking the source of annotations
+
+{func}`~sound.annotations_path` appends `.annot.json` to the complete filename.
+A WAVE file and a sidecar therefore have distinct defaults, `night.wav.annot.json`
+and `night.sound.yaml.annot.json`. For independent annotations, use a variant
+such as `annotations_path("night.wav", "hanna")` for `night.wav.hanna.annot.json`.
+
+A document created with `AnnotationFile.from_sound` remembers the sound's
+source and the arrangement of its files. You can reopen it without the audio
+present. When the audio is available, check the arrangement before using it.
+
+```python
+with open_sound("night.sound.yaml") as snd:
+    document = read_annotation_file(path, sound=snd)
+    print(document.compare_source(snd).status)
+    rows = annotation_table(document, snd)
+```
+
+For example, a sidecar that corrects the date of the same WAVE file can
+use the original annotations. If the sidecar inserts a gap or reorders
+channels by swapping files, the check raises `ValueError`. To inspect a
+discrepancy, read the document without `sound=` and examine
+`document.compare_source(snd)`. Its `detail` describes the first difference.
+
+| Status | Source path | Frame and channel layout |
+| --- | --- | --- |
+| `match` | Same | Same |
+| `compatible` | Different | Same |
+| `changed` | Same | Different |
+| `different` | Different | Different |
+| `unbound` | Unknown | Unknown |
+
+`document.validate(snd)` accepts matching and compatible layouts. For an
+unbound document it checks only frame and channel bounds. A point may mark
+the final boundary at `snd.nframes`. Annotations may span recording gaps.
+Table conversion and Raven export run these checks for a document or its
+path. Passing a list discards the information needed for source comparison.
+
+Read older files such as `night.annot.json` by their existing path. They
+remain unbound until you associate them explicitly. After checking that
+their coordinates refer to the intended sound, use
+`bound = document.bind(snd)` and write the returned copy. Binding also
+allows deliberate reassociation after a rename. It checks bounds and
+preserves the coordinates exactly. It cannot repair displaced annotations.
+
+To reopen the original sound, use `open_sound(document.source.path)` when
+`document.source` is present. Paths are stored relative to the annotation
+file and recalculated on Save As. Move the entire directory tree together.
+Binding requires a source that can be reopened from a path. Save a composition
+as a sidecar and open it before binding. A WAVE file opened at a nondefault
+data chunk cannot be bound.
+
+Layout comparison does not checksum audio. Replacing the contents of a file
+without changing its path or dimensions can go undetected.
+
+### Tables and interchange
+
+Read Raven selection tables with {func}`~sound.read_raven_selections`.
+Raven interchange loses annotation identity, relationships and extensions.
+The exporter rejects points. Validate the document first, then pass
 `[a for a in document if not a.is_point]` to export only the intervals.
 
 The file holds frames and fractions of the sample rate;

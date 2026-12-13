@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import bisect
 import math
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -254,7 +255,7 @@ class Sound(ABC):
         self._start_datetime: datetime | None = None
         self._channels: tuple[Channel, ...] = ()
         self._metadata: Mapping[str, Any] = {}
-        self._source_path = None if source_path is None else Path(source_path)
+        self._set_source_path(source_path)
         self._set_description(
             start_datetime=start_datetime,
             channels=_as_channels(channels, self._nchannels),
@@ -375,6 +376,14 @@ class Sound(ABC):
         support independent deep copying, both on input and on access.
         """
         return metadata_snapshot(self._metadata)
+
+    def _set_source_path(self, path: str | Path | None) -> None:
+        # Keep the supplied spelling for callers and anchor relative paths
+        # at open time for annotation documents written after a chdir.
+        self._source_path = None if path is None else Path(path)
+        self._absolute_source_path = (
+            None if path is None else Path(os.path.abspath(path))
+        )
 
     @property
     def source_path(self) -> Path | None:

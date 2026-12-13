@@ -1014,7 +1014,7 @@ def sound_from_sidecar(
         sound._set_description(channels=sidecar.channels, metadata=metadata)
         # For one segment this is an AudioFile, which would otherwise name its
         # own file; but the description came from the sidecar.
-        sound._source_path = None
+        sound._set_source_path(None)
         for path in opened:
             check_pending_save(path)
         return sound
@@ -1049,7 +1049,7 @@ def open_sound(path: str | Path, *, dtype: str = "auto") -> Sound:
     check_pending_save(path)
     if path.suffix.lower() in (".yaml", ".yml"):
         sound = sound_from_sidecar(load_sidecar(path), path.parent, dtype=dtype)
-        sound._source_path = path
+        sound._set_source_path(path)
         return sound
     sound = AudioFile(path, dtype=dtype)
     try:
