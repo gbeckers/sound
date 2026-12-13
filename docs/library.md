@@ -107,6 +107,11 @@ updated = replace(sidecar, usermetadata=data["usermetadata"])
 save_sidecar(updated, "night.sound.yaml")
 ```
 
+Saving an unchanged description leaves the file untouched. Saving changes
+rewrites the YAML, discarding comments and custom formatting. Store notes
+that should survive edits in [user metadata](sidecar-format.md#user-metadata),
+for example `data["usermetadata"]["comment"] = "Light rain"`.
+
 If the existing file is invalid or uses an unsupported format version,
 `save_sidecar` raises `ValueError` and leaves it untouched. Use
 `dump_sidecar` only when you intend to replace the entire file and discard
@@ -674,7 +679,7 @@ Only files listed in the transaction are changed during recovery; unexpected fil
 identities cause it to stop.
 
 Single sidecar saves also use complete temporary output before replacing an
-existing file, including comment-preserving updates. The original is intact if
+existing file. The original is intact if
 serialization or writing fails before replacement. A post-replacement filesystem
 sync error can still occur after the new complete file is visible.
 

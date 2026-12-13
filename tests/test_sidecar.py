@@ -631,6 +631,9 @@ metadata:
   recordist: Gabriël Beckers   # that's me
   notes: "windy"
 usermetadata:
+  comment: |
+    Site #7
+    Light rain.
   time_of_day: 14:12:10
   tag: 007
 """
@@ -642,8 +645,7 @@ def test_save_sidecar_writes_a_new_file(tmp_path):
     assert load_sidecar(tmp_path / "a.sound.yaml") == sc
 
 
-def test_save_sidecar_keeps_comments_and_changes_only_what_changed(tmp_path):
-    pytest.importorskip("ruamel.yaml")
+def test_save_sidecar_rewrites_yaml_and_keeps_user_comments(tmp_path):
     path = write(tmp_path, HAND_WRITTEN)
     old = load_sidecar(path)
     new = dataclasses.replace(
@@ -655,39 +657,28 @@ def test_save_sidecar_keeps_comments_and_changes_only_what_changed(tmp_path):
     )
     save_sidecar(new, path)
     assert load_sidecar(path) == new
-    text = path.read_text(encoding="utf-8")
-    assert text.splitlines() == [
-        "# Dawn chorus session, reed bed",
-        "sound: 1",
-        "",
-        "segments:",
-        "  - r1.wav   # first card",
-        "  - files: r2.wav",
-        "    start: 2025-05-03 04:13:00+02:00   # from my notebook",
-        "",
-        "# measured against GPS",
-        "samplerate: 48001.2",
-        "metadata:",  # the blank line went with the removed `timezone` entry
-        "  recordist: Gabriël Beckers   # that's me",
-        '  notes: "calm"',
-        "  technique: AB",
-        "usermetadata:",
-        "  time_of_day: 14:12:10",
-        "  tag: 007",
-        "fill: 0",
-    ]
+    assert "# measured against GPS" not in path.read_text(encoding="utf-8")
+    assert load_sidecar(path).usermetadata["comment"] == "Site #7\nLight rain.\n"
+    other = tmp_path / "dump.yaml"
+    dump_sidecar(new, other)
+    assert path.read_bytes() == other.read_bytes()
 
 
-def test_save_sidecar_unchanged_leaves_the_file_alone(tmp_path):
-    pytest.importorskip("ruamel.yaml")
-    path = write(tmp_path, HAND_WRITTEN)
+def test_save_sidecar_unchanged_leaves_the_file_alone(tmp_path, monkeypatch):
+    from sound import _sidecar
+
+    path = tmp_path / "session.yaml"
+    original = (HAND_WRITTEN + "fill: .nan\n").replace("\n", "\r\n").encode("utf-8-sig")
+    path.write_bytes(original)
+    monkeypatch.setattr(
+        _sidecar, "_write_text", lambda *args: pytest.fail("unexpected write")
+    )
     save_sidecar(load_sidecar(path), path)
-    assert path.read_text(encoding="utf-8") == HAND_WRITTEN
+    assert path.read_bytes() == original
 
 
-def test_save_sidecar_values_survive_both_yaml_readers(tmp_path):
+def test_save_sidecar_preserves_numeric_looking_text(tmp_path):
     """Text that looks like a number or a time must still come back as text."""
-    pytest.importorskip("ruamel.yaml")
     path = write(tmp_path, HAND_WRITTEN)
     tricky = {"a": "007", "b": "14:12:10", "c": "no", "d": "1e3", "e": "2025-05-03"}
     new = dataclasses.replace(
@@ -718,7 +709,6 @@ def test_save_sidecar_preserves_unreadable_existing_file(tmp_path, text):
 
 
 def test_save_sidecar_changes_scalar_types_inside_user_metadata(tmp_path):
-    pytest.importorskip("ruamel.yaml")
     path = write(
         tmp_path, "sound: 1\nsegments: [a.wav]\nusermetadata: {items: [1, true, 1.0]}\n"
     )

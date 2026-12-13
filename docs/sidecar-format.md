@@ -35,7 +35,9 @@ with the same stem exists. Several descriptions may refer to the same audio.
 ## YAML syntax
 
 Use block or flow mappings and sequences, scalar values and comments.
-Mapping order has no meaning. Sequence order matters. Keys must be unique,
+Comments, quoting and layout are presentation details. A writer may discard
+them when rewriting a document. Store persistent notes in
+[user metadata](#user-metadata). Mapping order has no meaning. Sequence order matters. Keys must be unique,
 case-sensitive strings at every depth, including in `usermetadata`. A quoted
 key and an unquoted key with the same string value count as the same key.
 Anchors, aliases, merge keys and explicit tags are forbidden.
@@ -301,6 +303,18 @@ verify geographic ranges or infer a geodetic or vertical datum.
 YAML subset above, including null. A nonempty mapping is stored as the
 recording's `usermetadata` metadata entry. These values have no effect on
 sample interpretation. Use this mapping for project-specific fields.
+
+For example, a multiline note belongs in a string field. The key `comment`
+is a suggestion and has no special meaning.
+
+```yaml
+usermetadata:
+  comment: |
+    Rain stopped at 04:15.
+    The recorder stayed in place until sunrise.
+```
+
+The text survives a save even if the writer changes the YAML string style.
 
 ## Validation
 

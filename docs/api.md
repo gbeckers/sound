@@ -128,6 +128,8 @@ See the [Sound sidecar file format](sidecar-format.md) for the version 1 specifi
 
 .. autofunction:: sound.sound_from_sidecar
 
+.. autofunction:: sound.format_sidecar_yaml
+
 .. autofunction:: sound.strict_yaml_loader
 ```
 

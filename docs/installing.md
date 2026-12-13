@@ -12,10 +12,6 @@ uncompressed WAVE, through libsndfile). The library is implemented in Python;
 its dependencies include compiled components. Reading uncompressed WAVE uses
 the native reader without loading libsndfile.
 
-Saving a changed sidecar over an existing one keeps the comments in it if the
-`ruamel.yaml` package is installed as well (`python -m pip install ruamel.yaml`).
-Without it, the update rewrites the file and warns that comments are lost.
-
 ## File formats
 
 Uncompressed WAVE files are read directly, including the large variants

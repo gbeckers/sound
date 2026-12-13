@@ -29,8 +29,7 @@ Other programs, notelab among them, read audio through `sound`, so a change to
 the public interface reaches them too.
 
 Dependencies are NumPy, PyYAML (sidecars) and `soundfile` (libsndfile, for all
-formats other than uncompressed WAVE). `ruamel.yaml` is used if it is
-installed, to keep comments when a sidecar is updated; it is not required.
+formats other than uncompressed WAVE).
 
 ## The core model
 
@@ -484,10 +483,10 @@ closed again.
   rate, together as the channels of one segment. Files without a start time
   are never put together. The result is a proposal to look at.
 - {func}`~sound.dump_sidecar` writes a sidecar from scratch, without comments.
-  {func}`~sound.save_sidecar` updates an existing one and rewrites only what
-  changed, so that comments and layout survive; that needs `ruamel.yaml`, and
-  without it the file is rewritten, with a warning. An invalid or unsupported
-  existing file is left intact and the update fails.
+  {func}`~sound.save_sidecar` compares the parsed descriptions, including
+  scalar types. An unchanged file stays untouched. Changes rewrite the
+  whole document with the same PyYAML serializer used for new files.
+  Invalid or unsupported existing files are left intact and the update fails.
 
 ## Annotations
 
@@ -566,8 +565,7 @@ WAVE file. The files that are read are never changed or replaced.
 
 `_persistence.py` handles filesystem publication. Single sidecar saves serialize
 completely before replacing the destination with a uniquely named sibling
-file. That includes comment-preserving ruamel output, which is merged and
-serialized in memory. Temporary files are flushed and fsynced before replacing
+file. Temporary files are flushed and fsynced before replacing
 names. Existing permission bits are retained. The overwrite check is repeated
 under the destination lock. Serialization or pre-replacement I/O failures leave
 the previous destination intact; after replacement, a directory-sync failure may
@@ -653,8 +651,8 @@ inspector of `soundexplorer`, so that all three say the same.
   read, such as a WAVE file whose header says more frames than there are, is
   read as far as it goes, with a warning.
 - **Keep what is given.** Paths stay as they were given, relative or not;
-  unknown entries in annotation files are kept; a sidecar is updated rather
-  than rewritten where possible.
+  unknown entries in annotation files are kept. Sidecar edits preserve
+  structured user metadata. YAML comments and formatting are presentation only.
 - **Text for people.** Error messages and documentation are written for
   scientists and recordists, not only for programmers.
 

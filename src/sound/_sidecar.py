@@ -15,8 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-import warnings
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from copy import copy
 from dataclasses import dataclass, field
@@ -514,24 +513,29 @@ _SidecarDumper.add_implicit_resolver(
 )
 
 
-def _sidecar_text(sidecar: Sidecar) -> str:
-    text = yaml.dump(
-        sidecar.to_dict(),
+def format_sidecar_yaml(data: Mapping[str, Any]) -> str:
+    """Format sidecar fields or user metadata as YAML using sidecar scalar rules.
+
+    This formats a mapping for display or editing. Use :func:`save_sidecar`
+    to validate and publish a complete description.
+    """
+    return yaml.dump(
+        dict(data),
         Dumper=_SidecarDumper,
         sort_keys=False,
         default_flow_style=False,
         allow_unicode=True,
     )
-    _validate_output(text)
-    return text
 
 
-def _validate_output(text: str) -> None:
+def _sidecar_text(sidecar: Sidecar) -> str:
     """Check the serialized form before publishing, including user metadata."""
+    text = format_sidecar_yaml(sidecar.to_dict())
     try:
         Sidecar.from_dict(yaml.load(text, Loader=strict_yaml_loader()))
     except yaml.YAMLError as e:
         raise ValueError(f"cannot write sidecar: {e}") from e
+    return text
 
 
 def _write_sidecar(sidecar: Sidecar, path: Path, *, overwrite: bool) -> None:
@@ -562,72 +566,31 @@ def _same_yaml_value(old: Any, new: Any) -> bool:
         return len(old) == len(new) and all(
             _same_yaml_value(a, b) for a, b in zip(old, new, strict=True)
         )
+    if isinstance(old, float):
+        # NaNs compare unequal and signed zeros compare equal in Python.
+        return old.hex() == new.hex()
     return old == new
 
 
-def _merge_into(document: MutableMapping, old: Mapping, new: Mapping) -> None:
-    """Make ``document`` say ``new`` by changing only what differs from ``old``.
-
-    ``document`` is the comment-carrying form of the file whose plain content
-    is ``old``. Entries that are equal in ``old`` and ``new`` are not touched,
-    so their comments and layout survive.
-    """
-    for key in [k for k in document if k not in new]:
-        del document[key]
-    for key, value in new.items():
-        if key in document and key in old and _same_yaml_value(old[key], value):
-            continue
-        if (
-            isinstance(value, Mapping)
-            and isinstance(document.get(key), MutableMapping)
-            and isinstance(old.get(key), Mapping)
-        ):
-            _merge_into(document[key], old[key], value)
-        else:
-            document[key] = value
-
-
 def save_sidecar(sidecar: Sidecar, path: str | Path) -> None:
-    """Write ``sidecar`` to ``path``, keeping comments in an existing file.
+    """Save a description, leaving an unchanged file untouched.
 
-    A new file is written like :func:`dump_sidecar` does. An existing sidecar
-    is merged in memory and atomically replaced: only entries whose values
-    changed are rewritten, so comments, key order and layout elsewhere survive. This
-    needs the ``ruamel.yaml`` package (``pip install ruamel.yaml``); without
-    it the file is rewritten from scratch, with a warning. A hidden writer
-    lock is retained. An unfinished paired save must be recovered first.
+    Changes rewrite the entire YAML document, discarding comments and custom
+    formatting. Store persistent notes in ``usermetadata.comment``.
     Invalid or unsupported existing files raise ValueError. Use
     :func:`dump_sidecar` for intentional replacement.
+
+    Replacement is atomic. A hidden writer lock is retained. An unfinished
+    paired save must be recovered first.
     """
+    path = Path(path)
     with destination_lock(path):
         check_pending_save(path)
-        path = Path(path)
-        if not path.exists():
-            _write_text(path, _sidecar_text(sidecar))
-            return
-        old = load_sidecar(path).to_dict()
-        try:
-            from ruamel.yaml import YAML
-        except ImportError:
-            warnings.warn(
-                f"rewriting {path} without its comments; install ruamel.yaml "
-                "(pip install ruamel.yaml) to keep them",
-                stacklevel=2,
-            )
-            _write_text(path, _sidecar_text(sidecar))
-            return
-        yaml = YAML()  # round-trip mode: keeps comments, quoting and order
-        yaml.preserve_quotes = True
-        yaml.indent(mapping=2, sequence=4, offset=2)
-        document = yaml.load(path.read_text(encoding="utf-8"))
-        _merge_into(document, old, sidecar.to_dict())
-        from io import StringIO
-
-        stream = StringIO()
-        yaml.dump(document, stream)
-        text = stream.getvalue()
-        _validate_output(text)
-        _write_text(path, text)
+        if path.exists():
+            old = load_sidecar(path)
+            if _same_yaml_value(old.to_dict(), sidecar.to_dict()):
+                return
+        _write_text(path, _sidecar_text(sidecar))
 
 
 def default_sidecar_path(segments: Sequence[Sequence[str | Path]]) -> Path:
