@@ -30,97 +30,133 @@ include compiled components. See [installation details](docs/installing.md).
 
 ## Quick start
 
-Open a recording, read its first ten seconds (or less for a shorter file), and
-export that selection:
+### Read across a file boundary by time of day
+
+Suppose your field notes mention a bird call at 19:02:24. Which file holds
+it? This example uses the first three files of an evening recording from
+the Dante trail in Costa Rica. The recorder split the audio into 2 GB WAVE
+files and wrote the same incorrect timestamp into all three.
+
+From the folder containing the files, create a **sidecar** with the correct
+start time. List the files in the order they were recorded.
 
 ```python
-from sound import open_sound
+import sound
 
-with open_sound("recording.wav") as snd:
-    print(snd.duration, snd.samplerate, snd.channel_names)
-
-    stop = min(snd.nframes, round(10 * snd.samplerate))
-    samples = snd.read_frames(0, stop)  # NumPy array: frames × channels
-    result = snd.write("excerpt.wav", stop=stop)
-    print(result.source_path)  # Reopen this path to include any exported sidecar.
-
-    for block in snd.iter_blocks(1_000_000):
-        ...  # Process the whole recording in blocks of at most 1,000,000 frames.
+sound.write_sidecar(
+    ["LS_50249.WAV", "LS_50250.WAV", "LS_50251.WAV"],
+    "dante.sound.yaml",
+    start="2013-09-02T16:47:13-06:00",
+    channels=["left", "right"],
+)
 ```
 
-A frame contains one sample per channel. Reads load the requested windows
-without first loading or converting the whole recording. Use the resulting
-arrays with your analysis tools; `sound` handles recording access and
-descriptions rather than signal analysis.
+Open the sidecar and read ten seconds starting at the time in your notes.
+The recording's UTC offset applies when you omit it from the request.
 
-To inspect timing, channels, metadata, and WAVE chunks from a terminal:
+```python
+with sound.open_sound("dante.sound.yaml") as snd:
+    samples = snd.read_at("2013-09-02T19:02:24", duration=10)
 
-```sh
-python -m sound info recording.wav
+print(samples.shape)  # (441000, 2)
 ```
 
-## Recordings spanning several files
+The first file ends at 19:02:28.467. The first 4.47 seconds of the excerpt
+come from one file and the remaining 5.53 seconds from the next. You get a
+single NumPy array of 441,000 stereo frames at 44.1 kHz. Only the requested
+audio is read.
 
-An audio path opens that file alone. To apply a YAML sidecar, pass its path
-to `open_sound()`, even when it describes just one file. Save this example as
-`night.sound.yaml` beside two stereo WAVE files:
+### What is in the sidecar?
+
+Here is the complete `dante.sound.yaml` that `write_sidecar()` creates.
 
 ```yaml
 sound: 1
 segments:
-  - night_001.wav
-  - night_002.wav
-start: 2025-05-03T04:12:10+02:00
+- LS_50249.WAV
+- LS_50250.WAV
+- LS_50251.WAV
+start: '2013-09-02T16:47:13-06:00'
 channels:
-  - left
-  - right
-metadata:
-  recordist: A. Recordist
-  location: {description: Reed bed, latitude: 52.45, longitude: 5.36}
+- left
+- right
 ```
 
-The segments follow each other without a gap. Open the sidecar through the
-same API, and read across file boundaries or by recording time:
+The files follow one another without gaps by default. You can reuse this
+description or share it with colleagues alongside the original audio.
+Opening a WAVE file directly still gives you that file with its own header.
+
+To inspect the combined recording from a terminal, run
+
+```sh
+python -m sound info dante.sound.yaml
+```
+
+## Arrange sounds for playback
+
+A sidecar can also describe a sound you want to create. Suppose you have
+two short mono calls sampled at 48 kHz, each less than a second long.
+Save the following as `stimuli.sound.yaml` beside them.
+
+```yaml
+sound: 1
+kind: sequence
+samplerate: 48000
+nframes: 192000
+segments:
+  - {files: standard.wav, offset: 24000}
+  - {files: standard.wav, offset: 72000}
+  - {files: deviant.wav, offset: 120000}
+```
+
+Each offset counts frames from the beginning of the sequence. The standard
+plays at 0.5 and 1.5 seconds and the deviant at 2.5 seconds. The rest of
+the four seconds is silence.
+
+You can preview the YAML directly in
+[Sound Explorer](https://github.com/gbeckers/soundexplorer) or write the
+sequence to a WAVE file.
 
 ```python
-from sound import open_sound
+import sound
 
-with open_sound("night.sound.yaml") as snd:
-    print(snd.nframes, snd.channel_names)
-    first_second = snd.read_at(snd.start_datetime, duration=1)
+with sound.open_sound("stimuli.sound.yaml") as snd:
+    snd.write("playback.wav")
 ```
 
-Sidecars can also describe channels stored in separate files and intermittent
-recordings with gaps of unrecorded time. Reading across a gap raises by default;
-substituting a fill value is an explicit choice. You can create sidecars by
-hand or from Python. See [recordings of several files](docs/library.md#recordings-of-several-files).
+See [playback sequences](docs/library.md#playback-sequences) for a Python
+example that schedules 1,000 presentations of two calls.
 
-## Metadata, timing, and annotations
+## Other recording arrangements
 
-Sidecars can supplement or override embedded metadata with:
+- **Separate channel files.** List simultaneous files together in a segment,
+  for example `[left.wav, right.wav]`, to read them as one multichannel sound.
+- **Intermittent recordings.** Place segments by timestamp or frame offset.
+  In a recording, gaps represent missing audio. Reading across a gap raises
+  an error unless you explicitly supply a fill value.
 
-- measured sample rates, including non-integer rates, for the recording's timeline;
-- start timestamps with time zones, channel names, and location;
-- channel scales and units describing how normalized samples relate to physical values;
-- recordist, equipment, notes, and free-form user metadata.
+See [recordings of several files](docs/library.md#recordings-of-several-files)
+for examples.
+
+## Metadata, calibration and annotations
+
+Sidecars can supply a measured sample rate, a time zone, channel names,
+calibration, recording location and equipment details. You can add your
+own fields under `usermetadata`.
 
 Pass [`calibrated=True`](docs/library.md#reading-calibrated-samples) to read
 floating samples in each selected channel's physical unit. Ordinary reads
-leave the scales unapplied. Segments must
-have matching declared calibration unless a common replacement is explicitly
-supplied. Annotations store labeled time intervals and optional frequency bands
-in separate JSON files.
+leave the scales unapplied. Segments of a recording must have matching
+declared calibration unless you supply a common replacement.
 
-Opening recordings and editing sidecars leave source audio unchanged. Exports
-write new WAVE files with timing and metadata, using a companion sidecar for
-information that cannot be represented in the audio file. The returned
-`WriteResult` gives the WAVE path in `audio_path` and the optional YAML path
-in `sidecar_path`. Use `open_sound(result.source_path)` for the saved recording.
-Sidecars and annotations are text files you can inspect in an editor and track
-in version control.
+Annotations store labeled time intervals and optional frequency bands in
+separate JSON files. You can inspect both sidecars and annotations in a
+text editor and track them in version control.
 
-The [Python guide](docs/library.md) explains sample representations, time-based
-reads, gap handling, calibration, annotations, and exports.
+Editing a sidecar leaves the source audio unchanged. Exports write new WAVE
+files with a companion sidecar for information the audio file cannot hold.
+The [Python guide](docs/library.md) covers sample representations, block
+reads, annotations and reopening exported sounds.
 
 ## Supported formats
 
