@@ -322,6 +322,8 @@ def _kind(sound: Sound) -> str:
     if isinstance(sound, ChannelStackSound):
         return f"{len(sound.children)} files, one per channel group"
     if isinstance(sound, SegmentedSound):
+        if sound.kind == "sequence":
+            return f"sequence of {len(sound.children)} segments"
         gaps = sum(e.stop - e.start for e in sound.coverage) != sound.nframes
         return f"{len(sound.children)} segments" + (" with gaps" if gaps else "")
     return type(sound).__name__

@@ -2,14 +2,14 @@
 
 [![GitHub CI status](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
 
-`sound` reads audio recordings as NumPy arrays on demand, whether a recording
-occupies one file, spans successive files, or has channels stored separately.
-It also manages recording metadata and annotations, and exports selected
-stretches to new WAVE files.
+`sound` represents recordings and playback sequences as digital audio.
+It reads NumPy arrays on demand, manages metadata and annotations, and
+exports any stretch of a sound to a WAVE file.
 
-Use it to read short windows from an overnight field recording, process a long
-laboratory session in blocks, combine files split by a recorder, or locate
-samples by their recording time. Recordings can carry measured sample rates,
+Read short windows from an overnight field recording, combine a recorder's
+separate channel files, or arrange two calls into a thousand-trial auditory
+stimulus sequence. A human-readable YAML sidecar can describe the timeline
+without copying the source audio. Recordings can carry measured sample rates,
 timestamps with time zones, channel calibration descriptions, location
 information, and notes in readable text sidecars.
 

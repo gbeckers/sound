@@ -1,4 +1,4 @@
-"""Sidecar files — a YAML description of one recording.
+"""Sidecar files — a YAML description of a recording or playback sequence.
 
 A sidecar says which audio files make up a recording and how they sit on its
 timeline, and it overrides what the files say about themselves: sample rate,
@@ -18,6 +18,7 @@ import re
 import warnings
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import suppress
+from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -32,6 +33,7 @@ from ._datetimes import (
     in_utc,
     seconds_between,
 )
+from ._indices import as_index
 from ._metadata import copy_metadata, metadata_snapshot
 from ._persistence import _write_text, check_pending_save, destination_lock
 from ._segmented import SegmentedSound
@@ -52,6 +54,8 @@ _TOP_KEYS: Final = frozenset(
     {
         "sound",
         "segments",
+        "kind",
+        "nframes",
         "timing",
         "fill",
         "samplerate",
@@ -104,10 +108,22 @@ def _parse_datetime(where: str, value: Any) -> dt.datetime:
         ) from None
 
 
+def _frame(value: Any, name: str) -> int:
+    try:
+        index = as_index(value, name)
+    except TypeError as e:
+        raise ValueError(str(e)) from e
+    if index < 0:
+        raise ValueError(f"{name} must be nonnegative")
+    return index
+
+
 @dataclass(frozen=True)
 class Segment:
     """Simultaneous files and, optionally, when they start.
 
+    ``offset`` places the segment at a frame relative to the beginning of
+    the sound. It is mutually exclusive with ``start``.
     ``start`` may also be given as ISO 8601 text or a ``numpy.datetime64``
     (see :data:`~sound.DateTimeLike`); it is kept as a ``datetime``, naive if
     it has no offset or zone.
@@ -115,21 +131,28 @@ class Segment:
 
     files: tuple[str, ...]
     start: dt.datetime | None = None
+    offset: int | None = None
 
     def __post_init__(self) -> None:
+        if self.offset is not None:
+            if self.start is not None:
+                raise ValueError("a segment cannot have both start and offset")
+            object.__setattr__(self, "offset", _frame(self.offset, "offset"))
         if self.start is not None:
             object.__setattr__(self, "start", as_datetime(self.start, "start"))
 
     @classmethod
     def _from_item(cls, i: int, item: Any) -> Segment:
         where = f"segments[{i}]"
-        start = None
+        start = offset = None
         if isinstance(item, Mapping):
-            _check_keys(where, item, ("files", "start"))
+            _check_keys(where, item, ("files", "start", "offset"))
             if "files" not in item:
                 raise ValueError(f"`{where}` needs a `files` entry")
             if item.get("start") is not None:
                 start = _parse_datetime(f"{where}.start", item["start"])
+            if "offset" in item:
+                offset = _frame(item["offset"], f"{where}.offset")
             item = item["files"]
         if isinstance(item, str):
             item = [item]
@@ -142,10 +165,12 @@ class Segment:
                 f"`{where}` must be a file name, a list of file names, or a "
                 f"mapping with `files`; got {item!r}"
             )
-        return cls(tuple(item), start)
+        return cls(tuple(item), start, offset)
 
     def _to_item(self) -> Any:
         files: Any = self.files[0] if len(self.files) == 1 else list(self.files)
+        if self.offset is not None:
+            return {"files": files, "offset": self.offset}
         if self.start is None:
             return files
         return {"files": list(self.files), "start": self.start.isoformat()}
@@ -186,6 +211,10 @@ def _check_types(
 class Sidecar:
     """A parsed and validated sidecar.
 
+    ``kind`` defaults to ``recording``. A ``sequence`` puts digital silence
+    between segments and inherits no description from its sources.
+    ``nframes`` optionally sets the total length, including trailing intervals.
+
     Build one from YAML with :func:`load_sidecar`, from a plain mapping with
     :meth:`from_dict`, or directly. ``start`` may also be given as ISO 8601
     text or a ``numpy.datetime64`` (see :data:`~sound.DateTimeLike`), and is
@@ -207,6 +236,8 @@ class Sidecar:
     channels: tuple[Channel, ...] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
     usermetadata: Mapping[str, Any] = field(default_factory=dict)
+    kind: str = "recording"
+    nframes: int | None = None
 
     def __getattribute__(self, name: str) -> Any:
         # Keep the public dataclass fields (including replace/repr/equality)
@@ -219,6 +250,15 @@ class Sidecar:
     def __post_init__(self) -> None:
         if self.start is not None:
             object.__setattr__(self, "start", as_datetime(self.start, "start"))
+        if self.kind not in ("recording", "sequence"):
+            raise ValueError("kind must be 'recording' or 'sequence'")
+        if self.nframes is not None:
+            object.__setattr__(self, "nframes", _frame(self.nframes, "nframes"))
+        if self.kind == "sequence":
+            if self.fill is not None:
+                raise ValueError("a sequence cannot specify fill")
+            if self.timing == TIMING_EMBEDDED:
+                raise ValueError("a sequence cannot use embedded timing")
         if not self.segments:
             raise ValueError("a sidecar needs at least one segment")
         if self.timing not in (TIMING_CONTIGUOUS, TIMING_EMBEDDED):
@@ -305,6 +345,8 @@ class Sidecar:
             segments=tuple(
                 Segment._from_item(i, s) for i, s in enumerate(raw_segments)
             ),
+            kind=data.get("kind", "recording"),
+            nframes=_frame(data["nframes"], "nframes") if "nframes" in data else None,
             timing=data.get("timing", TIMING_CONTIGUOUS),
             fill=data.get("fill"),
             samplerate=data.get("samplerate"),
@@ -319,8 +361,12 @@ class Sidecar:
         """Independent editable plain data, with unset fields left out."""
         data: dict[str, Any] = {
             "sound": SCHEMA_VERSION,
-            "segments": [s._to_item() for s in self.segments],
         }
+        if self.kind != "recording":
+            data["kind"] = self.kind
+        if self.nframes is not None:
+            data["nframes"] = self.nframes
+        data["segments"] = [s._to_item() for s in self.segments]
         if self.timing != TIMING_CONTIGUOUS:
             data["timing"] = self.timing
         if self.fill is not None:
@@ -715,6 +761,8 @@ def write_sidecar(
     path: str | Path | None = None,
     *,
     overwrite: bool = False,
+    kind: str = "recording",
+    nframes: int | None = None,
     timing: str = TIMING_CONTIGUOUS,
     fill: float | None = None,
     samplerate: float | None = None,
@@ -748,6 +796,9 @@ def write_sidecar(
     overwrite :
         Replace an existing sidecar. Off by default, because rewriting loses
         any comments and hand edits in the existing file.
+    kind, nframes :
+        A recording (default) or a sequence with digital silence between
+        segments. The length in frames defaults to the last segment's end.
     timing, fill, samplerate, start, timezone, channels, metadata, usermetadata :
         The sidecar's fields; see the module documentation. Anything left out
         is not written, so the files' own values apply. ``start`` is a
@@ -769,18 +820,18 @@ def write_sidecar(
     """
     if isinstance(files, (str, Path)):
         files = [files]
-    groups: list[tuple[list[Path], dt.datetime | None]] = []
+    groups: list[tuple[list[Path], dt.datetime | None, int | None]] = []
     for item in files:
         if isinstance(item, Segment):
-            groups.append(([Path(f) for f in item.files], item.start))
+            groups.append(([Path(f) for f in item.files], item.start, item.offset))
         elif isinstance(item, (str, Path)):
-            groups.append(([Path(item)], None))
+            groups.append(([Path(item)], None, None))
         else:
-            groups.append(([Path(f) for f in item], None))
-    if not groups or not all(names for names, _ in groups):
+            groups.append(([Path(f) for f in item], None, None))
+    if not groups or not all(names for names, _, _ in groups):
         raise ValueError("write_sidecar needs at least one audio file per segment")
     if path is None:
-        path = default_sidecar_path([names for names, _ in groups])
+        path = default_sidecar_path([names for names, _, _ in groups])
     else:
         path = Path(path)
     if path.exists() and not overwrite:
@@ -789,9 +840,13 @@ def write_sidecar(
         )
     sidecar = Sidecar(
         segments=tuple(
-            Segment(tuple(relative_file_name(f, path) for f in names), segment_start)
-            for names, segment_start in groups
+            Segment(
+                tuple(relative_file_name(f, path) for f in names), segment_start, offset
+            )
+            for names, segment_start, offset in groups
         ),
+        kind=kind,
+        nframes=nframes,
         timing=timing,
         fill=fill,
         samplerate=samplerate,
@@ -833,8 +888,8 @@ def sound_from_sidecar(
     Sound
         A :class:`~sound.SegmentedSound` of segments, each an
         :class:`~sound.AudioFile` or, for several files, a
-        :class:`~sound.ChannelStackSound`. A recording that is one segment is
-        returned as that segment itself. Its
+        :class:`~sound.ChannelStackSound`. A single recording segment at zero
+        with no explicit total length is returned directly. The result's
         :attr:`~sound.Sound.source_path` is ``None``, as ``sidecar`` need not
         be a file; :func:`open_sound` sets it to the sidecar file.
 
@@ -853,7 +908,8 @@ def sound_from_sidecar(
             return when.replace(tzinfo=tz)
         return when
 
-    opened: list[Sound] = []
+    sequence = sidecar.kind == "sequence"
+    opened: dict[Path, AudioFile] = {}
     try:
         segments: list[Sound] = []
         starts: list[dt.datetime | None] = []
@@ -861,14 +917,20 @@ def sound_from_sidecar(
             files: list[Sound] = []
             for name in segment.files:
                 path = directory / name
-                check_pending_save(path)
-                if not path.exists():
-                    raise FileNotFoundError(f"sidecar lists a missing file: {path}")
-                audio = AudioFile(
-                    path, dtype=dtype, samplerate=sidecar.samplerate, timezone=tz
-                )
-                opened.append(audio)
-                check_pending_save(path)
+                audio = opened.get(path)
+                if audio is None:
+                    check_pending_save(path)
+                    if not path.exists():
+                        raise FileNotFoundError(f"sidecar lists a missing file: {path}")
+                    audio = AudioFile(
+                        path, dtype=dtype, samplerate=sidecar.samplerate, timezone=tz
+                    )
+                    opened[path] = audio
+                    check_pending_save(path)
+                elif not sequence:
+                    # Each recording occurrence gets its own placed time below.
+                    # Share only the underlying decoder and source data.
+                    audio = copy(audio)
                 files.append(audio)
             explicit = aware(segment.start)
             if i == 0 and sidecar.start is not None:
@@ -877,11 +939,17 @@ def sound_from_sidecar(
             start: dt.datetime | None
             if explicit is not None:
                 start = explicit
-            elif sidecar.timing == TIMING_EMBEDDED or i == 0:
+            elif not sequence and (
+                i == 0 or (sidecar.timing == TIMING_EMBEDDED and segment.offset is None)
+            ):
                 start = embedded
             else:
                 start = None
-            if start is None and sidecar.timing == TIMING_EMBEDDED:
+            if (
+                start is None
+                and sidecar.timing == TIMING_EMBEDDED
+                and segment.offset is None
+            ):
                 raise ValueError(
                     f"`timing: embedded` needs a timestamp in {segment.files[0]}, "
                     f"which has none; give segments[{i}] a `start`"
@@ -897,9 +965,15 @@ def sound_from_sidecar(
 
         anchor = starts[0]
         samplerate = segments[0].samplerate
-        offsets = [0]
+        offsets = [sidecar.segments[0].offset or 0]
+        if offsets[0] and anchor is not None and sidecar.start is None:
+            anchor = add_seconds(anchor, -offsets[0] / samplerate)
         for i in range(1, len(segments)):
             previous_end = offsets[-1] + segments[i - 1].nframes
+            frame = sidecar.segments[i].offset
+            if frame is not None:
+                offsets.append(frame)
+                continue
             start = starts[i]
             if start is None:
                 offsets.append(previous_end)
@@ -927,12 +1001,23 @@ def sound_from_sidecar(
                 f"the recording has {segments[0].nchannels}"
             )
         sound: Sound
-        if len(segments) == 1:
+        if (
+            not sequence
+            and len(segments) == 1
+            and not offsets[0]
+            and sidecar.nframes is None
+        ):
             sound = segments[0]
         else:
             try:
                 sound = SegmentedSound(
-                    segments, offsets, fill=sidecar.fill, channels=sidecar.channels
+                    segments,
+                    offsets,
+                    fill=sidecar.fill,
+                    channels=sidecar.channels,
+                    kind=sidecar.kind,
+                    nframes=sidecar.nframes,
+                    start_datetime=anchor,
                 )
             except ValueError as e:
                 message = str(e).replace("at child", "at segment")
@@ -940,37 +1025,38 @@ def sound_from_sidecar(
         # A one-segment recording can be a file or stack, not a SegmentedSound.
         # Its root policy must still reflect the sidecar's fill setting.
         sound._set_fill(sidecar.fill)
-        metadata = dict(opened[0].metadata)
+        metadata = {} if sequence else dict(segments[0].metadata)
         metadata.update(sidecar.metadata)
         if sidecar.usermetadata:
             metadata["usermetadata"] = dict(sidecar.usermetadata)
-        # Every segment gets the time that its place on the timeline implies,
-        # which is not necessarily what its file says.
-        for segment_sound, offset in zip(segments, offsets, strict=True):
-            placed = (
-                None if anchor is None else add_seconds(anchor, offset / samplerate)
-            )
-            own = segment_sound.start_datetime
-            moved = (placed is None) != (own is None) or (
-                placed is not None and own is not None and in_utc(placed) != in_utc(own)
-            )
-            if isinstance(segment_sound, AudioFile) and moved:
-                segment_sound.sources = {
-                    **segment_sound.sources,
-                    "start_datetime": "sidecar",
-                }
-            segment_sound._start_datetime = placed
+        # Sequence children describe sources and may occur at many offsets.
+        if not sequence:
+            for segment_sound, offset in zip(segments, offsets, strict=True):
+                placed = (
+                    None if anchor is None else add_seconds(anchor, offset / samplerate)
+                )
+                own = segment_sound.start_datetime
+                moved = (placed is None) != (own is None) or (
+                    placed is not None
+                    and own is not None
+                    and in_utc(placed) != in_utc(own)
+                )
+                if isinstance(segment_sound, AudioFile) and moved:
+                    segment_sound.sources = {
+                        **segment_sound.sources,
+                        "start_datetime": "sidecar",
+                    }
+                segment_sound._start_datetime = placed
         sound._start_datetime = anchor
         sound._set_description(channels=sidecar.channels, metadata=metadata)
         # For one segment this is an AudioFile, which would otherwise name its
         # own file; but the description came from the sidecar.
         sound._source_path = None
-        for opened_sound in opened:
-            if isinstance(opened_sound, AudioFile):
-                check_pending_save(opened_sound.path)
+        for path in opened:
+            check_pending_save(path)
         return sound
     except Exception:
-        for s in opened:
+        for s in opened.values():
             with suppress(Exception):
                 s.close()
         raise

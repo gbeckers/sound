@@ -1,4 +1,4 @@
-"""Sound recordings for science and field recording, read on demand."""
+"""Recordings and playback sequences, read on demand."""
 
 from importlib.metadata import PackageNotFoundError, version
 
@@ -31,7 +31,7 @@ from ._info import (
 )
 from ._persistence import SaveInProgressError, SaveRecoveryError, recover_save
 from ._samples import SampleFormat
-from ._segmented import SegmentedSound
+from ._segmented import SegmentedSound, Silence
 from ._sidecar import (
     AUDIO_SUFFIXES,
     SIDECAR_SUFFIX,
@@ -86,6 +86,7 @@ __all__ = [
     "Segment",
     "SegmentedSound",
     "Sidecar",
+    "Silence",
     "Sound",
     "UnreadableAudioError",
     "WriteResult",

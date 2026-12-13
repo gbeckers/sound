@@ -1,0 +1,9 @@
+sound: 1
+kind: sequence
+samplerate: 48000
+nframes: 192000
+segments:
+  - {files: standard.wav, offset: 24000}
+  - {files: standard.wav, offset: 72000}
+  - {files: deviant.wav, offset: 120000}
+channels: [speaker]
