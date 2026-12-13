@@ -1,6 +1,7 @@
 """Annotations: the file they are kept in, and what they are in seconds and hertz."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,6 +9,7 @@ from conftest import bext_chunk, ramp
 
 from sound import (
     Annotation,
+    AnnotationFile,
     AudioFile,
     annotation_table,
     annotations_path,
@@ -28,9 +30,11 @@ def test_annotations_are_kept_beside_the_recording(tmp_path):
 def test_annotations_are_written_and_read_back(tmp_path):
     path = tmp_path / "rec.annot.json"
     annotations = [
-        Annotation(481200, 502800, 0.0417, 0.125, None, "song", 'male, "perched"'),
+        Annotation(
+            481200, 502800, 0.0417, 0.125, None, "song", 'male, "perched"', id="song"
+        ),
         Annotation(10, 20, label="tick", channel=1, note="two\nlines"),
-        Annotation(0, 1),
+        Annotation(0, 1, id="tick"),
     ]
     assert write_annotations(path, annotations) == path
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -43,9 +47,9 @@ def test_annotations_are_written_and_read_back(tmp_path):
     # One annotation per line, and what is empty is left out.
     assert lines[4] == (
         '  {"start_frame": 481200, "stop_frame": 502800, "low": 0.0417, '
-        '"high": 0.125, "label": "song", "note": "male, \\"perched\\""},'
+        '"high": 0.125, "label": "song", "note": "male, \\"perched\\"", "id": "song"},'
     )
-    assert lines[6] == '  {"start_frame": 0, "stop_frame": 1}'
+    assert lines[6] == '  {"start_frame": 0, "stop_frame": 1, "id": "tick"}'
     assert lines[7:] == [" ]", "}"]
     assert json.loads(path.read_text(encoding="utf-8"))["version"] == 1
     assert read_annotations(path) == annotations
@@ -76,12 +80,18 @@ def test_the_settings_of_the_recording_are_kept_in_its_file(tmp_path):
 
 def test_settings_are_names_with_values_and_a_copy():
     given = {"threshold_db": 12.0}
-    annotation = Annotation(0, 10, edges="snap", snap=given)
+    annotation = Annotation(0, 10, id="a", edges="snap", snap=given)
     given["threshold_db"] = 3.0  # what was given is not what is kept
     assert annotation.snap == {"threshold_db": 12.0}
-    assert annotation == Annotation(0, 10, edges="snap", snap={"threshold_db": 12.0})
-    assert annotation != Annotation(0, 10, edges="snap", snap={"threshold_db": 3.0})
-    assert hash(annotation) == hash(Annotation(0, 10, edges="snap", snap=dict(given)))
+    assert annotation == Annotation(
+        0, 10, id="a", edges="snap", snap={"threshold_db": 12.0}
+    )
+    assert annotation != Annotation(
+        0, 10, id="a", edges="snap", snap={"threshold_db": 3.0}
+    )
+    assert hash(annotation) == hash(
+        Annotation(0, 10, id="a", edges="snap", snap=dict(given))
+    )
     for wrong in (3, "hop=32", [("hop", 32)], {1: 2}):
         with pytest.raises(ValueError, match="snap"):
             Annotation(0, 10, snap=wrong)
@@ -131,7 +141,7 @@ def test_other_keys_are_kept(tmp_path):
     assert lines[3] == ' "project": {"name": "synevo"},'
     assert lines[5] == (
         '  {"start_frame": 100, "stop_frame": 200, "label": "song", '
-        '"species": "Parus major", "sure": true},'
+        f'"id": "{first.id}", "species": "Parus major", "sure": true}},'
     )
     assert read_annotation_file(path).extra == read.extra
     with pytest.raises(ValueError, match="JSON"):
@@ -151,6 +161,8 @@ def _file(*annotations, **top):
         ("start_frame,stop_frame\n1,2\n", "not JSON"),
         ('{"annotations": []}', "not a file of annotations"),
         (_file(version=2), "later version of sound"),
+        (_file({"start_frame": 1, "stop_frame": None, "id": ""}), "nonempty text"),
+        (_file({"start_frame": 1, "stop_frame": None, "id": 45}), "must be text"),
         (_file({"start_frame": 1}), "annotation 1: `stop_frame`"),
         (
             _file(
@@ -219,7 +231,7 @@ def test_an_annotation_of_a_sound_from_seconds_and_hertz(make_wav):
             0.125,
             "song",
         )
-        assert Annotation.of(sound, 10.2, 20.5) == Annotation(10, 21)
+        assert Annotation.of(sound, 10.2, 20.5, id="a") == Annotation(10, 21, id="a")
         # All frequencies are none in particular; one side is a band.
         assert Annotation.of(sound, 0, 5, 0, 30000).low is None
         assert Annotation.of(sound, 0, 5, 1200).high == 0.5
@@ -466,7 +478,7 @@ def test_an_id_is_used_once_in_a_file(tmp_path):
     with pytest.raises(ValueError, match=r"annotation 4.*taken"):
         read_annotations(path)
     ids = {new_annotation_id() for _ in range(100)}
-    assert len(ids) == 100 and all(len(i) == 8 for i in ids)
+    assert len(ids) == 100 and all(len(i) == 32 for i in ids)
     assert new_annotation_id(taken=ids) not in ids
 
 
@@ -476,8 +488,8 @@ def test_the_part_finds_its_whole():
     bout = Annotation(0, 1000, id="b", level="song")
     left = Annotation(0, 400, id="s1", level="song", channel=0)
     right = Annotation(400, 900, id="s2", level="song", channel=1)
-    nameless = Annotation(0, 1000, level="song")
-    songs = [bout, left, right, nameless]
+    marker = Annotation(100, level="song")
+    songs = [bout, left, right, marker]
     # The middle decides; the shortest of those that hold it wins.
     assert find_parent(Annotation(300, 480, channel=0), songs, "song") is left
     assert find_parent(Annotation(380, 500, channel=1), songs, "song") is right
@@ -509,7 +521,10 @@ def test_raven_tables_are_read_back_as_they_were_written(make_wav):
     with open_sound(wav) as sound:
         target = write_raven_selections(raven_selections_path(wav), annotations, sound)
         back = read_raven_selections(target, sound)
-    assert back == annotations
+    # Raven has no source ID column. Each imported selection gets a new ID.
+    for original, imported in zip(annotations, back, strict=True):
+        assert original.id != imported.id
+        assert replace(imported, id=original.id) == original
     assert back[0].extra == {"species": "P"}
 
 
@@ -590,3 +605,159 @@ def test_an_annotation_of_a_sound_with_its_structure(make_wav):
         frozenset({"buzz"}),
         "x",
     )
+
+
+def test_points_roundtrip_without_implied_duration(tmp_path, make_wav):
+    from sound import find_parent, write_raven_selections
+
+    song = Annotation(0, 1000, level="song")
+    onset = Annotation(0, label="onset", parent=song.id)
+    end = Annotation(1000)
+    assert onset.is_point and not song.is_point
+    assert find_parent(onset, [song], "song") is song
+    assert find_parent(end, [song], "song") is None
+    with pytest.raises(ValueError):
+        Annotation(-1)
+    with pytest.raises(ValueError):
+        Annotation(1, 1)
+
+    path = tmp_path / "events.annot.json"
+    document = AnnotationFile((onset, song, end))
+    document.write(path)
+    assert json.loads(path.read_text())["annotations"][0]["stop_frame"] is None
+    assert read_annotation_file(path) == document
+    wav = make_wav("events.wav", ramp(2000), 1000)
+    with open_sound(wav) as snd:
+        with pytest.raises(ValueError, match="nonnegative"):
+            Annotation.of(snd, -0.1)
+        assert Annotation.of(snd, 0.0016, seconds=True).start == 2
+        assert Annotation.of(snd, 2.5).start == 2
+        assert Annotation.of(snd, 3.5).start == 4
+        row = annotation_table(document, snd)[2]
+        assert row["start_s"] == 1
+        assert row["duration_s"] is row["stop_s"] is row["stop_datetime"] is None
+        target = tmp_path / "selections.txt"
+        target.write_text("original")
+        with pytest.raises(ValueError, match="point"):
+            write_raven_selections(target, document, snd)
+        assert target.read_text() == "original"
+
+
+def test_legacy_id_assignment_and_editing(tmp_path):
+    path = tmp_path / "rec.annot.json"
+    row = {"start_frame": 1, "stop_frame": 2}
+    path.write_text(_file(row, row, {**row, "id": "existing"}))
+    original = path.read_bytes()
+    doc = read_annotation_file(path)
+    a, b, c = doc
+    assert a.id and b.id and a.id != b.id
+    assert c.id == "existing"
+    assert doc == read_annotation_file(path)
+    assert path.read_bytes() == original
+    doc = doc.replace(a.id, start=0, label="A")
+    replace(doc, annotations=tuple(reversed(doc.annotations))).write(path)
+    assert [item.id for item in read_annotations(path)] == [c.id, b.id, a.id]
+    assert all(item["id"] for item in json.loads(path.read_text())["annotations"])
+    with pytest.raises(KeyError):
+        doc.replace("unknown", label="B")
+    with pytest.raises(ValueError, match="preserve"):
+        doc.replace(a.id, id="replacement")
+
+
+def test_parent_integrity_on_read_and_write(tmp_path):
+    path = tmp_path / "rec.annot.json"
+    a = Annotation(0, id="a", parent="b")
+    b = Annotation(10, id="b", parent="c")
+    c = Annotation(20, id="c", parent="a")
+    for items, message in [([a], "unknown parent"), ([a, b, c], "cycle")]:
+        with pytest.raises(ValueError, match=message):
+            AnnotationFile(items)
+        path.write_text(
+            _file(
+                *[
+                    {
+                        "start_frame": i.start,
+                        "stop_frame": None,
+                        "id": i.id,
+                        "parent": i.parent,
+                    }
+                    for i in items
+                ]
+            )
+        )
+        with pytest.raises(ValueError, match=message):
+            read_annotation_file(path)
+        original = path.read_bytes()
+        with pytest.raises(ValueError, match=message):
+            write_annotations(path, items)
+        assert path.read_bytes() == original
+
+
+def test_document_edit_preserves_metadata_and_unknown_methods(tmp_path):
+    path = tmp_path / "birds.annot.json"
+    data = {"bird": {"rings": ["red", "blue"]}}
+    methods = {"lab": {"version": 1, "settings": [None, 2.5, True]}}
+    a = Annotation(10, 20, usermetadata=data, extensions=methods, extra={"legacy": 1})
+    doc = AnnotationFile(
+        (a,), usermetadata=data, extensions=methods, extra={"project": "birds"}
+    )
+    data["bird"]["rings"].clear()
+    methods["lab"].clear()
+    for thing in (a, doc):
+        thing.usermetadata["bird"]["rings"].clear()
+        thing.extensions["lab"].clear()
+        assert thing.usermetadata["bird"]["rings"] == ["red", "blue"]
+        assert thing.extensions["lab"]["settings"] == [None, 2.5, True]
+    doc.write(path)
+    expected = json.loads(path.read_text())
+    expected["annotations"][0]["label"] = "changed"
+    read_annotation_file(path).replace(a.id, label="changed").write(path)
+    assert json.loads(path.read_text()) == expected
+    assert a.label == ""
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"extensions": {"lab": 1}},
+        {"extensions": {"": {}}},
+        {"usermetadata": {"bad": float("inf")}},
+        {"usermetadata": {"nested": {3: "key"}}},
+        {"usermetadata": []},
+    ],
+)
+def test_invalid_annotation_metadata(kwargs):
+    with pytest.raises(ValueError):
+        Annotation(0, **kwargs)
+    with pytest.raises(ValueError):
+        AnnotationFile(**kwargs)
+
+
+def test_legacy_and_new_method_data_survive_a_label_edit(tmp_path):
+    path = tmp_path / "call.annot.json"
+    settings = {"method": {"thresholds": [0.1, 0.2]}}
+    item = Annotation(
+        0, 100, snap=settings, edges="snap", extensions={"other": settings}
+    )
+    document = AnnotationFile((item,), snap=settings)
+    document.write(path)
+    settings["method"].clear()
+    item.snap["method"].clear()
+    document.snap["method"].clear()
+    edited = replace(item, label="A")
+    write_annotations(path, [edited], snap=document.snap, extra=document.extra)
+    saved = read_annotation_file(path)
+    assert saved.annotations == (edited,)
+    assert (
+        saved.snap
+        == edited.snap
+        == edited.extensions["other"]
+        == {"method": {"thresholds": [0.1, 0.2]}}
+    )
+
+
+def test_recursive_metadata_is_rejected():
+    cycle = {}
+    cycle["self"] = cycle
+    with pytest.raises(ValueError, match="cyclic"):
+        Annotation(0, usermetadata=cycle)

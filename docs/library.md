@@ -492,72 +492,68 @@ and shows the result in the Sidecar tab before anything is saved.
 
 ## Annotations
 
-Stretches of a recording that were marked in the browser of
-[soundexplorer](https://github.com/gbeckers/soundexplorer), or that you mark from Python, are kept in a file beside
-it, `night.annot.json` for `night.wav`. It is plain text (JSON) with one
-annotation per line; [the reference](api.md#annotations) says what is in it.
+An annotation marks a point or an interval on the timeline of a sound.
+For instance, you might label a call and mark a particular event within it.
+Both can refer to the same channel and the same individual.
 
 ```python
-from sound import (
-    Annotation, annotation_table, annotations_path,
-    open_sound, read_annotations, write_annotations,
-)
-
-path = annotations_path("night.wav")          # night.annot.json
-with open_sound("night.wav") as snd:
-    for row in annotation_table(path, snd):   # in seconds, hertz, time of day
-        print(row["label"], row["start_s"], row["low_hz"], row["start_datetime"])
-
-    found = read_annotations(path)
-    found.append(Annotation.of(snd, 12.5, 13.1, 3000, 6000, seconds=True, label="call"))
-    write_annotations(path, found)
-```
-
-Annotations can be parts of others, such as the syllables of a song. Each
-can have an `id`, a `level` (free text, such as `song` or `syllable`), the
-`id` of its `parent`, and `flags`; {func}`~sound.find_parent` finds the
-annotation of a level that another lies in, and
-{func}`~sound.new_annotation_id` gives an `id` that is not taken:
-
-```python
-import dataclasses
-from sound import find_parent, new_annotation_id
+from sound import Annotation, AnnotationFile, annotations_path, open_sound
 
 with open_sound("night.wav") as snd:
-    found = read_annotations(path)
-    syllable = Annotation.of(snd, 12.45, 12.70, 3000, 6000, seconds=True,
-                             channel=1, level="syllable", label="A")
-    song = find_parent(syllable, found, "song")
-    found.append(dataclasses.replace(
-        syllable, id=new_annotation_id(a.id for a in found),
-        parent=song.id if song else ""))
+    call = Annotation.of(
+        snd, 12.5, 13.1, 3000, 6000, seconds=True, channel=0,
+        label="call", usermetadata={"individual": "bird_03"},
+    )
+    peak = Annotation.of(
+        snd, 12.62, seconds=True, channel=0, label="peak", parent=call.id,
+    )
+
+path = annotations_path("night.wav", "example")
+document = AnnotationFile((call, peak))
+document.write(path)  # creates or replaces night.example.annot.json
 ```
 
-An annotation can also say how its start and stop were placed (`edges`), and
-keep what a program found them with: its settings by name (`snap`), the level
-of the background (`floor_db`, `floor_from`) and the rough box it looked in
-(`rough`). This library keeps these as they are and does not look into the
-settings. Finding edges in the sound is done by
-[soundlab](https://github.com/gbeckers/soundexplorer), which builds on this library.
+Frames count from zero. An interval includes its start and excludes its stop.
+A point has `stop=None` and `is_point=True`. A point has no implied duration.
+`Annotation.of` widens intervals to whole frames and rounds points to the
+nearest frame, with ties to even. For exact integer positions use
+`Annotation(48000)` or `Annotation(48000, 60000)` directly.
 
-The settings of the recording are kept in the file too:
+Each annotation gets an ID when created. To retain IDs, metadata and
+application settings during an edit, read and write the complete document.
 
 ```python
-from sound import read_annotation_file
+from sound import annotation_table, read_annotation_file
 
-kept = read_annotation_file(path)
-settings = dict(kept.snap or {})
-settings["threshold_db"] = 9
-write_annotations(path, kept, snap=settings)
+document = read_annotation_file(path)
+edited = document.replace(call.id, label="contact call")
+edited.write(path)
 ```
 
-These are opaque settings recorded for an annotating tool; `sound` neither
-interprets them nor applies defaults when they are absent.
+The original document is unchanged in memory. Use `dataclasses.replace`
+to change the collection itself, for example to append a new annotation
+with `replace(document, annotations=(*document.annotations, new))`.
+{func}`~sound.read_annotations` returns just the list for analysis and
+omits document-level information.
+
+A `parent` must reference another annotation in the document. Cycles are
+invalid. Levels such as `song` and `syllable` are free text. The library
+imposes no ordering of levels or containment rule. {func}`~sound.find_parent`
+can suggest an enclosing interval using a point or an interval's midpoint.
+
+Both annotations and documents have `usermetadata` for your own properties
+and `extensions` for application data. For example, an application could store
+`extensions={"mytool": {"method": "manual", "version": 1}}`. Use JSON objects
+with string keys, lists, strings, finite numbers, booleans and null values.
+The library copies these mappings on input and returns independent snapshots.
+See the [annotation reference](api.md#annotations) for the JSON representation.
 
 Each person annotating a recording can keep a file of their own,
 `annotations_path("night.wav", "hanna")` (`night.hanna.annot.json`), and a
 selection table of Raven, or of a tool that writes its format, is read with
-{func}`~sound.read_raven_selections`.
+{func}`~sound.read_raven_selections`. Raven interchange loses annotation
+identity, relationships and extensions. The exporter rejects points. Pass
+`[a for a in document if not a.is_point]` to export only the intervals.
 
 The file holds frames and fractions of the sample rate;
 {func}`~sound.annotation_table` converts them with the sample rate and start
@@ -707,8 +703,8 @@ samples = snd.read_frames(frame, 1024, channels=[0])
 
 Use `math.floor`/`math.ceil` when bounding an interval is the intended operation.
 `frame_at` and `read_at` retain their existing nearest-frame rounding.
-`Annotation.of` still explicitly widens real-valued endpoints with floor/ceil;
-with `seconds=True` it first converts seconds using the sample rate. Direct
+`Annotation.of` widens intervals with floor/ceil and rounds points to the nearest frame.
+With `seconds=True` it first converts seconds using the sample rate. Direct
 `Annotation` frame/channel arguments, and rough-box frames attached to it, must
 already be integer indices. Saving never silently truncates annotation frames.
 `Box` retains its named-tuple interface.
