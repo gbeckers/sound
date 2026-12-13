@@ -1,0 +1,7 @@
+{
+  "format": "sound-annotations",
+  "version": 1,
+  "annotations": [
+    {"id": "a", "start_frame": 10, "stop_frame": 20, "stop_frame": null}
+  ]
+}

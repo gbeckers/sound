@@ -547,7 +547,7 @@ and `extensions` for application data. For example, an application could store
 `extensions={"mytool": {"method": "manual", "version": 1}}`. Use JSON objects
 with string keys, lists, strings, finite numbers, booleans and null values.
 The library copies these mappings on input and returns independent snapshots.
-See the [annotation reference](api.md#annotations) for the JSON representation.
+See the [annotation specification](annotation-format.md) for the JSON representation.
 
 ### Checking the source of annotations
 

@@ -496,7 +496,7 @@ sample rate, 0 to 0.5) and a channel, and with a label, a note and a structure
 (`id`, `level`, `parent`, `flags`). Use the complete source filename to
 distinguish `night.wav.annot.json` from `night.sound.yaml.annot.json`.
 An optional variant precedes the suffix, as in `night.wav.hanna.annot.json`.
-See [the annotation reference](api.md#annotations) for the JSON format.
+The [annotation specification](annotation-format.md) defines the JSON fields.
 
 - **Source association.** A bound document records the source path and the
   resolved arrangement of files, frames and channels when it was created.

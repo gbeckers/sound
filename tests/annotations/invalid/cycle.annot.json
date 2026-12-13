@@ -1,0 +1,8 @@
+{
+  "format": "sound-annotations",
+  "version": 1,
+  "annotations": [
+    {"id": "a", "parent": "b", "start_frame": 0, "stop_frame": 100},
+    {"id": "b", "parent": "a", "start_frame": 10, "stop_frame": 20}
+  ]
+}

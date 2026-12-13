@@ -171,6 +171,7 @@ on the installed backend. Audio export writes WAVE files.
 - [Reading recordings in Python](docs/library.md)
 - [How audio files are read](docs/reading-files.md)
 - [Sound sidecar file format](docs/sidecar-format.md)
+- [Sound annotation file format](docs/annotation-format.md)
 - [Library design](docs/design.md)
 - [API reference](docs/api.md)
 

@@ -50,6 +50,7 @@ return physical quantities on request.
   formats, and limitations of MP3 timing.
 - [API reference](api.md): classes, functions, arguments, and exceptions.
 - [Sound sidecar file format](sidecar-format.md) defines the fields and their interpretation.
+- [Sound annotation file format](annotation-format.md) defines points, intervals and source layouts.
 - [Library design](design.md) explains numerical conventions and implementation decisions.
 
 `sound` provides recording access for Python programs and notebooks rather
@@ -70,6 +71,7 @@ library
 
 api
 sidecar-format
+annotation-format
 reading-files
 ```
 
