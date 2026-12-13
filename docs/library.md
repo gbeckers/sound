@@ -485,10 +485,7 @@ write_sidecar(segments)                # card/….sound.yaml
 
 Files are taken to be recorded at the same time when they are in the same
 folder and say that they start at the same moment with the same length. Files
-that do not say when they start are kept apart. In the explorer of
-[soundexplorer](https://github.com/gbeckers/soundexplorer), **New recording from selection** in the menu of the
-right mouse button does the same for the files and folders that are selected,
-and shows the result in the Sidecar tab before anything is saved.
+that do not say when they start are kept apart.
 
 ## Annotations
 
@@ -554,7 +551,7 @@ See the [annotation specification](annotation-format.md) for the JSON representa
 {func}`~sound.annotations_path` appends `.annot.json` to the complete filename.
 A WAVE file and a sidecar therefore have distinct defaults, `night.wav.annot.json`
 and `night.sound.yaml.annot.json`. For independent annotations, use a variant
-such as `annotations_path("night.wav", "hanna")` for `night.wav.hanna.annot.json`.
+such as `annotations_path("night.wav", "joan")` for `night.wav.joan.annot.json`.
 
 A document created with `AnnotationFile.from_sound` remembers the sound's
 source and the arrangement of its files. You can reopen it without the audio

@@ -1,0 +1,38 @@
+# Release notes
+
+## 0.2.0
+
+This release introduces a new API for working with recordings and playback
+sequences. It requires Python 3.12 or newer and is incompatible with 0.1.0.
+If a project depends on the earlier API, pin `sound==0.1.0` until you have
+adapted and tested its code.
+
+### Working with recordings
+
+- Open audio files directly or open a `.sound.yaml` description to apply
+  timing, channel information, calibration and metadata. Opening an audio
+  file ignores neighboring sidecars.
+- Read a window across file boundaries by frame or time of day. Stack
+  simultaneous files as channels and distinguish gaps in recordings from
+  intentional silence in playback sequences.
+- Read samples in their native representation or as floating amplitudes.
+  Request calibrated amplitudes explicitly with `calibrated=True`.
+- Export a region or an entire sound to WAVE. Use `python -m sound info`
+  to inspect a file or sidecar from the command line.
+
+### Playback sequences and annotations
+
+- Schedule repeated sounds at frame offsets and render a playback file
+  without first copying the individual stimuli.
+- Store labeled points and intervals with persistent IDs, optional channel
+  and frequency bounds, and parent relationships. Bind an annotation
+  document to a sound to check its frame and channel arrangement.
+- Exchange interval annotations with Raven selection tables.
+
+The [sidecar specification](docs/sidecar-format.md) and
+[annotation specification](docs/annotation-format.md) both define version 1.
+Their version numbers are independent of the Python package version.
+
+## 0.1.0 — 2020-02-21
+
+First release on [PyPI](https://pypi.org/project/sound/0.1.0/).

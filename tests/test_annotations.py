@@ -264,8 +264,8 @@ def test_file_samplerate_of_a_file_with_its_own_sidecar(make_wav):
 def test_annotations_of_others_are_kept_in_annotations_of_their_own(tmp_path):
     from sound import annotations_path
 
-    assert annotations_path(tmp_path / "night.wav", "hanna") == (
-        tmp_path / "night.wav.hanna.annot.json"
+    assert annotations_path(tmp_path / "night.wav", "joan") == (
+        tmp_path / "night.wav.joan.annot.json"
     )
     assert (
         annotations_path("night.sound.yaml", "a_1-b").name

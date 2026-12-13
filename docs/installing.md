@@ -1,10 +1,15 @@
 # Installing
 
-Python 3.12 or newer is required. Install from GitHub:
+Install from PyPI with Python 3.12 or newer.
 
 ```sh
-python -m pip install "sound @ git+https://github.com/gbeckers/sound"
+python -m pip install "sound>=0.2.0"
 ```
+
+The minimum version in this command prevents installing the incompatible
+0.1.0 API. To reproduce an environment using this release, specify
+`sound==0.2.0`. See the [release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md)
+before upgrading existing projects.
 
 Dependencies are NumPy, PyYAML (for sidecars), and
 [soundfile](https://python-soundfile.readthedocs.io) (for formats other than
@@ -33,12 +38,14 @@ python -m sound info recording.sound.yaml
 The first command reports the audio file's own information. The second
 applies the named sidecar. The same choice applies to `python -m sound benchmark`.
 
-## Graphical tools
+## Development version
 
-For graphical browsing and sidecar editing, see
-[soundexplorer](https://github.com/gbeckers/soundexplorer). If it is installed,
-{meth}`~sound.Sound.browse` opens its browser for a recording. The GUI is
-provided by that package rather than by `sound`.
+To try the latest code on the main branch, install from GitHub with Git
+available on your system.
+
+```sh
+python -m pip install "sound @ git+https://github.com/gbeckers/sound@main"
+```
 
 ## For development
 

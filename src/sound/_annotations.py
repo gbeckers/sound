@@ -400,7 +400,7 @@ def annotations_path(recording: str | Path, variant: str | None = None) -> Path:
         returned as it is.
     variant :
         For annotations kept apart from the others, for instance those of one
-        of several annotators: ``night.wav.hanna.annot.json`` for ``"hanna"``.
+        of several annotators: ``night.wav.joan.annot.json`` for ``"joan"``.
         Letters, digits, ``_`` and ``-`` only.
     """
     recording = Path(recording)

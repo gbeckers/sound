@@ -1,0 +1,5 @@
+include CHANGELOG.md
+include docs/*.md docs/conf.py
+include tests/*.py
+recursive-include tests/sidecars *.sound.yaml
+recursive-include tests/annotations *.annot.json

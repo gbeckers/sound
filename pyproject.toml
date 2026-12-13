@@ -1,7 +1,8 @@
 [project]
 name = "sound"
 version = "0.2.0"
-description = "Python library for scientists and field recordists working with audio recordings"
+description = "Read, arrange, annotate and export audio recordings and playback sequences"
+readme = "README.md"
 authors = [{name="Gabriël Beckers"}]
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
@@ -15,7 +16,6 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     'Intended Audience :: Education',
-    'Intended Audience :: Developers',
     'Intended Audience :: Information Technology',
     'Intended Audience :: Science/Research',
 ]
@@ -117,4 +117,6 @@ close-quotes-on-newline = true
 
 [project.urls]
 Homepage = "https://github.com/gbeckers/sound"
+Documentation = "https://github.com/gbeckers/sound/tree/main/docs"
+Changelog = "https://github.com/gbeckers/sound/blob/main/CHANGELOG.md"
 Issues = "https://github.com/gbeckers/sound/issues"

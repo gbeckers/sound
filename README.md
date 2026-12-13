@@ -1,6 +1,6 @@
 # sound
 
-[![GitHub CI status](https://github.com/gbeckers/sound/workflows/Test/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
+[![GitHub CI status](https://github.com/gbeckers/sound/actions/workflows/test.yml/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
 
 `sound` represents recordings and playback sequences as digital audio.
 It reads NumPy arrays on demand, manages metadata and annotations, and
@@ -18,15 +18,18 @@ information, and notes in readable text sidecars.
 
 ## Install
 
-Python 3.12 or newer is required. Install from GitHub:
+Install from PyPI with Python 3.12 or newer.
 
 ```sh
-python -m pip install "sound @ git+https://github.com/gbeckers/sound"
+python -m pip install "sound>=0.2.0"
 ```
+
+Version 0.2.0 introduces a new API. If you use 0.1.0, see the
+[release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md) before upgrading.
 
 Dependencies are NumPy, PyYAML (for sidecars), and `soundfile` (for formats
 read through libsndfile). The library is implemented in Python; its dependencies
-include compiled components. See [installation details](docs/installing.md).
+include compiled components. See [installation details](https://github.com/gbeckers/sound/blob/main/docs/installing.md).
 
 ## Quick start
 
@@ -113,9 +116,8 @@ Each offset counts frames from the beginning of the sequence. The standard
 plays at 0.5 and 1.5 seconds and the deviant at 2.5 seconds. The rest of
 the four seconds is silence.
 
-You can preview the YAML directly in
-[Sound Explorer](https://github.com/gbeckers/soundexplorer) or write the
-sequence to a WAVE file.
+Open the sequence like a recording to read any part of it, or write the
+whole sequence to a WAVE file.
 
 ```python
 import sound
@@ -124,7 +126,7 @@ with sound.open_sound("stimuli.sound.yaml") as snd:
     snd.write("playback.wav")
 ```
 
-See [playback sequences](docs/library.md#playback-sequences) for a Python
+See [playback sequences](https://github.com/gbeckers/sound/blob/main/docs/library.md#playback-sequences) for a Python
 example that schedules 1,000 presentations of two calls.
 
 ## Other recording arrangements
@@ -135,7 +137,7 @@ example that schedules 1,000 presentations of two calls.
   In a recording, gaps represent missing audio. Reading across a gap raises
   an error unless you explicitly supply a fill value.
 
-See [recordings of several files](docs/library.md#recordings-of-several-files)
+See [recordings of several files](https://github.com/gbeckers/sound/blob/main/docs/library.md#recordings-of-several-files)
 for examples.
 
 ## Metadata, calibration and annotations
@@ -144,18 +146,18 @@ Sidecars can supply a measured sample rate, a time zone, channel names,
 calibration, recording location and equipment details. You can add your
 own fields under `usermetadata`.
 
-Pass [`calibrated=True`](docs/library.md#reading-calibrated-samples) to read
+Pass [`calibrated=True`](https://github.com/gbeckers/sound/blob/main/docs/library.md#reading-calibrated-samples) to read
 floating samples in each selected channel's physical unit. Ordinary reads
 leave the scales unapplied. Segments of a recording must have matching
 declared calibration unless you supply a common replacement.
 
-[Annotations](docs/library.md#annotations) store labeled points and intervals with
+[Annotations](https://github.com/gbeckers/sound/blob/main/docs/library.md#annotations) store labeled points and intervals with
 optional frequency bands in separate JSON files. You can inspect both
 sidecars and annotations in a text editor and track them in version control.
 
 Editing a sidecar leaves the source audio unchanged. Exports write new WAVE
 files with a companion sidecar for information the audio file cannot hold.
-The [Python guide](docs/library.md) covers sample representations, block
+The [Python guide](https://github.com/gbeckers/sound/blob/main/docs/library.md) covers sample representations, block
 reads, annotations and reopening exported sounds.
 
 ## Supported formats
@@ -165,22 +167,18 @@ Recorder metadata such as `bext` and `iXML` can also be inspected. Other formats
 such as FLAC, are read through libsndfile via `soundfile`; availability depends
 on the installed backend. Audio export writes WAVE files.
 
-## Documentation and graphical tools
+## Documentation
 
-- [Installing](docs/installing.md)
-- [Reading recordings in Python](docs/library.md)
-- [How audio files are read](docs/reading-files.md)
-- [Sound sidecar file format](docs/sidecar-format.md)
-- [Sound annotation file format](docs/annotation-format.md)
-- [Library design](docs/design.md)
-- [API reference](docs/api.md)
+- [Installing](https://github.com/gbeckers/sound/blob/main/docs/installing.md)
+- [Reading recordings in Python](https://github.com/gbeckers/sound/blob/main/docs/library.md)
+- [How audio files are read](https://github.com/gbeckers/sound/blob/main/docs/reading-files.md)
+- [Sound sidecar file format](https://github.com/gbeckers/sound/blob/main/docs/sidecar-format.md)
+- [Sound annotation file format](https://github.com/gbeckers/sound/blob/main/docs/annotation-format.md)
+- [Library design](https://github.com/gbeckers/sound/blob/main/docs/design.md)
+- [API reference](https://github.com/gbeckers/sound/blob/main/docs/api.md)
 
 The documentation can also be built as a website with Sphinx; see the
-[development instructions](docs/installing.md#for-development).
-
-For graphical browsing and sidecar editing, see
-[soundexplorer](https://github.com/gbeckers/soundexplorer), which builds on
-`sound`. This library is intended for use in Python programs and notebooks.
+[development instructions](https://github.com/gbeckers/sound/blob/main/docs/installing.md#for-development).
 
 ## Contributing and feedback
 
@@ -188,16 +186,16 @@ Bug reports, unclear behavior, and requests are welcome in the
 [issue tracker](https://github.com/gbeckers/sound/issues). For a file-reading
 problem, include the recorder model, file format, error message, and a small
 example file if you can share one. See the
-[development instructions](docs/installing.md#for-development) to work on the code.
+[development instructions](https://github.com/gbeckers/sound/blob/main/docs/installing.md#for-development) to work on the code.
 
 ## Use of AI in development
 
 `sound` is developed by Gabriël Beckers with AI assistance, disclosed in commit
 messages when used. Code changes are requested by the human maintainer and
 committed only after review of the diffs, manual testing, and approval.
-[AGENTS.md](AGENTS.md) defines the rules for AI assistance. The maintainer
+[AGENTS.md](https://github.com/gbeckers/sound/blob/main/AGENTS.md) defines the rules for AI assistance. The maintainer
 retains responsibility for the code and scientific decisions.
 
 ## License
 
-BSD 3-Clause; see [LICENSE](LICENSE).
+BSD 3-Clause. See [LICENSE](https://github.com/gbeckers/sound/blob/main/LICENSE).

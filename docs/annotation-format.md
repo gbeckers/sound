@@ -26,7 +26,7 @@ underscores or hyphens.
 | --- | --- | --- |
 | `night.wav` | None | `night.wav.annot.json` |
 | `night.sound.yaml` | None | `night.sound.yaml.annot.json` |
-| `night.sound.yaml` | `hanna` | `night.sound.yaml.hanna.annot.json` |
+| `night.sound.yaml` | `joan` | `night.sound.yaml.joan.annot.json` |
 
 These names help applications find files. Only the contents establish a
 source association. Custom names and separate directories are allowed.

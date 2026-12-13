@@ -53,10 +53,6 @@ return physical quantities on request.
 - [Sound annotation file format](annotation-format.md) defines points, intervals and source layouts.
 - [Library design](design.md) explains numerical conventions and implementation decisions.
 
-`sound` provides recording access for Python programs and notebooks rather
-than signal analysis. For graphical browsing and sidecar editing, see
-[soundexplorer](https://github.com/gbeckers/soundexplorer), which builds on it.
-
 ```{toctree}
 :caption: Using it
 :maxdepth: 2
