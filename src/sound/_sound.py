@@ -71,7 +71,7 @@ class WriteResult:
 
 @dataclass(frozen=True)
 class Extent:
-    """A half-open frame range, ``[start, stop)``, recorded in every channel."""
+    """A half-open frame range, ``[start, stop)``, defined in every channel."""
 
     start: int
     stop: int
@@ -197,7 +197,7 @@ class Sound(ABC):
         arrays, or full-width integer PCM codes for integer arrays. Give
         ``SampleFormat("pcm", 24)`` for right-aligned PCM24 in int32.
     coverage :
-        Ordered, non-overlapping recorded frame ranges shared by every channel.
+        Ordered, non-overlapping frame ranges with known samples in every channel.
         Adjacent ranges merge. ``None`` means all frames; an empty sequence
         means none. Filled gaps never become recorded coverage.
     fill :
@@ -358,7 +358,7 @@ class Sound(ABC):
 
     @property
     def coverage(self) -> tuple[Extent, ...]:
-        """Canonical recorded ranges shared by every channel, excluding fills."""
+        """Ranges with known samples in every channel, including silence but excluding fills."""
         return self._coverage
 
     @property

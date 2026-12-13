@@ -1,8 +1,8 @@
 # Reading recordings in Python
 
-A recording is a {class}`~sound.Sound`: something with a sample rate, a number
-of frames and channels, and perhaps a time at which it started. Its samples
-are read from disk when you ask for them, as NumPy arrays of shape
+Recordings and playback sequences share the {class}`~sound.Sound` interface.
+Each has a sample rate, a number of frames and channels, and an optional
+start time. Request samples as NumPy arrays of shape
 `(frames, channels)`.
 
 ## Opening
@@ -337,6 +337,47 @@ does not guarantee a cold cache; a network server's cache is unaffected. With `-
 each part is read once before it is timed, which shows how fast reading is
 when the data is already in memory. The command reads only: it writes nothing
 and changes no settings.
+
+## Playback sequences
+
+Suppose an experiment presents 900 standards and 100 deviants at one-second
+intervals. The following example repeats a fixed ten-trial block. In a real
+experiment take the order and onset frames from the experimental design.
+Both calls must be mono, sampled at 48 kHz and at most one second long.
+
+```python
+from sound import Segment, open_sound, write_sidecar
+
+order = (["standard.wav"] * 9 + ["deviant.wav"]) * 100
+trials = [
+    Segment((name,), offset=i * 48000)
+    for i, name in enumerate(order)
+]
+path = write_sidecar(
+    trials, "oddball.sound.yaml", kind="sequence",
+    nframes=48000 * len(trials), channels=["speaker"],
+)
+with open_sound(path) as sequence:
+    if sequence.samplerate != 48000:
+        raise ValueError("This schedule requires 48 kHz sources")
+    first_block = sequence.read_frames(0, 10 * 48000)
+    sequence.write("oddball-playback.wav")
+```
+
+Use a separate output stem so that the exported WAVE's companion sidecar
+cannot replace the sequence description. You can open the YAML directly
+in Sound Explorer to see and hear the
+schedule before exporting. The browser plays the full silent intervals.
+Timing here describes digital samples. Actual presentation timing and
+sound pressure must be checked on the playback equipment.
+
+For an in-memory arrangement use `SegmentedSound(children, offsets,
+kind="sequence", nframes=...)`. The children can include repeated references
+to the same Sound. Unoccupied frames are silent automatically. For a
+standalone silent sound use `Silence(samplerate=48000, nframes=24000)`.
+
+See the [sidecar specification](sidecar-format.md#recordings-and-playback-sequences)
+for frame placement, source metadata and calibration.
 
 ## Recordings of several files
 

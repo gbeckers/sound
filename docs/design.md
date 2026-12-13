@@ -10,8 +10,8 @@ reasons for decisions do belong here.
 
 ## Scope
 
-`sound` reads recordings: audio files, and recordings of many files described
-by a sidecar. It also writes stretches of recordings to new WAVE files, reads
+`sound` reads audio files, composite recordings and playback sequences.
+It also writes stretches of sounds to new WAVE files, reads
 and writes sidecars, and keeps annotations. It has no graphical interface and
 does no analysis.
 
@@ -85,7 +85,7 @@ clock does not change.
 **Gaps are part of the timeline.** A recording made of segments with time
 between them has frames for that time too, so that frame `N` is always at
 `start_datetime + N / samplerate`. {attr}`~sound.Sound.coverage` lists the
-stretches backed by recorded samples in every channel. Substituting gap values
+ranges with defined samples in every channel, including intended silence. Substituting gap values
 never changes those ranges. The coverage of a composite is normalized and
 cached when it is constructed.
 
@@ -156,8 +156,9 @@ The kinds in the library:
 | Class | Is | Children must share |
 |---|---|---|
 | {class}`~sound.AudioFile` | one audio file | – |
+| {class}`~sound.Silence` | zero amplitude on demand, with full coverage | – |
 | {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames, recorded coverage; compatible sample representation |
-| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation and inherited per-channel calibration unless explicitly replaced |
+| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation and, for recordings, compatible inherited calibration unless explicitly replaced |
 
 They nest. A recorder with separate channel files and successive parts can
 be a `SegmentedSound` of channel stacks, or a stack of segmented channels.
@@ -165,10 +166,18 @@ For identical frame placements and root policy these layouts have identical
 samples and coverage. Within a part the channel lengths must match, but the
 parts themselves may differ in length, including a shorter final part.
 
-`SegmentedSound` takes offsets in frames. The first is 0 and children may not
-overlap. Its coverage is the union of child coverage shifted by the offsets,
+`SegmentedSound` takes nonnegative frame offsets and an optional total frame
+count. Children cannot overlap. In a recording the coverage is the union of
+child coverage shifted by the offsets,
 with adjacent extents merged. `SegmentedSound.from_datetimes` places children
 by their own start times.
+
+A sequence requires full coverage in every child. Reads generate zeros
+wherever no child is scheduled, preserving full coverage without allocating
+a silent track. This keeps one child per occurrence. Each open sidecar
+reuses decoders by source path. Repeated sequence children retain their
+source times and their offsets determine playback positions. A sequence
+inherits no metadata, calibration or time anchor from its sources.
 
 `ChannelStackSound` requires identical canonical coverage in every child. File
 boundaries may differ if coverage is the same. Different missing intervals
@@ -459,8 +468,8 @@ Pending-save checks apply to both kinds of input.
 {func}`~sound.sound_from_sidecar` builds the recording: every file is opened
 as an `AudioFile` with the sidecar's sample rate and time zone, each segment
 of several files becomes a `ChannelStackSound`, the offsets are computed, and
-the segments become a `SegmentedSound`. A recording of one segment is returned
-as that segment itself. If anything fails, the files that were opened are
+the segments become a `SegmentedSound`. A single recording segment at zero without an explicit total length
+is returned as that segment itself. If anything fails, the files that were opened are
 closed again.
 
 ### Writing sidecars

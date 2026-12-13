@@ -122,8 +122,8 @@ def test_start_comes_from_first_segment(files):
 
 def test_offsets_are_validated(files):
     a, b = files((100, 1, 0), (100, 1, 0))
-    with pytest.raises(ValueError, match="first offset must be 0"):
-        SegmentedSound([a, b], [5, 200])
+    with pytest.raises(ValueError, match="first offset must be nonnegative"):
+        SegmentedSound([a, b], [-1, 200])
     with pytest.raises(ValueError, match="before child 0 ends at frame 100"):
         SegmentedSound([a, b], [0, 99])
     with pytest.raises(ValueError, match="1 offsets for 2"):

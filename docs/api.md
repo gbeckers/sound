@@ -43,13 +43,17 @@ for the workflow and limits of paired audio/sidecar publication.
 .. autoexception:: sound.SaveRecoveryError
 ```
 
-## Recordings
+## Sounds
 
 ```{eval-rst}
 .. autoclass:: sound.Sound
    :members:
 
 .. autoclass:: sound.AudioFile
+   :members:
+   :show-inheritance:
+
+.. autoclass:: sound.Silence
    :members:
    :show-inheritance:
 

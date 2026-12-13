@@ -1,9 +1,9 @@
 # Sound sidecar file format
 
-**Version 1** · This document defines the file format and the recording it
+**Version 1** · This document defines the file format and the sound it
 describes. For Python examples, see [Reading recordings in Python](library.md).
 
-A sidecar describes one recording. It lists the audio files, places them in
+A sidecar describes one recording or playback sequence. It lists the audio files, places them in
 time and assigns channels. It can supply measured values and descriptions
 that take precedence over the file headers. The smallest sidecar needs just
 two entries.
@@ -67,15 +67,48 @@ to omission **only** where the table or a nested field definition allows it.
 | Key | Type | When omitted |
 |---|---|---|
 | `sound` | Integer | Required |
+| `kind` | `recording` or `sequence` | `recording` |
 | `segments` | Nonempty sequence | Required |
+| `nframes` | Nonnegative integer | End of the last segment |
 | `timing` | `contiguous` or `embedded` | `contiguous` |
 | `samplerate` | Finite positive number in Hz or null | Use the file rates |
 | `start` | Date and time string or null | Use the first segment's start rule |
 | `timezone` | String or null | UTC |
-| `fill` | Number or null | Fail reads that touch a gap |
-| `channels` | Sequence or null | Inherit channel descriptions |
-| `metadata` | Mapping | Keep metadata from the first file |
+| `fill` | Number or null | Fail reads that touch missing audio |
+| `channels` | Sequence or null | Inherit for recordings, use uncalibrated names for sequences |
+| `metadata` | Mapping | Inherit for recordings, empty for sequences |
 | `usermetadata` | Mapping | No additional user entries |
+
+## Recordings and playback sequences
+
+`kind` determines what the unoccupied frames mean. This applies before the
+first segment, between segments and after the last one.
+
+| Property | `recording` (default) | `sequence` |
+|---|---|---|
+| Unoccupied frames | Missing audio, excluded from coverage | Digital silence, included in coverage |
+| Time of frame zero | Explicit or derived from the first file when available | Only an explicitly supplied time |
+| File timestamps for placement | Allowed | Ignored |
+| Channel descriptions and calibration | Inherited unless replaced | Only as explicitly declared |
+| Descriptive metadata | Based on the first file | Only as explicitly declared |
+
+A sequence disallows `timing: embedded` and any non-null `fill`. Every frame
+has a known value. A zero in a silent interval is part of the signal, so
+playback and analysis include the interval. A recording with `fill: 0` may
+yield the same samples but still has missing coverage. There is no separate
+interval policy.
+
+### Example of a playback sequence
+
+```{literalinclude} ../tests/sidecars/valid/sequence.sound.yaml
+:language: yaml
+```
+
+This four-second sequence presents the standard at 0.5 and 1.5 seconds and
+the deviant at 2.5 seconds. Each file is mono. The standard must fit in one
+second and the deviant in the remaining 1.5 seconds. All unused time,
+including the first half-second, is silent. The files are played in full
+on every occurrence. The sidecar specifies the actual trial order.
 
 ## Files, segments and channels
 
@@ -86,7 +119,13 @@ segments in time order. Each item takes one of three forms.
 |---|---|
 | `a.wav` | All channels of one file |
 | `[a.wav, b.wav]` | All channels of A followed by all channels of B, simultaneous |
-| `{files: [a.wav, b.wav], start: "2025-05-03T04:00:00Z"}` | A segment with its own start. Only `files` is required. It accepts either of the first two forms. A null `start` counts as omitted. |
+| `{files: [a.wav, b.wav], start: "2025-05-03T04:00:00Z"}` | A mapping. Only `files` is required. It accepts either of the first two forms. |
+
+The only optional segment keys are `start` (an absolute date and time) and
+`offset` (a nonnegative integer frame index relative to frame zero of the
+whole sound). A null `start` counts as omitted. Supplying both a time and
+an offset for one segment is invalid. The same file can appear any number
+of times. Each occurrence has its own position.
 
 Each file name is a nonempty string. Lists of files must be nonempty.
 Resolve relative paths against the sidecar's directory, including paths
@@ -96,7 +135,7 @@ expand wildcards or apply other sidecars recursively.
 
 Within a segment, frame zero of every file is aligned. Files must have
 the same effective sample rate, frame count and recorded frame ranges.
-Only the first file supplies the segment timestamp. Other timestamps do
+For recordings only the first file supplies the segment timestamp. Other timestamps do
 not shift the channels. Keep the original channel order within each file.
 
 Across segments, the effective sample rate and total channel count must
@@ -138,21 +177,27 @@ whether the local time existed.
 
 ### Placement on the timeline
 
-1. Place the first segment at frame zero. Its absolute time is the top-level
-   `start` or the first segment's `start`. Giving both is an error. If
-   neither is set, use the time embedded in the first file when available.
-2. For each later segment use its explicit `start` if present. Otherwise,
-   with `timing: contiguous`, start at the previous segment's exclusive end,
-   ignoring embedded timestamps.
-3. With `timing: embedded`, every segment lacking an explicit start must
-   have a timestamp in its first file, including the first segment.
-4. A later absolute start requires a known first start. Compute the offset
-   from the first start, counting elapsed seconds in UTC. Multiply by the
-   effective sample rate and round to the nearest frame, ties to even.
-   The placed time is the first start plus this integer offset divided by
-   the rate. Rounding each segment against the same origin avoids drift.
-5. Reject overlaps after rounding. A positive separation creates a gap.
-   Readers must preserve the given order.
+1. Place the first segment at its `offset`, defaulting to zero. A top-level
+   `start` gives the time of frame zero even with a leading interval.
+   Alternatively the first segment may specify `start` at frame zero.
+   Giving both times is an error. When neither is supplied, a recording
+   uses the first file's timestamp if available, subtracting the first
+   offset divided by the effective sample rate to obtain the time of frame
+   zero. A sequence has no inferred time.
+2. Place each later segment at its explicit `offset` or `start`. If neither
+   is given, `timing: contiguous` places it at the previous exclusive end.
+   A frame offset works without a time anchor and requires no rounding.
+3. With `timing: embedded`, each segment without an explicit position
+   requires the timestamp of its first file. A top-level `start` supplies
+   the first position and time.
+4. A later absolute start requires a known time for frame zero. Count
+   elapsed seconds in UTC from that origin, multiply by the effective
+   sample rate and round to the nearest frame, ties to even. The placed
+   time is the origin plus the integer offset divided by the rate.
+5. Preserve the given order and reject overlaps after placement. Each
+   segment occupies the half-open interval from its offset up to its offset
+   plus the file length. If supplied, `nframes` must be at least the last
+   exclusive end. Otherwise that end determines the length.
 
 For example, the following recording uses the first file of each trigger
 to place that segment. The recorder keeps a fixed offset all year.
@@ -163,7 +208,7 @@ to place that segment. The recorder keeps a fixed offset all year.
 
 ### Gaps and fill
 
-Gaps count toward duration and frame indices. A nonempty read crossing a
+In a recording, gaps count toward duration and frame indices. A nonempty read crossing a
 gap fails unless a fill value is supplied. Fill applies to all channels
 and leaves recorded coverage unchanged. Its units are those of the ordinary
 read, before calibration. An integer read requires a finite, integral value
@@ -195,7 +240,11 @@ for every segment. A name alone therefore clears inherited calibration.
 The declaration asserts that one calibration applies throughout. It does
 not change any stored samples.
 
-Without this override, corresponding scales and units must agree exactly
+A sequence without `channels` uses `ch0`, `ch1`, etc. with no scale or unit.
+Calibration of a microphone used to record a stimulus does not establish
+the pressure produced by a playback system.
+
+For recordings without this override, corresponding scales and units must agree exactly
 across segments, including missing values. Use the first segment's names.
 When inherited names collide within a stack, the library assigns `ch0`,
 `ch1`, etc. in order and keeps the calibration at each position.
@@ -218,7 +267,8 @@ without clipping or converting units.
 
 ## Recording metadata
 
-Start with the metadata of the first file of the first segment. Each key
+For recordings, start with the first file’s metadata. For sequences,
+start with an empty mapping. Each key
 in `metadata` replaces that entire entry, including the whole `location`
 mapping if supplied. All entries are optional. Null is invalid here.
 
@@ -273,4 +323,6 @@ one of the two rates happens to match the WAV header.
 ## Format history
 
 **1** is the initial format. It defines explicit file lists, channel stacks,
-timed segments, calibration and metadata overrides.
+timed segments, recording and sequence timelines, calibration and metadata
+overrides. The sequence fields were added during development of version 1.
+Earlier development builds reject the new keys.
