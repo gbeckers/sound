@@ -135,20 +135,11 @@ def test_atomic_sidecar_failure_preserves_original(
     old = sidecar.read_bytes()
     description = dataclasses.replace(load_sidecar(sidecar), samplerate=48001.5)
     if failure == "serialize":
-        if api == "save":
-            ruamel = pytest.importorskip("ruamel.yaml")
 
-            def broken_dump(self, document, stream):
-                stream.write("partial YAML")
-                raise ValueError("injected serializer failure")
+        def broken_dump(*args, **kwargs):
+            raise ValueError("injected serializer failure")
 
-            monkeypatch.setattr(ruamel.YAML, "dump", broken_dump)
-        else:
-
-            def broken_dump(*args, **kwargs):
-                raise ValueError("injected serializer failure")
-
-            monkeypatch.setattr(_sidecar.yaml, "dump", broken_dump)
+        monkeypatch.setattr(_sidecar.yaml, "dump", broken_dump)
     elif failure == "flush":
 
         def fail(*args):
@@ -401,7 +392,10 @@ def test_atomic_sidecar_save_preserves_permissions(recording):
     source, audio, sidecar = recording
     sidecar.write_text("sound: 1\nsegments: [source.wav]\n")
     sidecar.chmod(0o640)
-    save_sidecar(load_sidecar(sidecar), sidecar)
+    save_sidecar(
+        dataclasses.replace(load_sidecar(sidecar), samplerate=48001.5), sidecar
+    )
+    assert load_sidecar(sidecar).samplerate == 48001.5
     assert sidecar.stat().st_mode & 0o777 == 0o640
 
 
