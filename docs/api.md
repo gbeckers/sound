@@ -151,6 +151,12 @@ See the [Sound sidecar file format](sidecar-format.md) for the version 1 specifi
 .. autoclass:: sound.AnnotationFile
    :members:
 
+.. autoclass:: sound.AnnotationSource
+   :members:
+
+.. autoclass:: sound.SourceComparison
+   :members:
+
 .. autoclass:: sound.Box
 
 .. autofunction:: sound.write_annotations

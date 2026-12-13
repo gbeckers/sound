@@ -13,7 +13,25 @@ example, a stimulus and a marker at its onset can share a start frame::
      ]
     }
 
-A reader rejects later versions. The following keys describe each annotation.
+A reader rejects later versions. A bound document also contains both
+``source`` and ``layout``. The source and all audio paths are relative to the
+annotation file and use forward slashes. For example, a single mono file
+used twice in a sequence has the following layout::
+
+    {
+     "kind": "sequence",
+     "nframes": 96000,
+     "files": [{"path": "call.wav", "nframes": 12000, "nchannels": 1}],
+     "segments": [{"offset": 0, "files": [0]}, {"offset": 48000, "files": [0]}]
+    }
+
+``kind`` is ``recording`` or ``sequence``. The file list names each audio file
+once. Each segment lists zero-based file indices in channel order at a
+nonnegative integer frame offset. Simultaneous files have equal lengths.
+Segments are ordered, do not overlap and all have the same total number of
+channels. The total frame count includes trailing gaps or silence.
+
+The following keys describe each annotation.
 
 ``start_frame`` and ``stop_frame``
     Nonnegative integer positions. Intervals include the start and exclude
@@ -44,13 +62,11 @@ document-level ``snap``. Unknown keys are preserved when editing a complete
 :class:`~sound.AnnotationFile`.
 
 Several people can annotate one recording each in a file of their own,
-``night.hanna.annot.json`` beside ``night.wav``: see the ``variant`` of
+``night.wav.hanna.annot.json`` beside ``night.wav``: see the ``variant`` of
 :func:`~sound.annotations_path`.
 
-Time is in frames and frequency in fractions of the sample rate, and not in
-seconds and hertz, because a sidecar can replace the sample rate of a
-recording: what was annotated stays where it is in the sound when that
-happens. Multiply by the sample rate for hertz and divide by it for seconds,
+Time in frames and frequency in fractions of the sample rate preserve
+sample coordinates across rate corrections when segment offsets stay fixed. Multiply by the sample rate for hertz and divide by it for seconds,
 or let :func:`~sound.annotation_table` do so.
 
 Frames are counted in the recording as it is arranged: if files are added
@@ -73,6 +89,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
+from ._annotation_source import AnnotationSource, SourceComparison
 from ._datetimes import add_seconds
 from ._indices import as_index
 from ._metadata import copy_metadata, metadata_snapshot
@@ -117,7 +134,15 @@ _KEYS: Final = (
     "annotator",
 )
 # The keys of a file that are not other keys.
-_FILE_KEYS: Final = ("format", "version", "snap", "annotations", *_METADATA)
+_FILE_KEYS: Final = (
+    "format",
+    "version",
+    "snap",
+    "annotations",
+    "source",
+    "layout",
+    *_METADATA,
+)
 _VARIANT = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -442,9 +467,12 @@ class AnnotationFile(_AnnotationMetadata):
         kept as they are (see :class:`Annotation`); ``None``: the defaults of
         the program that finds them.
     extra :
-        Other keys of the file, kept as they were.
+        Other keys of the file, kept as they were. The keys ``source`` and
+        ``layout`` are reserved for the source association.
     usermetadata, extensions :
         Document-wide user properties and named application objects.
+    source :
+        Layout captured when binding, or ``None`` for an unbound document.
     """
 
     annotations: tuple[Annotation, ...] = ()
@@ -452,11 +480,63 @@ class AnnotationFile(_AnnotationMetadata):
     extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
     usermetadata: Mapping[str, Any] = field(default_factory=dict, hash=False)
     extensions: Mapping[str, Any] = field(default_factory=dict, hash=False)
+    source: AnnotationSource | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "annotations", tuple(self.annotations))
         self._own_metadata()
+        _check_source_keys(self.extra)
         _validate_links(self.annotations)
+        if self.source is not None:
+            self._check_bounds(self.source.nframes, self.source.nchannels)
+
+    @classmethod
+    def from_sound(
+        cls, sound: Sound, annotations: Iterable[Annotation] = (), **kwargs: Any
+    ) -> AnnotationFile:
+        """Create a document bound to an audio file or sidecar."""
+        return cls(
+            tuple(annotations), source=AnnotationSource.from_sound(sound), **kwargs
+        )
+
+    def bind(self, sound: Sound) -> AnnotationFile:
+        """Return a copy associated with this sound, checking bounds only.
+
+        Review the layout before replacing a previous association. No frame
+        or channel coordinates are remapped.
+        """
+        return replace(self, source=AnnotationSource.from_sound(sound))
+
+    def compare_source(self, sound: Sound) -> SourceComparison:
+        """Compare source paths and resolved layouts without reading samples."""
+        if self.source is None:
+            return SourceComparison("unbound", "document has no source or layout")
+        return self.source._compare(sound)
+
+    def _check_bounds(self, nframes: int, nchannels: int) -> None:
+        for item in self.annotations:
+            end = item.start if item.stop is None else item.stop
+            if end > nframes:
+                raise ValueError(
+                    f"annotation {item.id!r}: frame {end} exceeds {nframes} frames"
+                )
+            if item.channel is not None and item.channel >= nchannels:
+                raise ValueError(
+                    f"annotation {item.id!r}: channel {item.channel} outside {nchannels} channels"
+                )
+
+    def validate(self, sound: Sound) -> None:
+        """Check layout compatibility and bounds, without changing association.
+
+        For an unbound document only bounds can be checked. Points may mark
+        the final boundary at ``sound.nframes``. Annotations may span gaps.
+        """
+        comparison = self.compare_source(sound)
+        if comparison.status in ("changed", "different"):
+            raise ValueError(
+                f"annotation layout {comparison.status}: {comparison.detail}"
+            )
+        self._check_bounds(sound.nframes, sound.nchannels)
 
     def __iter__(self) -> Iterator[Annotation]:
         return iter(self.annotations)
@@ -475,6 +555,13 @@ class AnnotationFile(_AnnotationMetadata):
     def write(self, path: str | Path) -> Path:
         """Write the whole document, including its metadata and extensions."""
         return write_annotations(path, self)
+
+
+def _check_source_keys(extra: Mapping[str, Any]) -> None:
+    if "source" in extra or "layout" in extra:
+        raise ValueError(
+            "source and layout are reserved; use AnnotationFile.bind or usermetadata"
+        )
 
 
 def _validate_links(annotations: Iterable[Annotation]) -> None:
@@ -505,9 +592,8 @@ def _validate_links(annotations: Iterable[Annotation]) -> None:
 def annotations_path(recording: str | Path, variant: str | None = None) -> Path:
     """Where the annotations of the recording at ``recording`` are kept.
 
-    Next to it: ``night.annot.json`` for ``night.wav`` and for
-    ``night.sound.yaml``, so that an audio file and the sidecar paired with it
-    have the same.
+    Append ``.annot.json`` to the complete filename, giving distinct names
+    for audio files and sidecars.
 
     Parameters
     ----------
@@ -516,7 +602,7 @@ def annotations_path(recording: str | Path, variant: str | None = None) -> Path:
         returned as it is.
     variant :
         For annotations kept apart from the others, for instance those of one
-        of several annotators: ``night.hanna.annot.json`` for ``"hanna"``.
+        of several annotators: ``night.wav.hanna.annot.json`` for ``"hanna"``.
         Letters, digits, ``_`` and ``-`` only.
     """
     recording = Path(recording)
@@ -527,13 +613,9 @@ def annotations_path(recording: str | Path, variant: str | None = None) -> Path:
         raise ValueError(
             f"a variant has letters, digits, `_` and `-` only; got {variant!r}"
         )
-    if name.lower().endswith(SIDECAR_SUFFIX):
-        stem = name[: -len(SIDECAR_SUFFIX)]
-    else:
-        stem = recording.stem
     if variant is not None:
-        stem = f"{stem}.{variant}"
-    return recording.with_name(stem + ANNOTATIONS_SUFFIX)
+        name = f"{name}.{variant}"
+    return recording.with_name(name + ANNOTATIONS_SUFFIX)
 
 
 def new_annotation_id(taken: Iterable[str] = ()) -> str:
@@ -702,13 +784,18 @@ def _to_json(a: Annotation) -> dict[str, Any]:
     return item
 
 
-def read_annotation_file(path: str | Path) -> AnnotationFile:
+def read_annotation_file(
+    path: str | Path, *, sound: Sound | None = None
+) -> AnnotationFile:
     """Read an annotations file: its annotations and the settings it keeps.
 
     Parameters
     ----------
     path :
         An annotations file (``.annot.json``).
+    sound :
+        If given, call :meth:`AnnotationFile.validate` against this sound.
+        Reading without it never opens or checks the named audio files.
 
     Raises
     ------
@@ -743,12 +830,16 @@ def read_annotation_file(path: str | Path) -> AnnotationFile:
         except (TypeError, ValueError) as e:
             raise ValueError(f"{path}, annotation {number}: {e}") from None
     try:
-        return AnnotationFile(
+        document = AnnotationFile(
             tuple(annotations),
             data.get("snap"),
             {k: v for k, v in data.items() if k not in _FILE_KEYS},
+            source=AnnotationSource._from_json(path.parent, data),
             **{name: data.get(name, {}) for name in _METADATA},
         )
+        if sound is not None:
+            document.validate(sound)
+        return document
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
 
@@ -809,7 +900,9 @@ def write_annotations(
     path = Path(path)
     metadata = {}
     if isinstance(annotations, AnnotationFile):
-        metadata = annotations._metadata_json()
+        if annotations.source is not None:
+            metadata.update(annotations.source._to_json(path.parent))
+        metadata.update(annotations._metadata_json())
         snap = annotations.snap if snap is None else snap
         extra = annotations.extra if extra is None else extra
         annotations = annotations.annotations
@@ -825,6 +918,7 @@ def write_annotations(
         lines.append(f' "snap": {_dumps(snap)},')
     for name, value in metadata.items():
         lines.append(f" {_dumps(name)}: {_dumps(value)},")
+    _check_source_keys(extra or {})
     for name, value in (extra or {}).items():
         if name not in _FILE_KEYS:
             lines.append(f" {_dumps(name)}: {_dumps(value)},")
@@ -873,7 +967,9 @@ def annotation_table(
         and duration.
     """
     if isinstance(annotations, (str, Path)):
-        annotations = read_annotations(annotations)
+        annotations = read_annotation_file(annotations, sound=sound)
+    elif isinstance(annotations, AnnotationFile):
+        annotations.validate(sound)
     rate, when = sound.samplerate, sound.start_datetime
     table = []
     for a in annotations:
@@ -925,8 +1021,11 @@ def raven_selections_path(recording: str | Path) -> Path:
     Next to it, under the name that Raven gives such tables:
     ``night.Table.1.selections.txt`` for ``night.wav``.
     """
-    path = annotations_path(recording)
-    return path.with_name(path.name[: -len(ANNOTATIONS_SUFFIX)] + RAVEN_SUFFIX)
+    path = Path(recording)
+    for suffix in (ANNOTATIONS_SUFFIX, SIDECAR_SUFFIX):
+        if path.name.lower().endswith(suffix):
+            return path.with_name(path.name[: -len(suffix)] + RAVEN_SUFFIX)
+    return path.with_name(path.stem + RAVEN_SUFFIX)
 
 
 def file_samplerate(sound: Sound) -> float:
@@ -1017,7 +1116,9 @@ def write_raven_selections(
     """
     path = Path(path)
     if isinstance(annotations, (str, Path)):
-        annotations = read_annotations(annotations)
+        annotations = read_annotation_file(annotations, sound=sound)
+    elif isinstance(annotations, AnnotationFile):
+        annotations.validate(sound)
     annotations = list(annotations)
     rate = file_samplerate(sound) if samplerate is None else float(samplerate)
     extra: dict[str, None] = {}

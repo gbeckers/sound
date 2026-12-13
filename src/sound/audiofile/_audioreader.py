@@ -172,6 +172,7 @@ class AudioFile(Sound):
         validate_dtype(dtype)
         datachunkindex = as_index(datachunkindex, "datachunkindex")
         self._path = Path(path)
+        self._datachunkindex = 0
         self._riff: RIFFWAVEMetaData | None = None
         self._reader: SamplesReader
         tags: dict[str, str] = {}
@@ -189,6 +190,7 @@ class AudioFile(Sound):
                 raise ValueError(
                     f"datachunkindex {datachunkindex} outside the {len(datachunks)} data chunks"
                 )
+            self._datachunkindex = datachunkindex % len(datachunks)
             datachunk = datachunks[datachunkindex]
             self._reader = NativePCMReader(
                 self._path,
@@ -274,6 +276,9 @@ class AudioFile(Sound):
             metadata=descriptive,
             source_path=self._path,
         )
+        # A single-file sidecar can later replace the root source path.
+        assert self._absolute_source_path is not None
+        self._absolute_audio_path = self._absolute_source_path
 
     @property
     def path(self) -> Path:
