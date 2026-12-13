@@ -149,9 +149,9 @@ floating samples in each selected channel's physical unit. Ordinary reads
 leave the scales unapplied. Segments of a recording must have matching
 declared calibration unless you supply a common replacement.
 
-Annotations store labeled time intervals and optional frequency bands in
-separate JSON files. You can inspect both sidecars and annotations in a
-text editor and track them in version control.
+[Annotations](docs/library.md#annotations) store labeled points and intervals with
+optional frequency bands in separate JSON files. You can inspect both
+sidecars and annotations in a text editor and track them in version control.
 
 Editing a sidecar leaves the source audio unchanged. Exports write new WAVE
 files with a companion sidecar for information the audio file cannot hold.

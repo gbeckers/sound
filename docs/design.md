@@ -490,8 +490,8 @@ closed again.
 
 ## Annotations
 
-An {class}`~sound.Annotation` is a stretch of a recording, in frames
-`[start, stop)`, optionally with a band of frequencies (as fractions of the
+An {class}`~sound.Annotation` marks a point (`stop=None`) or an interval
+`[start, stop)` in frames, optionally with a band of frequencies (as fractions of the
 sample rate, 0 to 0.5) and a channel, and with a label, a note and a structure
 (`id`, `level`, `parent`, `flags`). The annotations of a recording are kept in
 `<stem>.annot.json` next to it; `night.wav` and `night.sound.yaml` share
@@ -507,8 +507,13 @@ docstring of `sound._annotations`.
   the sample rate and start time that the recording has now.
 - **One annotation per line** in the file, so that a change shows as a change
   to one line in git or diff.
-- **What the library does not understand, it keeps.** Unknown keys of the
-  file or of an annotation are written back as they were. The `snap` settings
+- **Stable identity.** Each annotation has an ID unique within its file.
+  Legacy rows without IDs get repeatable IDs based on row number and content.
+  Save once before relying on these IDs outside the document. Parent links
+  must resolve and cannot form cycles.
+- **Editing a document** preserves unknown keys, user properties under
+  `usermetadata` and named application objects under `extensions`.
+  The original `snap` settings
   (of the file, and of an annotation whose edges were found in the sound)
   belong to `soundlab`, which finds edges; `sound` keeps them as an opaque
   mapping and does not look inside.

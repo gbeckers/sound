@@ -234,8 +234,10 @@ def test_datetime_extrapolation_and_explicit_rounding_are_preserved():
     assert sound.datetime_at(Index(-1)) == anchor - timedelta(milliseconds=1)
     assert sound.datetime_at(np.int64(21)) == anchor + timedelta(milliseconds=21)
     assert sound.frame_at(anchor + timedelta(microseconds=1600)) == 2
-    assert Annotation.of(sound, 1.2, 2.8) == Annotation(1, 3)
-    assert Annotation.of(sound, 0.0012, 0.0028, seconds=True) == Annotation(1, 3)
+    assert Annotation.of(sound, 1.2, 2.8, id="a") == Annotation(1, 3, id="a")
+    assert Annotation.of(sound, 0.0012, 0.0028, seconds=True, id="a") == Annotation(
+        1, 3, id="a"
+    )
 
 
 @pytest.mark.parametrize("bad", BAD)
