@@ -15,112 +15,49 @@ import math
 import os
 import re
 import secrets
-import uuid
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Final, NamedTuple
+from typing import Any, Final
 
 from ._annotation_source import AnnotationSource, SourceComparison
 from ._datetimes import add_seconds
 from ._indices import as_index
-from ._metadata import copy_metadata, metadata_snapshot
+from ._metadata import metadata_snapshot
 from ._sidecar import SIDECAR_SUFFIX
 from ._sound import Sound
 
 ANNOTATIONS_SUFFIX: Final = ".annot.json"
 RAVEN_SUFFIX: Final = ".Table.1.selections.txt"
-EDGES: Final = frozenset({"", "snap", "split", "hand"})
 FORMAT: Final = "sound-annotations"
 VERSION: Final = 1
-# The keys of an annotation in a file, in the order they are written.
-_STRINGS: Final = (
-    "label",
-    "note",
-    "id",
-    "level",
-    "parent",
-    "edges",
-    "annotator",
-    "floor_from",
-)
+_STRINGS: Final = ("label", "note", "id", "level", "parent", "annotator")
 _METADATA: Final = ("usermetadata", "extensions")
-_KEYS: Final = (
-    *_METADATA,
-    "start_frame",
-    "stop_frame",
-    "low",
-    "high",
-    "channel",
-    "label",
-    "note",
-    "id",
-    "level",
-    "parent",
-    "flags",
-    "edges",
-    "snap",
-    "floor_db",
-    "floor_from",
-    "rough",
-    "annotator",
+_KEYS: Final = frozenset(
+    (
+        "start_frame",
+        "stop_frame",
+        "low",
+        "high",
+        "channel",
+        "flags",
+        *_STRINGS,
+        *_METADATA,
+    )
 )
-# The keys of a file that are not other keys.
-_FILE_KEYS: Final = (
-    "format",
-    "version",
-    "snap",
-    "annotations",
-    "source",
-    "layout",
-    *_METADATA,
+_FILE_KEYS: Final = frozenset(
+    ("format", "version", "annotations", "source", "layout", *_METADATA)
 )
 _VARIANT = re.compile(r"[A-Za-z0-9_-]+")
 
 
-class Box(NamedTuple):
-    """Frame interval and frequency band for an annotation's rough box.
-
-    This is a tuple record. Frame types and interval/band ranges are checked
-    when the box is attached to an Annotation, including boxes made with
-    named-tuple factories such as _make or _replace.
-    """
-
-    start: int
-    stop: int
-    low: float | None = None
-    high: float | None = None
-
-
-def _settings(where: str, value: Any) -> dict[str, Any] | None:
-    """A copy of the settings ``value``; ValueError if they are not settings.
-
-    Settings are names with values, and what they mean is not looked at.
-    """
-    if value is None:
-        return None
-    if not isinstance(value, Mapping):
-        raise ValueError(
-            f"{where} must be settings by name (a mapping) or None; got {value!r}"
-        )
-    if any(not isinstance(name, str) for name in value):
-        raise ValueError(f"{where}: the names of settings must be text")
-    return copy_metadata(value, where)
-
-
-def _settings_text(settings: Mapping[str, Any]) -> str:
-    """Settings as ``key=value`` words, for a cell of a table."""
-    words = []
-    for name, value in settings.items():
-        if value is None:
-            said = "none"
-        elif _real(value):
-            said = repr(value)
-        else:
-            said = json.dumps(value, ensure_ascii=False)
-        words.append(f"{name}={said}")
-    return " ".join(words)
+def _check_keys(data: dict[str, Any], allowed: frozenset[str]) -> None:
+    for key in data:
+        if key not in allowed:
+            raise ValueError(
+                f"unknown key {key!r}. Use usermetadata or extensions for custom fields"
+            )
 
 
 def _check_place(start: Any, stop: Any, low: Any, high: Any) -> None:
@@ -138,17 +75,14 @@ def _check_place(start: Any, stop: Any, low: Any, high: Any) -> None:
         )
 
 
-def _json_value(value: Any, where: str, *, legacy: bool = False) -> Any:
-    """Copy JSON values, retaining tuple-to-array support for snap and extra."""
+def _json_value(value: Any, where: str) -> Any:
+    """Copy JSON values without coercing keys or allowing nonfinite numbers."""
     if isinstance(value, Mapping):
         if any(not isinstance(key, str) for key in value):
             raise ValueError(f"{where} needs string keys")
-        return {
-            key: _json_value(v, f"{where}.{key}", legacy=legacy)
-            for key, v in value.items()
-        }
-    if isinstance(value, list) or (legacy and isinstance(value, tuple)):
-        return [_json_value(v, where, legacy=legacy) for v in value]
+        return {key: _json_value(v, f"{where}.{key}") for key, v in value.items()}
+    if isinstance(value, list):
+        return [_json_value(v, where) for v in value]
     if (
         value is None
         or isinstance(value, (str, int))
@@ -156,14 +90,6 @@ def _json_value(value: Any, where: str, *, legacy: bool = False) -> Any:
     ):
         return value
     raise ValueError(f"{where} needs finite JSON values, got {value!r}")
-
-
-def _legacy_mapping(value: Mapping[str, Any], name: str) -> dict[str, Any]:
-    """Check all keys before json.dumps can coerce them into duplicate strings."""
-    try:
-        return _json_value(value, name, legacy=True)
-    except RecursionError:
-        raise ValueError(f"{name} contains cyclic or excessively deep data") from None
 
 
 class _AnnotationMetadata:
@@ -186,18 +112,10 @@ class _AnnotationMetadata:
             ):
                 raise ValueError("extensions must map nonempty names to objects")
             object.__setattr__(self, name, value)
-        snap = object.__getattribute__(self, "snap")
-        object.__setattr__(self, "snap", _settings("`snap`", snap))
-        extra = object.__getattribute__(self, "extra")
-        object.__setattr__(self, "extra", copy_metadata(extra, "extra"))
 
     def __getattribute__(self, name: str) -> Any:
         value = object.__getattribute__(self, name)
-        if (
-            name in _METADATA
-            or name == "extra"
-            or (name == "snap" and value is not None)
-        ):
+        if name in _METADATA:
             return metadata_snapshot(value, name)
         return value
 
@@ -226,33 +144,13 @@ class Annotation(_AnnotationMetadata):
     usermetadata, extensions :
         User-defined JSON properties and named application objects. Both
         are copied on input and returned as independent snapshots.
-    extra :
-        Other keys it had in the file it was read from, or other columns of
-        the table it was read from. They are written back as they were.
     id, level, parent :
         Unique identity, optional level and optional parent ID. An empty
         ID requests a new one. IDs participate in equality comparisons.
     flags :
         Words that say something of it. A string is split at spaces.
-    edges :
-        How its start and stop were placed: ``""``, ``"snap"``,
-        ``"split"`` or ``"hand"``.
-    snap :
-        The settings with which its edges were found, by name; ``None`` when
-        they were not found in the sound. They belong to the program that
-        found the edges and are kept as they are: a copy of the mapping
-        given, whose values must be ones that JSON holds to be written.
     annotator :
         Who made it.
-    floor_db :
-        The level of the background, in dB, that its edges were found
-        against; ``None`` when they were not found in the sound.
-    floor_from :
-        Where that level was taken from: ``"margins"``, or the ``id`` of the
-        noise annotation it was measured in.
-    rough :
-        The rough box its edges were found in, as drawn; ``None`` when they
-        were not found in the sound. A tuple is taken too.
     """
 
     start: int
@@ -262,18 +160,12 @@ class Annotation(_AnnotationMetadata):
     channel: int | None = None
     label: str = ""
     note: str = ""
-    extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    _: KW_ONLY
     id: str = ""
     level: str = ""
     parent: str = ""
     flags: frozenset[str] = frozenset()
-    edges: str = ""
-    # Not hashed: a mapping is not hashable. Equal annotations still hash alike.
-    snap: Mapping[str, Any] | None = field(default=None, hash=False)
     annotator: str = ""
-    floor_db: float | None = None
-    floor_from: str = ""
-    rough: Box | None = None
     usermetadata: Mapping[str, Any] = field(default_factory=dict, hash=False)
     extensions: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
@@ -291,16 +183,6 @@ class Annotation(_AnnotationMetadata):
             object.__setattr__(self, "id", new_annotation_id())
         if self.channel is not None:
             object.__setattr__(self, "channel", as_index(self.channel, "channel"))
-        if self.rough is not None:
-            rough = Box(*self.rough)
-            rough = Box(
-                as_index(rough.start, "rough.start"),
-                as_index(rough.stop, "rough.stop"),
-                rough.low,
-                rough.high,
-            )
-            _check_place(*rough)
-            object.__setattr__(self, "rough", rough)
         flags: Iterable[str] = self.flags
         if isinstance(flags, str):  # a string is taken too
             flags = flags.split()
@@ -313,21 +195,13 @@ class Annotation(_AnnotationMetadata):
         for name in _STRINGS:
             if not isinstance(getattr(self, name), str):
                 raise ValueError(f"`{name}` must be text; got {getattr(self, name)!r}")
-        if self.floor_db is not None and (
-            isinstance(self.floor_db, bool)
-            or not isinstance(self.floor_db, (int, float))
-            or not math.isfinite(self.floor_db)
-        ):
-            raise ValueError(f"`floor_db` must be a number; got {self.floor_db!r}")
-        for name in ("id", "level", "parent", "annotator", "floor_from"):
+        for name in ("id", "level", "parent", "annotator"):
             value = getattr(self, name)
             if value != value.strip() or len(value.splitlines()) > 1:
                 raise ValueError(
                     f"`{name}` has no spaces at its ends and no line breaks; "
                     f"got {value!r}"
                 )
-        if self.edges not in EDGES:
-            raise ValueError(f"`edges` is one of {sorted(EDGES)}; got {self.edges!r}")
         if self.id == self.parent:
             raise ValueError(f"an annotation is not a part of itself: {self.id!r}")
         _check_place(self.start, self.stop, self.low, self.high)
@@ -351,8 +225,6 @@ class Annotation(_AnnotationMetadata):
         level: str = "",
         parent: str = "",
         flags: Iterable[str] = (),
-        edges: str = "",
-        snap: Mapping[str, Any] | None = None,
         annotator: str = "",
         usermetadata: Mapping[str, Any] | None = None,
         extensions: Mapping[str, Any] | None = None,
@@ -390,8 +262,6 @@ class Annotation(_AnnotationMetadata):
             level=level,
             parent=parent,
             flags=frozenset(flags.split() if isinstance(flags, str) else flags),
-            edges=edges,
-            snap=snap,
             annotator=annotator,
             usermetadata={} if usermetadata is None else usermetadata,
             extensions={} if extensions is None else extensions,
@@ -406,13 +276,6 @@ class AnnotationFile(_AnnotationMetadata):
     ----------
     annotations :
         The annotations, in the order of the file.
-    snap :
-        The settings with which edges are found in the recording, by name,
-        kept as they are (see :class:`Annotation`); ``None``: the defaults of
-        the program that finds them.
-    extra :
-        Other keys of the file, kept as they were. The keys ``source`` and
-        ``layout`` are reserved for the source association.
     usermetadata, extensions :
         Document-wide user properties and named application objects.
     source :
@@ -420,8 +283,7 @@ class AnnotationFile(_AnnotationMetadata):
     """
 
     annotations: tuple[Annotation, ...] = ()
-    snap: Mapping[str, Any] | None = field(default=None, hash=False)
-    extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    _: KW_ONLY
     usermetadata: Mapping[str, Any] = field(default_factory=dict, hash=False)
     extensions: Mapping[str, Any] = field(default_factory=dict, hash=False)
     source: AnnotationSource | None = None
@@ -429,7 +291,6 @@ class AnnotationFile(_AnnotationMetadata):
     def __post_init__(self) -> None:
         object.__setattr__(self, "annotations", tuple(self.annotations))
         self._own_metadata()
-        _check_source_keys(self.extra)
         _validate_links(self.annotations)
         if self.source is not None:
             self._check_bounds(self.source.nframes, self.source.nchannels)
@@ -501,13 +362,6 @@ class AnnotationFile(_AnnotationMetadata):
         return write_annotations(path, self)
 
 
-def _check_source_keys(extra: Mapping[str, Any]) -> None:
-    if "source" in extra or "layout" in extra:
-        raise ValueError(
-            "source and layout are reserved; use AnnotationFile.bind or usermetadata"
-        )
-
-
 def _validate_links(annotations: Iterable[Annotation]) -> None:
     """Validate the parent forest in linear time, including deep hierarchies."""
     parents: dict[str, str] = {}
@@ -571,30 +425,6 @@ def new_annotation_id(taken: Iterable[str] = ()) -> str:
             return candidate
 
 
-def find_parent(
-    annotation: Annotation, annotations: Iterable[Annotation], level: str
-) -> Annotation | None:
-    """The annotation of ``level`` that ``annotation`` is a part of, if any.
-
-    It is the interval containing the point or interval midpoint that is
-    of the same channel, or of all channels. If several do, the shortest; if
-    none does, ``None``. An annotation cannot be its own parent.
-    """
-    middle = annotation.start
-    if annotation.stop is not None:
-        middle = (annotation.start + annotation.stop) // 2
-    found = [
-        a
-        for a in annotations
-        if a.level == level
-        and a.id != annotation.id
-        and a.stop is not None
-        and a.start <= middle < a.stop
-        and (a.channel is None or a.channel == annotation.channel)
-    ]
-    return min(found, key=lambda a: (a.stop or 0) - a.start, default=None)
-
-
 def _number(
     where: str, text: str, kind: type, *, integer_limit: int | None = None
 ) -> Any:
@@ -630,10 +460,13 @@ def _real(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _from_json(item: Any, number: int) -> Annotation:
+def _from_json(item: Any) -> Annotation:
     """An annotation from its object in a file; ValueError says what is wrong."""
     if not isinstance(item, dict):
         raise ValueError(f"an annotation is an object; got {item!r}")
+    _check_keys(item, _KEYS)
+    if not item.get("id"):
+        raise ValueError("id must be nonempty text")
     for name in ("start_frame", "stop_frame"):
         if name == "stop_frame" and name in item and item[name] is None:
             continue
@@ -642,33 +475,8 @@ def _from_json(item: Any, number: int) -> Annotation:
     for name in ("low", "high"):
         if item.get(name) is not None and not _real(item[name]):
             raise ValueError(f"`{name}` must be a number; got {item[name]!r}")
-    if item.get("floor_db") is not None and not _real(item["floor_db"]):
-        raise ValueError(f"`floor_db` must be a number; got {item['floor_db']!r}")
     if item.get("channel") is not None and not _whole(item["channel"]):
         raise ValueError(f"`channel` must be a whole number; got {item['channel']!r}")
-    rough = item.get("rough")
-    if rough is not None:
-        if not isinstance(rough, dict):
-            raise ValueError(f"`rough` must be an object; got {rough!r}")
-        for name in ("start_frame", "stop_frame"):
-            if not _whole(rough.get(name)):
-                raise ValueError(f"`rough`: `{name}` must be a whole number")
-        for name in ("low", "high"):
-            if rough.get(name) is not None and not _real(rough[name]):
-                raise ValueError(f"`rough`: `{name}` must be a number")
-        rough = Box(
-            rough["start_frame"],
-            rough["stop_frame"],
-            None if rough.get("low") is None else float(rough["low"]),
-            None if rough.get("high") is None else float(rough["high"]),
-        )
-    if "id" not in item:
-        # Legacy rows have no persistent identity until the next save. Include
-        # row number to distinguish identical annotations in the same file.
-        key = f"sound-annotations/v1/{number}/{json.dumps(item, sort_keys=True)}"
-        item = {**item, "id": uuid.uuid5(uuid.NAMESPACE_URL, key).hex}
-    elif not item["id"]:
-        raise ValueError("id must be nonempty text")
     flags = item.get("flags", [])
     if not isinstance(flags, list):
         raise ValueError(f"`flags` must be a list of words; got {flags!r}")
@@ -678,11 +486,7 @@ def _from_json(item: Any, number: int) -> Annotation:
         None if item.get("low") is None else float(item["low"]),
         None if item.get("high") is None else float(item["high"]),
         item.get("channel"),
-        extra={k: v for k, v in item.items() if k not in _KEYS},
         flags=frozenset(flags),
-        snap=item.get("snap"),
-        floor_db=None if item.get("floor_db") is None else float(item["floor_db"]),
-        rough=rough,
         **{name: item.get(name, "") for name in _STRINGS},
         **{name: item.get(name, {}) for name in _METADATA},
     )
@@ -698,33 +502,12 @@ def _to_json(a: Annotation) -> dict[str, Any]:
         item["low"], item["high"] = float(a.low), float(a.high)
     if a.channel is not None:
         item["channel"] = as_index(a.channel, "channel")
-    for name in ("label", "note", "id", "level", "parent"):
+    for name in _STRINGS:
         if getattr(a, name):
             item[name] = getattr(a, name)
     if a.flags:
         item["flags"] = sorted(a.flags)
-    if a.edges:
-        item["edges"] = a.edges
-    if a.snap is not None:
-        item["snap"] = _legacy_mapping(a.snap, "snap")
-    if a.floor_db is not None:
-        item["floor_db"] = float(a.floor_db)
-    if a.floor_from:
-        item["floor_from"] = a.floor_from
-    if a.rough is not None:
-        rough: dict[str, Any] = {
-            "start_frame": as_index(a.rough.start, "rough.start"),
-            "stop_frame": as_index(a.rough.stop, "rough.stop"),
-        }
-        if a.rough.low is not None and a.rough.high is not None:
-            rough["low"], rough["high"] = float(a.rough.low), float(a.rough.high)
-        item["rough"] = rough
-    if a.annotator:
-        item["annotator"] = a.annotator
     item.update(a._metadata_json())
-    for name, value in _legacy_mapping(a.extra, "extra").items():
-        if name not in item and name not in _KEYS:
-            item[name] = value
     return item
 
 
@@ -749,7 +532,7 @@ def _finite_number(text: str) -> float:
 def read_annotation_file(
     path: str | Path, *, sound: Sound | None = None
 ) -> AnnotationFile:
-    """Read an annotations file: its annotations and the settings it keeps.
+    """Read an annotation document, including its source and metadata.
 
     Parameters
     ----------
@@ -787,20 +570,22 @@ def read_annotation_file(
             f"{path}: written as version {version}, by a later version of "
             f"sound than this one, which reads up to version {VERSION}"
         )
+    try:
+        _check_keys(data, _FILE_KEYS)
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
     items = data.get("annotations", [])
     if not isinstance(items, list):
         raise ValueError(f"{path}: `annotations` must be a list")
     annotations: list[Annotation] = []
     for number, item in enumerate(items, 1):
         try:
-            annotations.append(_from_json(item, number))
+            annotations.append(_from_json(item))
         except (TypeError, ValueError, OverflowError) as e:
             raise ValueError(f"{path}, annotation {number}: {e}") from None
     try:
         document = AnnotationFile(
             tuple(annotations),
-            data.get("snap"),
-            {k: v for k, v in data.items() if k not in _FILE_KEYS},
             source=AnnotationSource._from_json(path.parent, data),
             **{name: data.get(name, {}) for name in _METADATA},
         )
@@ -830,9 +615,6 @@ def _dumps(value: Any) -> str:
 def write_annotations(
     path: str | Path,
     annotations: Iterable[Annotation] | AnnotationFile,
-    *,
-    snap: Mapping[str, Any] | None = None,
-    extra: Mapping[str, Any] | None = None,
 ) -> Path:
     """Write ``annotations`` to the file at ``path``, replacing what is there.
 
@@ -846,12 +628,8 @@ def write_annotations(
     path :
         The file to write.
     annotations :
-        The annotations, or an :class:`AnnotationFile`, whose ``snap`` and
-        ``extra`` are then written unless they are given here too.
-    snap :
-        The settings with which edges are found in the recording, by name.
-    extra :
-        Other keys of the file.
+        Pass an :class:`AnnotationFile` to retain the source and document
+        metadata. An iterable of annotations produces an unbound document.
 
     Returns
     -------
@@ -870,25 +648,16 @@ def write_annotations(
         if annotations.source is not None:
             metadata.update(annotations.source._to_json(path.parent))
         metadata.update(annotations._metadata_json())
-        snap = annotations.snap if snap is None else snap
-        extra = annotations.extra if extra is None else extra
         annotations = annotations.annotations
     annotations = list(annotations)
-    snap = _settings("`snap`", snap)
     _validate_links(annotations)
     lines = [
         "{",
         f' "format": {_dumps(FORMAT)},',
         f' "version": {VERSION},',
     ]
-    if snap is not None:
-        lines.append(f' "snap": {_dumps(_legacy_mapping(snap, "snap"))},')
     for name, value in metadata.items():
         lines.append(f" {_dumps(name)}: {_dumps(value)},")
-    _check_source_keys(extra or {})
-    for name, value in _legacy_mapping(extra or {}, "extra").items():
-        if name not in _FILE_KEYS:
-            lines.append(f" {_dumps(name)}: {_dumps(value)},")
     items = [f"  {_dumps(_to_json(a))}" for a in annotations]
     if items:
         lines += [' "annotations": [', ",\n".join(items), " ]"]
@@ -925,10 +694,7 @@ def annotation_table(
         recording does not say when it starts), ``channel`` (the name, or
         ``None`` for all), ``label`` and ``note``, and the structure of
         the annotation as it is in the file: ``id``, ``level``, ``parent``,
-        ``flags`` (a sorted tuple), ``edges``, ``snap`` (the settings as
-        ``name=value`` words, ``none`` for a setting that is not used, or
-        ``""`` without settings), ``floor_db``, ``floor_from``, ``rough_start_s`` and
-        ``rough_stop_s`` (the rough box in seconds, or ``None``) and
+        ``flags`` (a sorted tuple) and
         ``annotator``. The ``usermetadata`` and ``extensions`` columns contain
         dictionaries. Points have ``None`` for the stop time, stop datetime
         and duration.
@@ -965,12 +731,6 @@ def annotation_table(
                 "level": a.level,
                 "parent": a.parent,
                 "flags": tuple(sorted(a.flags)),
-                "edges": a.edges,
-                "snap": "" if a.snap is None else _settings_text(a.snap),
-                "floor_db": a.floor_db,
-                "floor_from": a.floor_from,
-                "rough_start_s": None if a.rough is None else a.rough.start / rate,
-                "rough_stop_s": None if a.rough is None else a.rough.stop / rate,
                 "annotator": a.annotator,
             }
         )
@@ -1028,9 +788,27 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _text(value: Any) -> str:
-    """A value kept from a file, as the text of a cell of a table."""
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+def _raven_columns(annotation: Annotation) -> dict[str, str]:
+    """Interpret the Raven extension only when exporting a selection table."""
+    columns = annotation.extensions.get("raven", {}).get("columns", {})
+    if not isinstance(columns, dict):
+        raise ValueError("extensions.raven.columns must be an object")
+    for name, value in columns.items():
+        if (
+            not name
+            or name != name.strip()
+            or "\t" in name
+            or len(name.splitlines()) != 1
+            or name in (*_RAVEN_PLACE, "Label", "Note")
+        ):
+            raise ValueError(f"invalid or reserved Raven column {name!r}")
+        if (
+            not isinstance(value, str)
+            or "\t" in value
+            or (value and value.splitlines() != [value])
+        ):
+            raise ValueError(f"Raven column {name!r} must contain a single text cell")
+    return columns
 
 
 def write_raven_selections(
@@ -1072,14 +850,14 @@ def write_raven_selections(
     -----
     Point annotations raise ``ValueError``. Filter them out explicitly to
     export intervals alone. This interchange omits IDs, parent links,
-    user metadata and extensions.
+    user metadata and extensions other than ``raven.columns``.
 
     Times are counted as Raven counts them when it opens the files of a
     recording one after the other: without the gaps between them. A selection
     is of one channel in Raven; an annotation of all channels is written as
     one of the first. The label is in the column ``Label``, which is where
     notelab and other programs that read these tables look for it, and the
-    note in ``Note``; other keys of the annotations follow.
+    note in ``Note``. Additional Raven columns follow.
     """
     path = Path(path)
     if isinstance(annotations, (str, Path)):
@@ -1088,23 +866,11 @@ def write_raven_selections(
         annotations.validate(sound)
     annotations = list(annotations)
     rate = file_samplerate(sound) if samplerate is None else float(samplerate)
-    extra: dict[str, None] = {}
-    for annotation in annotations:
-        extra.update(dict.fromkeys(annotation.extra))
-    header = [
-        "Selection",
-        "View",
-        "Channel",
-        "Begin Time (s)",
-        "End Time (s)",
-        "Low Freq (Hz)",
-        "High Freq (Hz)",
-        "Label",
-        "Note",
-        *extra,
-    ]
+    columns = [_raven_columns(a) for a in annotations]
+    extra = dict.fromkeys(name for row in columns for name in row)
+    header = [*_RAVEN_PLACE, "Label", "Note", *extra]
     lines = ["\t".join(header)]
-    for number, a in enumerate(annotations, 1):
+    for number, (a, row) in enumerate(zip(annotations, columns, strict=True), 1):
         if a.stop is None:
             raise ValueError(
                 f"cannot export point annotation {a.id!r} as a Raven interval"
@@ -1119,19 +885,18 @@ def write_raven_selections(
             f"{_recorded_before(sound, a.stop) / rate:.9f}",
             f"{low:.3f}",
             f"{high:.3f}",
-            a.label,
-            a.note,
-            *(_text(a.extra.get(name, "")) for name in extra),
+            _one_line(a.label),
+            _one_line(a.note),
+            *(row.get(name, "") for name in extra),
         ]
-        lines.append("\t".join(_one_line(cell) for cell in cells))
+        lines.append("\t".join(cells))
     partial = path.with_name(path.name + ".part")
     partial.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.replace(partial, path)
     return path
 
 
-# Columns of a selection table that become fields of an annotation, and not
-# ``extra``. The label and note are looked for under these names, in order.
+# Standard columns and the accepted names for labels and notes, in priority order.
 _RAVEN_PLACE: Final = (
     "Selection",
     "View",
@@ -1193,8 +958,8 @@ def read_raven_selections(
         channel. A band from 0 to half the rate or more is all
         frequencies. The label is taken from ``Label`` or else
         ``Annotation``, the note from ``Note`` or else ``Notes``, and all other
-        columns are kept in ``extra``. Raven writes a selection once for each
-        view it is in; only the row of its spectrogram view, or else its
+        columns are kept in ``extensions["raven"]["columns"]``. Raven writes a
+        selection once for each view. Only its spectrogram row or else its
         first row, is read.
 
     Raises
@@ -1213,6 +978,8 @@ def read_raven_selections(
     if not rows:
         return []
     names = [n.strip() for n in rows[0]]
+    if not all(names) or len(set(names)) != len(names):
+        raise ValueError(f"{path}: Raven column names must be nonempty and unique")
     for needed in ("Begin Time (s)", "End Time (s)"):
         if needed not in names:
             raise ValueError(f"{path}: a selection table needs the column {needed!r}")
@@ -1277,6 +1044,7 @@ def read_raven_selections(
         )
         if low > 0 or high < nyquist:
             band = (low / rate, high / rate)
+        columns = {n: v for n, v in cell.items() if n not in taken}
         try:
             annotations.append(
                 Annotation(
@@ -1286,7 +1054,7 @@ def read_raven_selections(
                     channel,
                     cell.get(label_column, "").strip() if label_column else "",
                     cell.get(note_column, "") if note_column else "",
-                    {n: v for n, v in cell.items() if n not in taken},
+                    extensions={"raven": {"columns": columns}} if columns else {},
                 )
             )
         except ValueError as e:

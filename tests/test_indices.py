@@ -1,7 +1,6 @@
 """Integer contracts, exact text parsing, and rejection before sample I/O."""
 
 import json
-import pickle
 import struct
 from datetime import UTC, datetime, timedelta
 
@@ -13,7 +12,6 @@ from conftest import chunk, wav_bytes
 from sound import (
     Annotation,
     AudioFile,
-    Box,
     Extent,
     SampleFormat,
     SegmentedSound,
@@ -241,14 +239,11 @@ def test_datetime_extrapolation_and_explicit_rounding_are_preserved():
 
 
 @pytest.mark.parametrize("bad", BAD)
-@pytest.mark.parametrize("field", ["start", "stop", "channel", "rough"])
+@pytest.mark.parametrize("field", ["start", "stop", "channel"])
 def test_annotations_reject_noninteger_positions_at_construction(bad, field):
     args = {"start": 0, "stop": 4}
-    if field == "rough":
-        args["rough"] = (bad, 5)
-    else:
-        args[field] = bad
-    with pytest.raises(TypeError, match=r"rough\.start" if field == "rough" else field):
+    args[field] = bad
+    with pytest.raises(TypeError, match=field):
         Annotation(**args)
 
 
@@ -257,7 +252,6 @@ def test_annotation_integer_protocol_and_large_json_values_roundtrip(tmp_path):
         Index(2**53 + 1),
         np.uint64(2**53 + 4),
         channel=Index(1),
-        rough=(Index(2**53), Index(2**53 + 5)),
     )
     assert (
         type(annotation.start)
@@ -270,16 +264,7 @@ def test_annotation_integer_protocol_and_large_json_values_roundtrip(tmp_path):
     assert read_annotations(path) == [annotation]
     record = json.loads(path.read_text())["annotations"][0]
     assert record["start_frame"] == 2**53 + 1
-    assert record["rough"]["stop_frame"] == 2**53 + 5
-
-
-def test_box_keeps_named_tuple_behavior():
-    box = Annotation(0, 4, rough=Box(np.int64(1), Index(3), 0.1, 0.2)).rough
-    assert box == (1, 3, 0.1, 0.2)
-    assert box._asdict() == {"start": 1, "stop": 3, "low": 0.1, "high": 0.2}
-    assert box._replace(high=0.3).high == 0.3
-    assert pickle.loads(pickle.dumps(box)) == box
-    assert type(box.start) is type(box.stop) is int
+    assert record["stop_frame"] == 2**53 + 4
 
 
 @pytest.mark.parametrize(
@@ -417,7 +402,7 @@ def test_annotation_json_keeps_format_level_value_errors(tmp_path, field):
     path = tmp_path / "invalid.annot.json"
     keys = {"start": "start_frame", "stop": "stop_frame", "channel": "channel"}
     for invalid in (True, 1.0, "1"):
-        item = {"start_frame": 0, "stop_frame": 3, keys[field]: invalid}
+        item = {"id": "a", "start_frame": 0, "stop_frame": 3, keys[field]: invalid}
         path.write_text(
             json.dumps(
                 {"format": "sound-annotations", "version": 1, "annotations": [item]}
@@ -460,20 +445,6 @@ def test_extent_endpoints_follow_the_integer_protocol(bad):
         Extent(0, bad)
     extent = Extent(Index(0), np.uint64(4))
     assert type(extent.start) is type(extent.stop) is int
-
-
-def test_box_factories_do_not_bypass_index_validation():
-    box = Box(1, 3)
-    with pytest.raises(TypeError, match=r"rough\.start"):
-        Annotation(0, 4, rough=box._replace(start=1.5))
-    with pytest.raises(TypeError, match=r"rough\.stop"):
-        Annotation(0, 4, rough=Box._make([1, 3.0, None, None]))
-    with pytest.raises(TypeError, match="Expected 4"):
-        Box._make([1, 3])
-    assert (
-        Annotation(0, 4, rough=Box._make([Index(1), np.int64(3), None, None])).rough
-        == box
-    )
 
 
 @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity"])

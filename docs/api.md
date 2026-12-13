@@ -159,8 +159,6 @@ See the [Sound annotation file format](annotation-format.md) for the version 1 s
 .. autoclass:: sound.SourceComparison
    :members:
 
-.. autoclass:: sound.Box
-
 .. autofunction:: sound.write_annotations
 
 .. autofunction:: sound.annotation_table
@@ -175,7 +173,6 @@ See the [Sound annotation file format](annotation-format.md) for the version 1 s
 
 .. autofunction:: sound.new_annotation_id
 
-.. autofunction:: sound.find_parent
 ```
 
 ## Describing a recording
