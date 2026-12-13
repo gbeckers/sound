@@ -16,7 +16,6 @@ from sound import (
     open_sound,
     raven_selections_path,
     read_annotation_file,
-    write_annotations,
     write_raven_selections,
 )
 
@@ -241,15 +240,11 @@ def test_bad_layouts_are_rejected(make_wav, key, value):
 
 @pytest.mark.parametrize("key", ["source", "layout"])
 def test_association_keys_are_a_reserved_pair(tmp_path, key):
-    path = tmp_path / "legacy.annot.json"
+    path = tmp_path / "incomplete.annot.json"
     data = {"format": "sound-annotations", "version": 1, key: "previous value"}
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="supplied together"):
         read_annotation_file(path)
-    with pytest.raises(ValueError, match="reserved"):
-        AnnotationFile(extra={key: "previous value"})
-    with pytest.raises(ValueError, match="reserved"):
-        write_annotations(path, [], extra={key: "previous value"})
     assert json.loads(path.read_text()) == data
 
 

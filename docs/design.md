@@ -348,8 +348,7 @@ result when a valid window does not fit remains allowed. Block arguments are
 validated when iteration starts, including an empty iteration.
 
 Direct Annotation construction normalizes frame and channel indices before
-checking ranges. Rough Box records retain NamedTuple behavior; endpoints are
-validated when attached to an Annotation. Extent endpoint types are normalized
+checking ranges. Extent endpoint types are normalized
 on construction and coverage ranges are validated by Sound. Serialization
 rechecks indices and does not truncate malformed positions. JSON readers retain
 contextual ValueError reporting for format violations.
@@ -515,15 +514,13 @@ The [annotation specification](annotation-format.md) defines the JSON fields.
 - **One annotation per line** in the file, so that a change shows as a change
   to one line in git or diff.
 - **Stable identity.** Each annotation has an ID unique within its file.
-  Legacy rows without IDs get repeatable IDs based on row number and content.
-  Save once before relying on these IDs outside the document. Parent links
-  must resolve and cannot form cycles.
-- **Editing a document** preserves unknown keys, user properties under
-  `usermetadata` and named application objects under `extensions`.
-  The original `snap` settings
-  (of the file, and of an annotation whose edges were found in the sound)
-  belong to `soundlab`, which finds edges; `sound` keeps them as an opaque
-  mapping and does not look inside.
+  Python assigns an ID to a new annotation unless one is supplied.
+  Readers require an ID on every entry. Parent links must resolve and
+  cannot form cycles.
+- **Custom data.** Readers reject unknown document and annotation keys.
+  Editors preserve user properties under `usermetadata` and named
+  application objects under `extensions`. An application can record how
+  it determined a boundary without changing the general format.
 - **A file of a later version is not read**, rather than read wrongly.
 - **Raven.** {func}`~sound.write_raven_selections` and
   {func}`~sound.read_raven_selections` convert to and from Raven's selection
@@ -662,9 +659,9 @@ inspector of `soundexplorer`, so that all three say the same.
 - **Warn about the file, not the code.** A file that is damaged but can be
   read, such as a WAVE file whose header says more frames than there are, is
   read as far as it goes, with a warning.
-- **Keep what is given.** Paths stay as they were given, relative or not;
-  unknown entries in annotation files are kept. Sidecar edits preserve
-  structured user metadata. YAML comments and formatting are presentation only.
+- **Keep what is given.** Sidecar and annotation edits preserve structured
+  user metadata. Annotation edits also preserve application extensions.
+  YAML comments and formatting are presentation only.
 - **Text for people.** Error messages and documentation are written for
   scientists and recordists, not only for programmers.
 

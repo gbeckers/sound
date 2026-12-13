@@ -539,8 +539,8 @@ omits document-level information, including the source association.
 
 A `parent` must reference another annotation in the document. Cycles are
 invalid. Levels such as `song` and `syllable` are free text. The library
-imposes no ordering of levels or containment rule. {func}`~sound.find_parent`
-can suggest an enclosing interval using a point or an interval's midpoint.
+imposes no ordering of levels or containment rule. The application or researcher
+chooses which annotations belong together.
 
 Both annotations and documents have `usermetadata` for your own properties
 and `extensions` for application data. For example, an application could store
@@ -587,9 +587,8 @@ the final boundary at `snd.nframes`. Annotations may span recording gaps.
 Table conversion and Raven export run these checks for a document or its
 path. Passing a list discards the information needed for source comparison.
 
-Read older files such as `night.annot.json` by their existing path. They
-remain unbound until you associate them explicitly. After checking that
-their coordinates refer to the intended sound, use
+To associate an unbound document with a sound, first check that
+its coordinates refer to that sound. Then use
 `bound = document.bind(snd)` and write the returned copy. Binding also
 allows deliberate reassociation after a rename. It checks bounds and
 preserves the coordinates exactly. It cannot repair displaced annotations.
@@ -607,7 +606,10 @@ without changing its path or dimensions can go undetected.
 ### Tables and interchange
 
 Read Raven selection tables with {func}`~sound.read_raven_selections`.
-Raven interchange loses annotation identity, relationships and extensions.
+Additional columns are stored as text in
+`annotation.extensions["raven"]["columns"]` and written back on export.
+Raven interchange omits annotation IDs, relationships, user metadata and
+other extensions.
 The exporter rejects points. Validate the document first, then pass
 `[a for a in document if not a.is_point]` to export only the intervals.
 
@@ -761,9 +763,8 @@ Use `math.floor`/`math.ceil` when bounding an interval is the intended operation
 `frame_at` and `read_at` retain their existing nearest-frame rounding.
 `Annotation.of` widens intervals with floor/ceil and rounds points to the nearest frame.
 With `seconds=True` it first converts seconds using the sample rate. Direct
-`Annotation` frame/channel arguments, and rough-box frames attached to it, must
-already be integer indices. Saving never silently truncates annotation frames.
-`Box` retains its named-tuple interface.
+`Annotation` frame and channel arguments must already be integer indices.
+Saving never silently truncates annotation frames.
 
 Empty reads and zero-window/block requests still validate their parameters.
 A start outside the recording no longer becomes a zero-window result by

@@ -105,18 +105,18 @@ def test_only_integer_one_is_supported(tmp_path, version):
         read_annotation_file(path)
 
 
-def test_encoding_and_unknown_fields(tmp_path):
+def test_encoding_and_custom_fields(tmp_path):
     path = tmp_path / "night.annot.json"
     data = {
         "format": "sound-annotations",
         "version": 1,
-        "project": "café",
+        "usermetadata": {"project": "café"},
         "annotations": [
             {
                 "id": "a",
                 "start_frame": 2**53 + 1,
                 "stop_frame": None,
-                "custom": {"value": True},
+                "extensions": {"custom": {"value": True}},
             }
         ],
     }
@@ -131,27 +131,42 @@ def test_encoding_and_unknown_fields(tmp_path):
         read_annotation_file(path)
 
 
-@pytest.mark.parametrize("field", ["extra", "snap"])
+@pytest.mark.parametrize(
+    "key", ["extra", "snap", "edges", "floor_db", "floor_from", "rough", "lable"]
+)
 @pytest.mark.parametrize("on_document", [True, False])
-def test_writer_rejects_keys_that_would_collide_in_json(tmp_path, field, on_document):
+def test_unknown_fields_are_rejected(tmp_path, key, on_document):
+    path = tmp_path / "invalid.annot.json"
+    item = {"id": "a", "start_frame": 0, "stop_frame": 1}
+    data = {"format": "sound-annotations", "version": 1, "annotations": [item]}
+    target = data if on_document else item
+    target[key] = None
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match=f"unknown key '{key}'") as error:
+        read_annotation_file(path)
+    if not on_document:
+        assert "annotation 1" in str(error.value)
+
+
+@pytest.mark.parametrize("field", ["usermetadata", "extensions"])
+def test_keys_that_would_collide_in_json_are_rejected(field):
     from sound import Annotation, AnnotationFile
 
-    path = tmp_path / "existing.annot.json"
-    original = (EXAMPLES / "valid" / "minimal.annot.json").read_bytes()
-    path.write_bytes(original)
     metadata = {field: {"nested": {1: "first", "1": "second"}}}
-    if on_document:
-        document = AnnotationFile(**metadata)
-    else:
-        document = AnnotationFile((Annotation(0, **metadata),))
     with pytest.raises(ValueError, match="string keys"):
-        document.write(path)
-    assert path.read_bytes() == original
+        AnnotationFile(**metadata)
+    with pytest.raises(ValueError, match="string keys"):
+        Annotation(0, **metadata)
 
 
-def test_legacy_arrays_still_accept_tuples(tmp_path):
-    from sound import AnnotationFile
-
-    path = tmp_path / "settings.annot.json"
-    AnnotationFile(snap={"band": (3000, 6000)}).write(path)
-    assert read_annotation_file(path).snap == {"band": [3000, 6000]}
+@pytest.mark.parametrize(
+    "fields", [{}, {"id": ""}, {"id": None}, {"id": "  "}, {"id": False}]
+)
+def test_id_is_mandatory_on_disk(tmp_path, fields):
+    path = tmp_path / "missing.annot.json"
+    item = {"start_frame": 0, "stop_frame": None, **fields}
+    path.write_text(
+        json.dumps({"format": "sound-annotations", "version": 1, "annotations": [item]})
+    )
+    with pytest.raises(ValueError, match=r"annotation 1: .*id"):
+        read_annotation_file(path)

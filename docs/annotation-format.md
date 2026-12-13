@@ -56,9 +56,10 @@ source association. Custom names and separate directories are allowed.
 | `annotations` | Array of annotation objects in document order | Empty array |
 | `usermetadata` | Object | No user properties |
 | `extensions` | Object of named objects | No application data |
-| `snap` | Object or null | No saved boundary settings |
 
-Use `null` only where allowed. A document may contain no annotations.
+Readers must reject unknown keys in the document and in each annotation,
+even when the value is null. Use [user metadata and extensions](#user-metadata-and-extensions)
+for additional information. Use `null` only where allowed. A document may contain no annotations.
 Writers should include `annotations` even when empty. An editor preserves
 the order of entries unless the user or application deliberately changes it.
 
@@ -76,7 +77,7 @@ recording, lasts 100 ms and covers 3,000 to 6,000 Hz.
 
 | Key | Type | When omitted |
 | --- | --- | --- |
-| `id` | Nonempty string, unique in the document | Required on write, see [legacy files](#legacy-files) |
+| `id` | Nonempty string, unique in the document | Required |
 | `start_frame` | Nonnegative integer | Required |
 | `stop_frame` | Integer greater than `start_frame`, or null for a point | Required |
 | `low`, `high` | Numbers or null, interpreted together | All frequencies |
@@ -89,8 +90,6 @@ recording, lasts 100 ms and covers 3,000 to 6,000 Hz.
 | `annotator` | String identifying a person or agent | Empty string |
 | `usermetadata` | Object | No user properties |
 | `extensions` | Object of named objects | No application data |
-
-The [legacy boundary fields](#legacy-boundary-fields) are also supported.
 
 ### Time, frequency and channel coordinates
 
@@ -118,7 +117,9 @@ the layout if timestamps determine segment offsets.
 
 ### Identity and relationships
 
-Treat IDs as opaque, case-sensitive strings. Preserve them across edits,
+Each annotation must include a nonempty ID. A reader must reject a missing
+ID. The Python constructor generates an ID when creating a new annotation
+without one. Treat IDs as opaque, case-sensitive strings. Preserve them across edits,
 reordering and saves. An ID is local to one document. To reference an
 annotation from a research dataset, retain the document identity as well.
 
@@ -129,7 +130,7 @@ imposes no ordering of levels, temporal containment or matching of channels
 between a parent and a child.
 
 Use single-line strings without leading or trailing whitespace for `id`,
-`level`, `parent`, `annotator` and `floor_from`. Flags form a set.
+`level`, `parent` and `annotator`. Flags form a set.
 Repeated flags have the same meaning as one occurrence, and writers may
 remove duplicates and sort them.
 
@@ -231,40 +232,30 @@ and `extensions`. Neither inherits values from the other or from the sidecar.
   at least one non-whitespace character. The application defines the meaning
   and version of its object. Other applications must preserve its contents.
 
-An editor must also retain unknown keys and their values on the document
-and individual annotations. Use the two designated objects for new data
-to avoid collisions with future fields. Preserving values does not require
-preserving formatting, key order or empty optional fields.
+Editors must preserve user properties and application data when saving
+unrelated edits. An editor may change formatting and key order and omit
+empty optional fields. Changes to a method or its settings belong in the
+application's own extension.
 
-## Legacy files
+### Raven selection tables
 
-Earlier development versions used names such as `night.annot.json`. Read
-these files by their explicit paths. A missing source and layout leaves
-them unbound. The keys `source` and `layout` are now reserved. Move any
-unrelated custom values under `usermetadata` before reading such a file.
+The Python Raven importer stores additional columns under the annotation's
+`extensions.raven.columns` object. For example, a column named `id` can
+hold the original selection identifier without replacing the annotation ID.
 
-Readers accept an omitted annotation ID for compatibility. The Python
-reader derives a repeatable ID from the one-based row number and row
-contents. It leaves the original file untouched. Save once before relying
-on these IDs elsewhere, since editing or reordering anonymous rows can
-change the derived IDs. An explicitly empty or null ID is invalid.
+```json
+{
+  "raven": {
+    "columns": {"id": "007", "Scientific name": "Parus major"}
+  }
+}
+```
 
-### Legacy boundary fields
-
-Version 1 retains the following Soundlab fields. New applications should
-store method-specific data under `extensions`.
-
-| Key | Meaning |
-| --- | --- |
-| `edges` | `"hand"`, `"snap"`, `"split"` or the empty string if unspecified |
-| `snap` | Object of settings or null. Document settings are defaults. Annotation settings record the values used for that event |
-| `floor_db` | Finite background level in dB or null |
-| `floor_from` | String describing the origin of the level, such as `margins` or a noise annotation ID |
-| `rough` | Original selection or null. An object contains integer `start_frame` and `stop_frame` defining an interval, with optional `low` and `high` as above |
-
-All are optional. Only `snap` also applies to the whole document.
-`floor_from` records provenance and may refer to a selection that no longer
-exists. Only `parent` participates in hierarchy validation.
+The example shows the value of `extensions`. Column names and cell values
+are strings. The exporter checks this extension when writing a table.
+Column names must be nonempty and distinct from the standard output
+columns. Names and values must fit in one tab-separated cell.
+Other extensions remain in the annotation document.
 
 ## Validation examples
 
@@ -294,7 +285,6 @@ exists. Only `parent` participates in hierarchy validation.
 
 ## Format history
 
-**1** is the initial format. Point annotations, persistent IDs, extensions
-and source layouts were introduced during development. Older development
-builds may reject points or lose document fields when saving. Use a reader
-that supports the complete version 1 document before editing.
+**1** is the initial format. It defines point and interval annotations,
+persistent IDs, parent relationships, source layouts, user metadata and
+application extensions.
