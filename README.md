@@ -17,6 +17,10 @@ without copying the source audio. Recordings can carry measured sample rates,
 timestamps with time zones, channel calibration descriptions, location
 information, and notes in readable text sidecars.
 
+`sound` has been created with scientists and soundscape recordists in mind, 
+but can be generally useful when audio files alone do not sufficiently 
+describe a recording session, stimulus series, or their metadata. 
+
 > **Status: alpha.** `sound` is in daily use by the author, but API names,
 > file formats, and behavior can still change between versions.
 
@@ -91,7 +95,8 @@ channels:
 
 The files follow one another without gaps by default. You can reuse this
 description or share it with colleagues alongside the original audio.
-Opening a WAVE file directly still gives you that file with its own header.
+Opening a WAVE file directly still gives you that file with its own header 
+information.
 
 To inspect the combined recording from a terminal, run
 
