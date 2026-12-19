@@ -298,8 +298,10 @@ name, for example `timezone: "+01:00"` for a clock set to Central European
 winter time all year. An offset is written as in ISO 8601, east of Greenwich
 positive, and is best quoted in YAML.
 
-{meth}`~sound.Sound.read_strided_frames` reads windows at regular distances,
-which is what a spectrogram of a long recording needs.
+{meth}`~sound.Sound.read_strided_frames` reads sample windows at regular
+distances. For a [spectrogram](spectrogram.md) on a fixed grid, use
+{class}`~sound.Spectrogram`. Its `iter_blocks` method limits the number of
+spectra in memory at once.
 
 Several threads may read from the same open recording at the same time, for
 example a player and a program that computes something. Uncompressed WAVE

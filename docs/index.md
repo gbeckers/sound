@@ -158,6 +158,8 @@ on the installed backend. Audio export writes WAVE files.
 - [Installing](installing.md): Python requirements, dependencies, and setup.
 - [Reading recordings in Python](library.md): reading windows and blocks,
   arranging several files, metadata, annotations, and exports.
+- [Spectrograms](spectrogram.md) covers the time grid, windowing, scaling
+  and blockwise computation.
 - [How audio files are read](reading-files.md): native WAVE reading, fallback
   formats, and limitations of MP3 timing.
 - [API reference](api.md): classes, functions, arguments, and exceptions.
@@ -171,6 +173,7 @@ on the installed backend. Audio export writes WAVE files.
 
 installing
 library
+spectrogram
 ```
 
 ```{toctree}

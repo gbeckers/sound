@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+- Compute [spectrograms](docs/spectrogram.md) on a fixed time grid, in
+  a single read or in blocks. Inspect complex coefficients, one-sided
+  power and masks for gaps and partially covered windows.
+
 ## 0.2.0
 
 This release introduces a new API for working with recordings and playback

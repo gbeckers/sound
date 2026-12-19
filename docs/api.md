@@ -13,6 +13,21 @@ the implementation's docstrings.
 .. autoexception:: sound.UnreadableAudioError
 ```
 
+## Spectrograms
+
+See [Spectrograms](spectrogram.md) for the time grid, phase convention,
+power scaling and handling of gaps.
+
+```{eval-rst}
+.. autoclass:: sound.Spectrogram
+   :members:
+
+.. autoclass:: sound.SpectrogramGrid
+
+.. autoclass:: sound.SpectrogramBlock
+   :members:
+```
+
 ## Reader settings
 
 Settings control decoding work, not the numerical interpretation of samples.
