@@ -188,4 +188,5 @@ reading-files
 :maxdepth: 2
 
 design
+spectrogram
 ```
