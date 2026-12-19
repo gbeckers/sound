@@ -12,8 +12,9 @@ reasons for decisions do belong here.
 
 `sound` reads audio files, composite recordings and playback sequences.
 It also writes stretches of sounds to new WAVE files, reads
-and writes sidecars, and keeps annotations. It has no graphical interface and
-does no analysis.
+and writes sidecars, keeps annotations and computes [spectrograms](spectrogram.md)
+on a fixed time grid. Applications handle visualization, caching, event
+detection and feature extraction.
 
 Two other packages build on it, in a repository of their own:
 

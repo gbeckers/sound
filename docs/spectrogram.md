@@ -1,19 +1,15 @@
-# Spectrograms — proposed specification
-
-**Phase 4.4c.1, draft for review.** The API on this page is proposed.
-It is not available in the released library. The worked examples specify
-expected behaviour for a future implementation.
+# Spectrograms
 
 A spectrogram answers a question about a Sound at a set of fixed times.
 The same times should give the same spectra whether the caller reads a
 whole recording, requests a small interval or iterates over blocks. Moving
 a browser window must never move the underlying analysis grid.
 
-This proposal covers the numerical transform in `sound`. Applications
+This page defines the numerical transform in `sound`. Applications
 choose how to sample or pool spectra, cache results, display levels, detect
 events and measure features. Existing analyses keep their own definitions.
 
-## Proposed Python interface
+## Python interface
 
 ```python
 from sound import Spectrogram, open_sound
@@ -27,12 +23,12 @@ with open_sound("forest.sound.yaml") as snd:
 
     for block in spec.iter_blocks(blocksize=256, channels=[0]):
         # Each block contains at most 256 spectra, in recording order.
-        process(block.centres, block.power, block.valid)
+        print(block.centres[0], block.valid.sum())
 ```
 
-`process` stands for the caller's own function. The example assumes at
-least 96,000 audio frames. The spectrogram borrows the open Sound. The
-caller keeps it open and closes it. Construction resolves the grid without
+The example assumes at least 96,000 audio frames. The spectrogram
+borrows the open Sound.
+The caller keeps it open and closes it. Construction resolves the grid without
 reading audio or allocating arrays proportional to recording duration.
 
 ### Settings and resolved grid
@@ -50,8 +46,7 @@ are omitted. For example, `Spectrogram(snd, window_frames=512, hop_frames=128)`
 uses exactly 512 and 128 samples at every rate.
 
 Resolve the settings once using the effective rate
-`F = snd.samplerate` in Hz, including any rate correction. The proposed
-immutable `SpectrogramGrid` records `samplerate`, `window_frames` (L),
+`F = snd.samplerate` in Hz, including any rate correction. The immutable `SpectrogramGrid` records `samplerate`, `window_frames` (L),
 `hop_frames` (H), `fft_frames` (M), `window` and `remove_mean`.
 
 - Resolve L as `round(window_ms * F / 1000)` unless supplied in frames.
@@ -107,8 +102,9 @@ An integer channel selector drops the last axis. A list retains it,
 preserving order and duplicates. `None` selects all channels. The masks
 are common to all channels because Sound coverage is common to them.
 A block owns its results and remains usable after closing the Sound.
-It records the selected channel indices, whether calibration was applied
-and the corresponding units. Uncalibrated amplitudes are dimensionless.
+The `channels` and `units` tuples preserve selection order, including for a
+single integer selector. With `calibrated=False` amplitudes are dimensionless
+and each unit is `None`. See the [API reference](api.md#spectrograms).
 
 ## The time grid
 
@@ -122,9 +118,11 @@ c_m = s_m + L/2.
 The window occupies integer positions from `s_m` through `s_m + L - 1`.
 Keep the centres in the requested interval. For even L the first centre
 is 0. For odd L it is 0.5, the actual centre of the periodic Hann taper.
-Use integer starts and doubled centres for interval comparisons, avoiding
-rounding errors at block boundaries. Expose centres and frequencies in
-float64. The time in seconds is the centre divided by F.
+All requested boundaries are integer frames. An integer anchor and the
+position half a frame later always belong to the same half-open interval.
+The implementation therefore uses integer ceiling division by H for both
+parities, avoiding floating-point rounding in row selection. Centres and
+frequencies are returned in float64. The time in seconds is the centre divided by F.
 
 | Rate | L | H | First three centres in frames |
 | --- | ---: | ---: | --- |
@@ -143,9 +141,9 @@ Applications promising complete overviews must check for this case.
 ### Comparing existing applications
 
 Sound Explorer currently places windows relative to the visible interval.
-The proposed grid makes their positions independent of the screen.
+The spectrogram grid makes their positions independent of the screen.
 Notelab currently starts its first complete Hann window at frame 0, so
-its first centre is L / 2. Its interior centres coincide with the proposed
+its first centre is L / 2. Its interior centres coincide with this
 grid only when H divides floor(L / 2). For example, with L = 10 and
 H = 3, Notelab's centres begin at 5, 8, 11 while these begin at 0, 3,
 6, 9. Compare integer frame coordinates before comparing spectra.
@@ -187,7 +185,7 @@ so the masks alone cannot reconstruct coverage.
 
 The only numerical dependency is NumPy. Use the Sound's ordinary floating
 amplitudes without clipping or peak normalization. For native integer PCM,
-propose converting via the declared `SampleFormat`, subtracting the code
+convert via the declared `SampleFormat`, subtracting the code
 for zero and dividing by two raised to the number of meaningful bits minus
 one. For example, native PCM24 uses a divisor of 8,388,608 even in an
 int32 array. Float values outside [−1, 1] retain their magnitude.
@@ -240,48 +238,17 @@ that can simply be summed to recover mean square. Tone amplitude,
 broadband energy and physical RMS levels require different conventions.
 No logarithm, display floor or decibel reference is part of the transform.
 
-## Decisions for review
+## Precision and memory
 
-The following details are recommendations for the first implementation.
+The transform uses float64 arithmetic after reading, complex128
+coefficients and float64 power. Source rounding and the existing
+calibrated read precision still apply. A nonfinite sample in a requested
+window raises `ValueError` with its audio frame, channel and window start.
+A NaN row with `valid=False` represents a gap.
 
-1. **Grid origin and short extents.** Keep the regular grid above. Let a
-   browser request a supplementary spectrum for an extent missed by the
-   grid through a future explicit operation. Keep supplementary results
-   separate from regular spectra and out of ordinary means.
-2. **Numerical precision.** Start with float64 arithmetic after reading,
-   complex128 coefficients and float64 power. Source rounding and the
-   existing calibrated read precision still apply. Benchmark memory and
-   latency before offering a single-precision option.
-3. **Input policy.** Convert native PCM explicitly as described above.
-   Reject nonfinite samples in defined audio with an error identifying
-   the affected window and channel. Reserve invalid rows for gaps.
-4. **Mean removal at boundaries.** Use only available samples for the
-   optional mean. Include defined silence. This choice keeps an offset
-   from leaking into the artificial zeros.
-5. **Result representation.** Retain unscaled complex coefficients and
-   derive power on demand. Callers needing only a long-term overview
-   can consume and discard one block at a time.
-
-## Verification plan
-
-Before adapting either browser, test the following independently of its
-rendered output.
-
-- Check small odd and even transforms against direct complex summation.
-  Use an impulse away from the centre to check phase and a constant,
-  an interior cosine and an alternating signal to check endpoint scaling.
-- Check zero padding against the same physical window. Original bins
-  must agree at the corresponding indices of the longer transform.
-- Compare arbitrary splits and several block sizes against a single
-  read. Include empty intervals, half-frame centres and corrected rates.
-- Compare contiguous segments with a single file. Test gaps shorter and
-  longer than a hop, all-gap input, intended silence, and a short extent
-  with no centre. Changing samples across a gap must leave the near side
-  unchanged.
-- Compare native and floating PCM, including unsigned PCM8 and
-  right-aligned PCM24. Check signed calibration, channel reordering,
-  missing calibration and values above full scale.
-- Check bounded reads with an instrumented Sound. Compare with the
-  existing browsers only where grids, windows, boundary rules and
-  scaling agree. No scientific analysis should change as a side effect
-  of adding this API.
+Use `iter_blocks` for long recordings. At 48 kHz with the default grid,
+one second of stereo audio produces 400 × 241 × 2 complex coefficients,
+about 3.1 MB. A single read of one hour would require over 11 GB for
+the coefficients alone. The `power` property computes a new array each
+time it is accessed. Store it locally if you use it more than once.
+The library keeps no spectrogram cache.

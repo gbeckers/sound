@@ -52,6 +52,7 @@ from ._sidecar import (
     write_sidecar,
 )
 from ._sound import Channel, Extent, Sound, WriteResult
+from ._spectrogram import Spectrogram, SpectrogramBlock, SpectrogramGrid
 from .audiofile import (
     AudioFile,
     AudioMetadata,
@@ -89,6 +90,9 @@ __all__ = [
     "Silence",
     "Sound",
     "SourceComparison",
+    "Spectrogram",
+    "SpectrogramBlock",
+    "SpectrogramGrid",
     "UnreadableAudioError",
     "WriteResult",
     "annotation_table",
