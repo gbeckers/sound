@@ -40,6 +40,7 @@ from ._sidecar import (
     Sidecar,
     _sidecar_text,
 )
+from ._slice import SoundSlice
 from ._sound import Channel, Sound, WriteResult, _check_fill
 from .audiofile._audioreader import AudioFile
 
@@ -92,10 +93,13 @@ def _sources(sound: Sound) -> tuple[list[Sound], set[Path]]:
         if id(part) in seen:
             return
         seen.add(id(part))
-        if part.source_path is not None:
-            paths.add(part.source_path)
+        if isinstance(part, SoundSlice):
+            visit(part.source)
+            return
+        if part._absolute_source_path is not None:
+            paths.add(part._absolute_source_path)
         if isinstance(part, AudioFile):
-            paths.add(part.path)
+            paths.add(part._absolute_audio_path)
         children = getattr(part, "children", ())
         if not children:
             leaves.append(part)
@@ -285,6 +289,9 @@ def _coding_history(
     """What was done to the audio, with a line added for this writing of it."""
     from . import __version__
 
+    if isinstance(sound, SoundSlice):
+        start += sound.start_frame
+        stop += sound.start_frame
     lines: list[str] = []
     first = leaves[0]
     if isinstance(first, AudioFile) and first.embedded_metadata.coding_history:

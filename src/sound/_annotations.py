@@ -26,6 +26,7 @@ from ._datetimes import add_seconds
 from ._indices import as_index
 from ._metadata import metadata_snapshot
 from ._sidecar import SIDECAR_SUFFIX
+from ._slice import SoundSlice
 from ._sound import Sound
 
 ANNOTATIONS_SUFFIX: Final = ".annot.json"
@@ -766,9 +767,14 @@ def file_samplerate(sound: Sound) -> float:
     turning frames into seconds of real time.
 
     For a recording of several files it is the rate of the first.
+    A slice uses its original sound's file rate. A materialized copy
+    has no backing file and uses its effective sample rate.
     """
     seen: Any = sound
     while seen is not None:
+        if isinstance(seen, SoundSlice):
+            seen = seen.source
+            continue
         nominal = getattr(seen, "nominal_samplerate", None)
         if nominal:
             return float(nominal)

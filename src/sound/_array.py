@@ -65,7 +65,38 @@ class ArraySound(Sound):
             coverage=coverage,
             fill=fill,
         )
-        self._samples = samples.copy()
+        self._store(samples.copy())
+
+    @classmethod
+    def _from_sound(cls, source: Sound) -> ArraySound:
+        """Fill one private array in bounded blocks, even when gaps have no fill."""
+        result = cls.__new__(cls)
+        Sound.__init__(
+            result,
+            samplerate=source.samplerate,
+            nframes=source.nframes,
+            nchannels=source.nchannels,
+            dtype=source.dtype,
+            sample_format=source.sample_format,
+            coverage=source.coverage,
+            fill=source.fill,
+            start_datetime=source.start_datetime,
+            channels=source.channels,
+            metadata=source.metadata,
+        )
+        samples = np.zeros((source.nframes, source.nchannels), dtype=source.dtype)
+        # Keep each temporary read to roughly 1 MiB or one frame, whichever is larger.
+        blocksize = max(1, (1 << 20) // (source.dtype.itemsize * source.nchannels))
+        for extent in source.coverage:
+            for start in range(extent.start, extent.stop, blocksize):
+                stop = min(start + blocksize, extent.stop)
+                samples[start:stop] = source._read(start, stop, None)
+        result._store(samples)
+        return result
+
+    def _store(self, samples: np.ndarray) -> None:
+        """Take ownership of an already private array."""
+        self._samples = samples
         self._samples.flags.writeable = False
         # Only PCM24 has a container wider than its declared code range.
         if (

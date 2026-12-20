@@ -48,7 +48,9 @@ from ._metadata import copy_metadata, metadata_snapshot
 from ._samples import SampleFormat, format_for_dtype
 
 if TYPE_CHECKING:
+    from ._array import ArraySound
     from ._info import Info
+    from ._slice import SoundSlice
 
 _ONE_SECOND = timedelta(seconds=1)
 
@@ -713,6 +715,30 @@ class Sound(ABC):
         scales = self._calibration_scales(channels, calibrated)
         for pos in range(start, stop, blocksize):
             yield self._read_selected(pos, min(blocksize, stop - pos), channels, scales)
+
+    def slice_frames(self, start: int = 0, stop: int | None = None) -> SoundSlice:
+        """Borrow frames ``[start, stop)`` without reading samples.
+
+        Bounds are local integer frames with ``0 <= start <= stop <= nframes``.
+        The default stop is the end. Coverage and timestamps follow the selected
+        interval. Keep this sound open, or call :meth:`materialize` on the view
+        before closing the source.
+        """
+        from ._slice import SoundSlice
+
+        return SoundSlice(self, start, stop)
+
+    def materialize(self) -> ArraySound:
+        """Copy the entire sound into an independent :class:`~sound.ArraySound`.
+
+        Allocate space for every frame, including gaps. Copy only covered audio,
+        preserving sample format, coverage, fill, calibration and metadata.
+        The copy keeps the start time but has no source path or frame offset.
+        For a short excerpt of a long recording, call :meth:`slice_frames` first.
+        """
+        from ._array import ArraySound
+
+        return ArraySound._from_sound(self)
 
     # --- writing --------------------------------------------------------
 
