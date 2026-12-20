@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass
 from numbers import Real
 
@@ -60,6 +60,9 @@ class SpectrogramBlock:
     valid: np.ndarray
     partial: np.ndarray
     coefficients: np.ndarray
+    #: Optional float64 amplitudes before mean removal and tapering.
+    #: Missing positions (including boundary extension) are NaN.
+    samples: np.ndarray | None = None
 
     @property
     def power(self) -> np.ndarray:
@@ -175,6 +178,50 @@ class Spectrogram:
         scales = self._sound._calibration_scales(selected, calibrated)
         return self._block(rows, selected, scales)
 
+    def read_rows(
+        self,
+        rows: Iterable[int],
+        channels: ChannelSelector = None,
+        *,
+        calibrated: bool = False,
+        return_samples: bool = False,
+    ) -> SpectrogramBlock:
+        """Read selected zero-based grid rows in the supplied order.
+
+        Row m has centre ``m * hop_frames`` plus half a frame for odd windows.
+        Each centre must be within the Sound. Repeated rows are retained.
+        Channel selection, calibration and gap handling follow :meth:`read_frames`.
+
+        With ``return_samples=True``, ``block.samples`` holds float64 amplitudes
+        in (row, window frame, channel) order. An integer channel selector
+        drops the last axis. Samples precede mean removal and tapering.
+        Positions outside the centre's extent and rows in gaps contain NaN.
+
+        Memory scales with the requested rows, independent of their spacing.
+        For consecutive rows prefer :meth:`read_frames` or :meth:`iter_blocks`.
+        """
+        if not isinstance(return_samples, (bool, np.bool_)):
+            raise TypeError("return_samples must be a boolean")
+        if isinstance(rows, (str, bytes, bytearray, Mapping, Set)):
+            raise TypeError("rows must be an ordered iterable of integers")
+        if isinstance(rows, np.ndarray) and rows.ndim != 1:
+            raise TypeError("rows must be one-dimensional")
+        limit = self.grid._index(self._sound.nframes)
+        positions = []
+        for value in rows:
+            row = as_index(value, "row")
+            if not 0 <= row < limit:
+                raise ValueError(f"row {row} out of range [0, {limit})")
+            positions.append(row)
+        selected = normalize_channels(channels, self._sound.nchannels)
+        scales = self._sound._calibration_scales(selected, calibrated)
+        return self._block(
+            np.asarray(positions, dtype=np.int64),
+            selected,
+            scales,
+            return_samples=bool(return_samples),
+        )
+
     def iter_blocks(
         self,
         blocksize: int,
@@ -210,7 +257,12 @@ class Spectrogram:
         return range(self.grid._index(start), self.grid._index(stop))
 
     def _block(
-        self, rows: range, selected: int | list[int] | None, scales: np.ndarray | None
+        self,
+        rows: range | np.ndarray,
+        selected: int | list[int] | None,
+        scales: np.ndarray | None,
+        *,
+        return_samples: bool = False,
     ) -> SpectrogramBlock:
         sound, grid = self._sound, self.grid
         length, hop = grid.window_frames, grid.hop_frames
@@ -219,19 +271,58 @@ class Spectrogram:
         units = tuple(
             sound.channels[i].unit if scales is not None else None for i in indices
         )
-        anchors = np.arange(rows.start, rows.stop, dtype=np.int64) * hop
+        anchors = (
+            np.arange(rows.start, rows.stop, dtype=np.int64)
+            if isinstance(rows, range)
+            else rows
+        ) * hop
         starts = anchors - length // 2
         centres = anchors.astype(np.float64) + (length % 2) * 0.5
         frequencies = np.fft.rfftfreq(grid.fft_frames, 1 / grid.samplerate)
-        valid = np.zeros(len(rows), dtype=bool)
-        partial = np.zeros_like(valid)
-        coefficients = np.full(
-            (len(rows), len(frequencies), len(indices)), complex(np.nan, np.nan)
+        shape = (len(rows), len(frequencies), len(indices))
+        if isinstance(rows, range):
+            valid, partial, coefficients = self._contiguous(
+                rows, starts, channels, scales, shape
+            )
+            samples = None
+        else:
+            valid, partial, coefficients, samples = self._sparse(
+                starts, channels, scales, shape, return_samples
+            )
+        if isinstance(selected, int):
+            coefficients = coefficients[..., 0]
+            if samples is not None:
+                samples = samples[..., 0]
+        return SpectrogramBlock(
+            grid,
+            indices,
+            scales is not None,
+            units,
+            starts,
+            centres,
+            frequencies,
+            valid,
+            partial,
+            coefficients,
+            samples,
         )
 
+    def _contiguous(
+        self,
+        rows: range,
+        starts: np.ndarray,
+        channels: list[int] | None,
+        scales: np.ndarray | None,
+        shape: tuple[int, int, int],
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        valid = np.zeros(len(rows), dtype=bool)
+        partial = np.zeros_like(valid)
+        coefficients = np.full(shape, complex(np.nan, np.nan))
+        grid = self.grid
+        length, hop = grid.window_frames, grid.hop_frames
         # Group windows by the extent containing their centres. Traversing
         # only these extents also skips long gaps without reading any fill.
-        coverage = sound.coverage
+        coverage = self._sound.coverage
         i = bisect_right(coverage, rows.start * hop, key=lambda e: e.stop)
         while i < len(coverage):
             extent = coverage[i]
@@ -246,23 +337,69 @@ class Spectrogram:
                 partial[section] = (positions < extent.start) | (
                     positions > extent.stop - length
                 )
-                if indices:
+                if coefficients.shape[2]:
                     coefficients[section] = self._transform(
                         positions, extent, channels, scales
                     )
             i += 1
-        return SpectrogramBlock(
-            grid,
-            indices,
-            scales is not None,
-            units,
-            starts,
-            centres,
-            frequencies,
-            valid,
-            partial,
-            coefficients[..., 0] if isinstance(selected, int) else coefficients,
-        )
+        return valid, partial, coefficients
+
+    def _sparse(
+        self,
+        starts: np.ndarray,
+        channels: list[int] | None,
+        scales: np.ndarray | None,
+        shape: tuple[int, int, int],
+        return_samples: bool,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+        """Gather isolated windows once and transform the batch along its last axis."""
+        length = self.grid.window_frames
+        coverage = self._sound.coverage
+        windows = np.zeros((len(starts), shape[2], length))
+        left = np.zeros(len(starts), dtype=np.int64)
+        right = np.zeros_like(left)
+        seen: dict[int, int] = {}
+        for i, position in enumerate(starts):
+            start = int(position)
+            if start in seen:
+                j = seen[start]
+                windows[i] = windows[j]
+                left[i], right[i] = left[j], right[j]
+                continue
+            seen[start] = i
+            anchor = start + length // 2
+            k = bisect_right(coverage, anchor, key=lambda e: e.stop)
+            if k == len(coverage) or anchor < coverage[k].start:
+                continue
+            lo, hi = (
+                max(start, coverage[k].start),
+                min(start + length, coverage[k].stop),
+            )
+            left[i], right[i] = lo - start, hi - start
+            if windows.shape[1]:
+                windows[i, :, lo - start : hi - start] = self._read_samples(
+                    lo, hi, channels, scales, start
+                ).T
+
+        valid = right > left
+        partial = valid & (right - left < length)
+        if valid.size and valid.all() and shape[2]:
+            coefficients = self._fft(windows, left, right)
+        else:
+            coefficients = np.full(shape, complex(np.nan, np.nan))
+            if valid.any() and shape[2]:
+                coefficients[valid] = self._fft(
+                    windows[valid], left[valid], right[valid]
+                )
+        samples = None
+        if return_samples:
+            # The FFT uses zero extension. Keep it distinguishable from silence
+            # when returning actual amplitudes for extrema or other statistics.
+            for index in np.flatnonzero(~valid | partial):
+                windows[index, :, : left[index]] = np.nan
+                windows[index, :, right[index] :] = np.nan
+            samples = windows.swapaxes(1, 2)
+        return valid, partial, coefficients, samples
 
     def _transform(
         self,
@@ -276,6 +413,24 @@ class Spectrogram:
         length, hop = grid.window_frames, grid.hop_frames
         first, end = int(starts[0]), int(starts[-1]) + length
         lo, hi = max(first, extent.start), min(end, extent.stop)
+        samples = self._read_samples(lo, hi, channels, scales, first)
+        if lo != first or hi != end:
+            samples = np.pad(samples, ((lo - first, end - hi), (0, 0)))
+        windows = np.lib.stride_tricks.sliding_window_view(samples, length, axis=0)[
+            ::hop
+        ]
+        return self._fft(windows, lo - starts, hi - starts)
+
+    def _read_samples(
+        self,
+        lo: int,
+        hi: int,
+        channels: list[int] | None,
+        scales: np.ndarray | None,
+        first: int,
+    ) -> np.ndarray:
+        """Read defined audio in transform units, preserving error coordinates."""
+        length, hop = self.grid.window_frames, self.grid.hop_frames
         data = self._sound._read_selected(lo, hi - lo, channels, scales)
         samples = convert_samples(data, self._sound.sample_format, np.dtype("float64"))
         finite = np.isfinite(samples)
@@ -288,16 +443,18 @@ class Spectrogram:
                 f"nonfinite sample at frame {frame}, channel {channel}, window starting at {affected}"
             )
 
-        if lo != first or hi != end:
-            samples = np.pad(samples, ((lo - first, end - hi), (0, 0)))
-        windows = np.lib.stride_tricks.sliding_window_view(samples, length, axis=0)[
-            ::hop
-        ]
+        return samples
+
+    def _fft(
+        self, windows: np.ndarray, left: np.ndarray, right: np.ndarray
+    ) -> np.ndarray:
+        """Transform zero-extended windows with defined offsets [left, right)."""
+        grid = self.grid
         if grid.remove_mean:
             # Zeros contribute nothing to sums. Exclude them from the divisor
             # and from subtraction only where they represent boundary padding.
-            offsets = starts[:, None] + np.arange(length)
-            inside = (offsets >= lo) & (offsets < hi)
+            offsets = np.arange(grid.window_frames)
+            inside = (offsets >= left[:, None]) & (offsets < right[:, None])
             means = windows.sum(axis=-1) / inside.sum(axis=1)[:, None]
             windows = np.where(inside[:, None, :], windows - means[..., None], 0)
         transformed = np.fft.rfft(windows * self._taper, n=grid.fft_frames, axis=-1)

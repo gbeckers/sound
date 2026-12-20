@@ -5,6 +5,8 @@
 - Compute [spectrograms](docs/spectrogram.md) on a fixed time grid, in
   a single read or in blocks. Inspect complex coefficients, one-sided
   power and masks for gaps and partially covered windows.
+- Read scattered spectrogram rows in batches with `Spectrogram.read_rows`.
+  Request the underlying samples alongside the spectra with `return_samples=True`.
 
 ## 0.2.0
 

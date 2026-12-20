@@ -82,10 +82,54 @@ bounded by the block dimensions, independent of recording duration.
 Concatenating consecutive blocks gives the same centres, masks and
 coefficients as reading the interval together, within numerical precision.
 
+### Reading scattered rows
+
+Use `read_rows` when you need spectra at widely separated times. It accepts
+**zero-based grid row numbers**. For example, with a hop of 120 frames and
+an even window, row 12 has its centre at frame 1440.
+
+```python
+import numpy as np
+
+with open_sound("forest.sound.yaml") as snd:
+    spec = Spectrogram(snd, window_frames=480, hop_frames=120)
+    block = spec.read_rows([12, 72, 131, 218], channels=0, return_samples=True)
+    for centre, valid, samples in zip(block.centres, block.valid, block.samples):
+        if valid:
+            print(centre, np.nanmin(samples), np.nanmax(samples))
+```
+
+This example assumes at least 26,161 audio frames. The full signature is
+`spec.read_rows(rows, channels=None, *, calibrated=False, return_samples=False)`.
+
+Supply a finite, ordered iterable of integers. Empty requests, arbitrary
+order and repeated rows are allowed. Every row must be nonnegative and
+its centre must be strictly before the end of the Sound. Equivalently,
+the row number must be less than the ceiling of `snd.nframes / hop_frames`.
+A centre in a gap is a valid request and produces a row with `valid=False`.
+
+With `return_samples=True`, the block also holds the samples that supplied
+each spectrum, in the same amplitude units as the transform. These are
+float64 values **before** local mean subtraction, tapering or FFT padding.
+Position j of row i corresponds to audio frame `block.starts[i] + j`.
+Missing positions in a partial window contain NaN. An invalid row contains
+only NaNs. The transform itself still uses zero extension at boundaries.
+This distinction keeps artificial zeros out of extrema, while preserving
+real zeros such as silence between scheduled stimuli.
+
+One call batches the transforms and reads only the requested window
+supports. Repeating a row within a call reuses its samples. Different
+overlapping rows may read shared frames more than once. Working memory
+depends on the batch size and window dimensions, independent of the
+distance between rows. Split large requests into batches, for example
+64 rows at a time. For a continuous interval, `read_frames` and
+`iter_blocks` can read overlapping windows more efficiently.
+
 ### Result of a read
 
 Each `SpectrogramBlock` carries its resolved grid and the following arrays.
-Let W be the number of grid positions, B = floor(M / 2) + 1 and C the
+Let W be the number of requested rows, L the window length in frames,
+B = floor(M / 2) + 1 and C the
 number of selected channels.
 
 | Attribute | Shape | Meaning |
@@ -97,6 +141,7 @@ number of selected channels.
 | `partial` | (W,) | Valid window required boundary extension |
 | `coefficients` | (W, B, C) | Unscaled complex DFT coefficients |
 | `power` | (W, B, C) | Squared one-sided peak amplitudes, computed on demand |
+| `samples` | (W, L, C) | Source amplitudes when requested with `read_rows`, otherwise `None` |
 
 An integer channel selector drops the last axis. A list retains it,
 preserving order and duplicates. `None` selects all channels. The masks
@@ -140,7 +185,7 @@ Applications promising complete overviews must check for this case.
 
 ### Comparing existing applications
 
-Sound Explorer currently places windows relative to the visible interval.
+Earlier versions of Sound Explorer placed windows relative to the visible interval.
 The spectrogram grid makes their positions independent of the screen.
 Notelab currently starts its first complete Hann window at frame 0, so
 its first centre is L / 2. Its interior centres coincide with this
