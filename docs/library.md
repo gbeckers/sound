@@ -174,6 +174,36 @@ On the command line, `python -m sound info night.wav` prints the same
 overview, chunks included. It also lists any warnings raised while opening the
 file, which `describe()` cannot know about.
 
+## Sound from a NumPy array
+
+Use {class}`~sound.ArraySound` for generated stimuli, processed samples or
+test signals. For example, generate one second of a 1 kHz tone at half
+full-scale amplitude.
+
+```python
+import numpy as np
+from sound import ArraySound
+
+fs = 48_000
+t = np.arange(fs) / fs
+tone = ArraySound(0.5 * np.sin(2 * np.pi * 1_000 * t), samplerate=fs)
+block = tone.read_frames(0, 480)              # shape (480, 1)
+mono = tone.read_frames(0, 480, channels=0)  # shape (480,)
+```
+
+Pass a one-dimensional array for mono or a two-dimensional array with one
+row per frame and one column per channel. The sound owns a copy, so you can
+reuse the input array. Editing a read also leaves the sound unchanged.
+
+The array's dtype determines how samples are interpreted. Floating amplitudes
+retain their original precision and level. Integer samples are full-width
+PCM codes by default. For right-aligned 24-bit codes in an `int32` array,
+pass `sample_format=SampleFormat("pcm", 24)` after importing `SampleFormat`
+from `sound`. Codes outside the signed 24-bit range raise an error.
+
+Use `coverage` and `fill` to describe gaps. Masked arrays are rejected because
+a per-sample mask need not describe the same gaps in every channel.
+
 ## Reading
 
 ```python

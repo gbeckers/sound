@@ -64,6 +64,9 @@ for the workflow and limits of paired audio/sidecar publication.
 .. autoclass:: sound.Sound
    :members:
 
+.. autoclass:: sound.ArraySound
+   :show-inheritance:
+
 .. autoclass:: sound.AudioFile
    :members:
    :show-inheritance:

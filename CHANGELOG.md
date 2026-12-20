@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Create an in-memory `ArraySound` from mono or multichannel NumPy samples.
 - Compute [spectrograms](docs/spectrogram.md) on a fixed time grid, in
   a single read or in blocks. Inspect complex coefficients, one-sided
   power and masks for gaps and partially covered windows.

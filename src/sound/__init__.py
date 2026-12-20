@@ -17,6 +17,7 @@ from ._annotations import (
     write_annotations,
     write_raven_selections,
 )
+from ._array import ArraySound
 from ._channel_stack import ChannelStackSound
 from ._datetimes import DateTimeLike
 from ._info import (
@@ -74,6 +75,7 @@ __all__ = [
     "Annotation",
     "AnnotationFile",
     "AnnotationSource",
+    "ArraySound",
     "AudioFile",
     "AudioMetadata",
     "Channel",
