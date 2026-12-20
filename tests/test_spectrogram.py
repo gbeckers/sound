@@ -175,7 +175,11 @@ def test_native_pcm_matches_known_amplitudes_after_close(make_wav, bits):
     path = make_wav("pcm.wav", codes + (128 if bits == 8 else 0), bits=bits)
     for dtype in ("native", "auto"):
         with AudioFile(path, dtype=dtype) as snd:
-            block = Spectrogram(snd, window_frames=8).read_frames(4, 1, 0)
+            spec = Spectrogram(snd, window_frames=8)
+            block = spec.read_frames(4, 1, 0)
+            sparse = spec.read_rows([2], 0, return_samples=True)
+        np.testing.assert_array_equal(sparse.samples[0], codes / half)
+        np.testing.assert_array_equal(sparse.coefficients, block.coefficients)
         expected = direct_dft(codes / half, 8)
         np.testing.assert_allclose(block.coefficients[0], expected, atol=1e-14)
         assert np.isfinite(block.power).all()
@@ -278,3 +282,137 @@ def test_empty_and_invalid_ranges():
         list(spec.iter_blocks(1.0))
     with pytest.raises(TypeError):
         spec.read_frames(calibrated=1)
+
+
+@pytest.mark.parametrize("length", [7, 8])
+@pytest.mark.parametrize("remove_mean", [False, True])
+@pytest.mark.parametrize("channels", [None, 1, [1, 0, 1], []])
+def test_sparse_rows_match_dense_and_preserve_samples(length, remove_mean, channels):
+    data = np.arange(54, dtype=float).reshape(27, 2) + 1
+    extents = [Extent(0, 6), Extent(7, 17), Extent(25, 27)]
+    snd = ArraySound(data, coverage=extents, fill=91)
+    spec = Spectrogram(
+        snd, window_frames=length, hop_frames=2, padding=3, remove_mean=remove_mean
+    )
+    rows = np.array([13, 0, 5, 3, 5, 4, 8, 11], dtype=np.int32)
+    dense = spec.read_frames(channels=channels)
+    block = spec.read_rows(rows, channels, return_samples=True)
+    assert dense.samples is None
+    assert block.grid == dense.grid
+    assert block.channels == dense.channels
+    np.testing.assert_array_equal(block.frequencies, dense.frequencies)
+    for name in ("starts", "centres", "valid", "partial"):
+        np.testing.assert_array_equal(getattr(block, name), getattr(dense, name)[rows])
+    np.testing.assert_allclose(block.coefficients, dense.coefficients[rows], atol=1e-12)
+    np.testing.assert_allclose(block.power, dense.power[rows], atol=1e-12)
+    expected = np.full((len(rows), length, 2), np.nan)
+    for i, row in enumerate(rows):
+        anchor = 2 * row
+        for e in extents:
+            if e.start <= anchor < e.stop:
+                start = anchor - length // 2
+                lo, hi = max(start, e.start), min(start + length, e.stop)
+                expected[i, lo - start : hi - start] = data[lo:hi]
+    if channels is not None:
+        expected = expected[:, :, channels]
+    assert block.samples.dtype == np.float64
+    np.testing.assert_array_equal(block.samples, expected)
+    spectra = spec.read_rows(iter(rows), channels)
+    assert spectra.samples is None
+    np.testing.assert_array_equal(spectra.coefficients, block.coefficients)
+
+
+def test_sparse_calibration_before_mean_removal():
+    data = np.arange(36, dtype=np.float32).reshape(12, 3)
+    snd = ArraySound(
+        data, channels=[Channel("x", -2, "Pa"), "y", Channel("z", 0.5, "V")]
+    )
+    spec = Spectrogram(snd, window_frames=8, hop_frames=2, remove_mean=True)
+    block = spec.read_rows([2, 0], [2, 0], calibrated=True, return_samples=True)
+    assert block.calibrated and block.units == ("V", "Pa")
+    samples = data[:, [2, 0]] * [0.5, -2]
+    np.testing.assert_array_equal(block.samples[0], samples[:8])
+    assert np.isnan(block.samples[1, :4]).all()
+    np.testing.assert_array_equal(block.samples[1, 4:], samples[:4])
+    values = samples[:4, 1]
+    expected = direct_dft(np.r_[np.zeros(4), values - values.mean()], 8)
+    np.testing.assert_allclose(block.coefficients[1, :, 1], expected, atol=1e-13)
+    with pytest.raises(ValueError, match="channel 1"):
+        spec.read_rows([], calibrated=True)
+
+
+def test_sparse_reads_skip_unrequested_audio_and_reuse_rows():
+    reads = []
+
+    class Probe(Silence):
+        def _read(self, start, stop, channels):
+            reads.append((start, stop))
+            return super()._read(start, stop, channels)
+
+    total = 10**12
+    spec = Spectrogram(
+        Probe(nframes=total, samplerate=48000), window_frames=8, hop_frames=2
+    )
+    last = total // 2 - 1
+    with pytest.raises(ValueError, match="row"):
+        spec.read_rows([0, last + 1])
+    assert not reads
+    block = spec.read_rows([last, 0, last], return_samples=True)
+    assert sorted(reads) == [(0, 4), (total - 6, total)]
+    assert block.starts.tolist() == [total - 6, -4, total - 6]
+    assert np.isnan(block.samples[0, 6:]).all()
+    assert (block.samples[0, :6] == 0).all()
+
+
+def test_sparse_sequence_silence_and_recording_gap():
+    for kind in ("recording", "sequence"):
+        parts = [ArraySound(np.ones((4, 1))) for _ in range(2)]
+        with SegmentedSound(parts, [0, 12], kind=kind) as snd:
+            spec = Spectrogram(snd, window_frames=8, hop_frames=2)
+            block = spec.read_rows([4], 0, return_samples=True)
+            assert not block.partial[0]
+            if kind == "sequence":
+                assert block.valid[0] and (block.samples == 0).all()
+                assert (block.power == 0).all()
+            else:
+                assert not block.valid[0] and np.isnan(block.samples).all()
+                assert np.isnan(block.power).all()
+
+
+def test_sparse_empty_and_invalid_rows():
+    spec = Spectrogram(
+        Silence(nframes=5, samplerate=48000), window_frames=5, hop_frames=2
+    )
+    block = spec.read_rows([], 0, return_samples=True)
+    assert block.samples.shape == (0, 5) and block.coefficients.shape == (0, 3)
+    assert spec.read_rows([2]).centres.tolist() == [4.5]
+    for rows in (
+        [True],
+        [np.bool_(True)],
+        [1.0],
+        ["1"],
+        "12",
+        {1},
+        {1: 2},
+        1,
+        np.empty((0, 2)),
+    ):
+        with pytest.raises(TypeError):
+            spec.read_rows(rows)
+    for rows in ([-1], [3], [2**80]):
+        with pytest.raises(ValueError, match="row"):
+            spec.read_rows(rows)
+    with pytest.raises(TypeError):
+        spec.read_rows([], return_samples=1)
+    with pytest.raises(ValueError):
+        spec.read_rows([], channels=1)
+
+
+def test_sparse_nonfinite_only_in_requested_support():
+    data = np.zeros((40, 2))
+    data[12, 1] = np.nan
+    spec = Spectrogram(ArraySound(data), window_frames=8, hop_frames=2)
+    assert np.isfinite(spec.read_rows([0, 18]).power).all()
+    assert np.isfinite(spec.read_rows([6], 0).power).all()
+    with pytest.raises(ValueError, match="frame 12, channel 1, window starting at 8"):
+        spec.read_rows([0, 6], [1, 0], return_samples=True)
