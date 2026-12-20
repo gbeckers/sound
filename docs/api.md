@@ -64,6 +64,10 @@ for the workflow and limits of paired audio/sidecar publication.
 .. autoclass:: sound.Sound
    :members:
 
+.. autoclass:: sound.SoundSlice
+   :members: source, start_frame
+   :show-inheritance:
+
 .. autoclass:: sound.ArraySound
    :show-inheritance:
 

@@ -172,6 +172,9 @@ class AudioFile(Sound):
         validate_dtype(dtype)
         datachunkindex = as_index(datachunkindex, "datachunkindex")
         self._path = Path(path)
+        # Readers may open the file again after a change of working directory.
+        # Keep the caller's spelling for the public path and source_path.
+        reader_path = self._path.absolute()
         self._datachunkindex = 0
         self._riff: RIFFWAVEMetaData | None = None
         self._reader: SamplesReader
@@ -193,7 +196,7 @@ class AudioFile(Sound):
             self._datachunkindex = datachunkindex % len(datachunks)
             datachunk = datachunks[datachunkindex]
             self._reader = NativePCMReader(
-                self._path,
+                reader_path,
                 offset=datachunk.bodyoffset,
                 size=datachunk.bodysize,
                 sampledtype=sampledtype,
@@ -212,7 +215,7 @@ class AudioFile(Sound):
             from ._audioreaderlibsndfile import SoundFileReader
 
             try:
-                sndfile = SoundFileReader(self._path, dtype=dtype)
+                sndfile = SoundFileReader(reader_path, dtype=dtype)
             except (ImportError, UnsupportedRepresentationError):
                 raise
             except Exception as e:

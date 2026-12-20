@@ -375,6 +375,50 @@ each part is read once before it is timed, which shows how fast reading is
 when the data is already in memory. The command reads only: it writes nothing
 and changes no settings.
 
+## Slicing and keeping an excerpt
+
+Use {meth}`~sound.Sound.slice_frames` to work with part of a recording as a
+sound in its own right. The arguments are the first frame and the **exclusive
+stop**. By comparison, the second argument of `read_frames` is a count.
+Both bounds must lie within the sound. Omitting the stop selects through the
+end, and equal bounds give an empty view.
+
+```python
+from sound import open_sound
+
+with open_sound("night.wav") as recording:
+    song = recording.slice_frames(48_000, 144_000)
+    call = song.slice_frames(12_000, 24_000)
+    assert call.source is recording
+    assert call.start_frame == 60_000
+    assert call.nframes == 12_000
+    memory = call.materialize()
+
+# The copy is independent of the closed recording.
+first = memory.read_frames(0, 100)
+```
+
+Creating a {class}`~sound.SoundSlice` reads no samples. Keep the original
+sound open while using the slice. Closing a slice leaves its source open.
+Local frame `i` maps to `call.start_frame + i` on the original timeline,
+including when that timeline combines several files. Time conversions use
+the original clock so that nesting slices does not accumulate rounding
+errors. A spectrogram of the slice starts its own grid at local frame zero.
+
+{meth}`~sound.Sound.materialize` returns an independent {class}`~sound.ArraySound`.
+It reads covered audio in blocks and allocates space for **all** selected
+frames. Slice first if the recording is large. Both the slice and the copy
+preserve the sample format, effective rate, channel calibration, metadata
+and adjusted start time. Samples are copied without calibration. Gaps stay
+missing even with a numeric fill, and copying succeeds with `fill=None`.
+Silence scheduled in a playback sequence remains known audio.
+
+Neither object has a `source_path`. Bind annotations to the original recording
+using original frame positions. If you need that mapping later, save the
+source identity, frame offset and {func}`~sound.file_samplerate` before
+materializing. The copy retains only the effective rate and its own time
+anchor, which has microsecond precision.
+
 ## Playback sequences
 
 Suppose an experiment presents 900 standards and 100 deviants at one-second

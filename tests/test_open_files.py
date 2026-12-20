@@ -185,3 +185,19 @@ def test_thousands_of_flac_files_under_a_low_limit_on_open_files(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert int(result.stdout) <= lsf.MAX_OPEN_FILES + 16
+
+
+def test_slice_reopens_relative_flac_from_original_directory(
+    tmp_path, limit, monkeypatch
+):
+    limit(1)
+    other, path = flacs(tmp_path, 2)
+    monkeypatch.chdir(tmp_path)
+    with AudioFile(path.name, dtype="native") as audio:
+        view = audio.slice_frames(2, 6)
+        with AudioFile(other):
+            assert not is_open(audio)
+            monkeypatch.chdir(tmp_path.parent)
+            assert audio.path == audio.source_path == path.relative_to(tmp_path)
+            copy = view.materialize()
+    np.testing.assert_array_equal(copy.read_frames(), np.ones((4, 1), dtype="int16"))

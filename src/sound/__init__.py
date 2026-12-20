@@ -52,6 +52,7 @@ from ._sidecar import (
     strict_yaml_loader,
     write_sidecar,
 )
+from ._slice import SoundSlice
 from ._sound import Channel, Extent, Sound, WriteResult
 from ._spectrogram import Spectrogram, SpectrogramBlock, SpectrogramGrid
 from .audiofile import (
@@ -91,6 +92,7 @@ __all__ = [
     "Sidecar",
     "Silence",
     "Sound",
+    "SoundSlice",
     "SourceComparison",
     "Spectrogram",
     "SpectrogramBlock",

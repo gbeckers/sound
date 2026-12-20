@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Borrow an excerpt with `Sound.slice_frames()` and keep an independent
+  in-memory copy with `Sound.materialize()`. Both preserve gaps and calibration.
+- Keep deferred audio reads and export protection tied to the opening
+  directory when a recording is opened by relative path.
 - Create an in-memory `ArraySound` from mono or multichannel NumPy samples.
 - Compute [spectrograms](docs/spectrogram.md) on a fixed time grid, in
   a single read or in blocks. Inspect complex coefficients, one-sided
