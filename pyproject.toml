@@ -25,6 +25,7 @@ dependencies = [
     "numpy>=1.20",
     "pyyaml>=6.0",       # sidecar files
     "soundfile>=0.12",   # formats other than uncompressed WAVE, via libsndfile
+    "tzdata>=2024.1; sys_platform == 'win32'",  # IANA zones
 ]
 
 [project.optional-dependencies]
