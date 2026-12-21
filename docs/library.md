@@ -604,6 +604,18 @@ edited = document.replace(call.id, label="contact call")
 edited.write(path)
 ```
 
+Saving an annotation document replaces the previous version at that path.
+Use {func}`~sound.annotations_path` to choose a dedicated filename. The
+writer rejects known audio and YAML extensions. A bound document also
+protects the paths of its source and all the files in its layout.
+
+Annotation and Raven writers prepare a unique temporary file in the
+destination directory before publishing the result. A hidden lock file
+remains beside each document or table. If another writer holds the lock,
+the save raises {class}`~sound.SaveInProgressError`. This coordinates
+simultaneous writes, but cannot detect edits made since you opened a
+document. Use separate variants for independent annotators.
+
 The original document is unchanged in memory. Use `dataclasses.replace`
 to change the collection itself, for example to append a new annotation
 with `replace(document, annotations=(*document.annotations, new))`.
@@ -709,11 +721,20 @@ with open_sound("night.wav") as snd:
 table for Raven, in seconds and hertz:
 
 ```python
-from sound import raven_selections_path, write_raven_selections
+from sound import raven_selections_path, read_annotation_file, write_raven_selections
 
 with open_sound("night.wav") as snd:
-    write_raven_selections(raven_selections_path("night.wav"), path, snd)
+    document = read_annotation_file(path, sound=snd)
+    intervals = [a for a in document if not a.is_point]
+    target = raven_selections_path("night.wav")
+    write_raven_selections(target, intervals, snd)
 ```
+
+The destination must end in `.txt` (any case). An existing table raises
+`FileExistsError` by default. Pass `overwrite=True` to replace it deliberately.
+The exporter protects the recording's audio files and sidecars even with
+this option. When you supply the path to an annotation document directly,
+that path is protected too.
 
 ## Writing
 

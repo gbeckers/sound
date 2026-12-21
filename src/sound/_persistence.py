@@ -91,6 +91,14 @@ def _sync_directory(directory: Path) -> None:
 def destination_lock(path: str | Path) -> Iterator[Path]:
     """Exclusively own a destination's persistent lock, without waiting."""
     key = _key(path)
+    with file_lock(key):
+        yield key
+
+
+@contextlib.contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Lock one file by its full name, independently of any audio/sidecar pair."""
+    key = _canonical(path)
     lock = key.with_name(f".{key.name}.lock")
     if lock.is_symlink():
         raise ValueError(f"save lock must not be a symlink: {lock}")
@@ -113,7 +121,7 @@ def destination_lock(path: str | Path) -> Iterator[Path]:
         except OSError as error:
             raise SaveInProgressError(f"another save or recovery owns {key}") from error
         try:
-            yield key
+            yield
         finally:
             if sys.platform == "win32":
                 stream.seek(0)

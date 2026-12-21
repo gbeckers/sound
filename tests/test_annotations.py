@@ -222,7 +222,7 @@ def test_raven_gets_the_rate_of_the_files_and_time_without_gaps(make_wav, tmp_pa
     target = tmp_path / "out.txt"
 
     def cells(sound, **how):
-        write_raven_selections(target, annotations, sound, **how)
+        write_raven_selections(target, annotations, sound, overwrite=True, **how)
         return target.read_text("utf-8").splitlines()[1].split("\t")[3:7]
 
     # A sidecar that says the recording was really ten times as fast: Raven

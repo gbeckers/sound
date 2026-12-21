@@ -1,5 +1,16 @@
 # Release notes
 
+## Unreleased
+
+- **Raven export now requires a `.txt` destination and defaults to
+  `overwrite=False`.** Pass `overwrite=True` to replace an existing table.
+  Export protects source audio, sidecars and any input annotation path.
+- Annotation documents remain editable in place. The writer rejects known
+  audio and YAML extensions and protects files in a bound document's layout.
+- Annotation and Raven writers use unique temporary files and retain a
+  hidden lock file beside each destination. WAVE and text exports also
+  check for hard links to source files.
+
 ## 0.3.0
 
 This release adds in-memory audio, frame slices and fixed-grid spectrograms.

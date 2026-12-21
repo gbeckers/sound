@@ -42,6 +42,7 @@ from ._sidecar import (
 )
 from ._slice import SoundSlice
 from ._sound import Channel, Sound, WriteResult, _check_fill
+from ._sources import collect_sources, is_source
 from .audiofile._audioreader import AudioFile
 
 _SUFFIXES: Final = (".wav", ".wave", ".bwf")
@@ -81,33 +82,6 @@ _GUID_TAIL: Final = bytes.fromhex("000000001000800000aa00389b71")
 _BLOCK_BYTES: Final = 8 << 20
 
 type Progress = Callable[[int, int], object]
-
-
-def _sources(sound: Sound) -> tuple[list[Sound], set[Path]]:
-    """Collect leaves for encoding and all source paths protected from export."""
-    leaves: list[Sound] = []
-    paths: set[Path] = set()
-    seen: set[int] = set()
-
-    def visit(part: Sound) -> None:
-        if id(part) in seen:
-            return
-        seen.add(id(part))
-        if isinstance(part, SoundSlice):
-            visit(part.source)
-            return
-        if part._absolute_source_path is not None:
-            paths.add(part._absolute_source_path)
-        if isinstance(part, AudioFile):
-            paths.add(part._absolute_audio_path)
-        children = getattr(part, "children", ())
-        if not children:
-            leaves.append(part)
-        for child in children:
-            visit(child)
-
-    visit(sound)
-    return leaves, {path.resolve() for path in paths}
 
 
 def _choose_encoding(sound: Sound, leaves: Sequence[Sound]) -> str:
@@ -440,11 +414,11 @@ def write_wave(
         raise ValueError("no channels to write")
 
     # Never over a file that is being read, whatever is said of overwriting.
-    leaves, sources = _sources(sound)
-    if path.resolve() in sources:
+    leaves, sources = collect_sources(sound)
+    if is_source(path, sources):
         raise ValueError(f"{path} is a file of the recording itself; choose another")
     sidecar_path = path.with_name(path.stem + SIDECAR_SUFFIX)
-    if sidecar_path.resolve() in sources:
+    if is_source(sidecar_path, sources):
         raise ValueError(
             f"{sidecar_path} is a source sidecar; choose another output name"
         )

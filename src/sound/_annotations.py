@@ -12,7 +12,6 @@ from __future__ import annotations
 import csv
 import json
 import math
-import os
 import re
 import secrets
 from collections.abc import Iterable, Iterator, Mapping
@@ -25,9 +24,11 @@ from ._annotation_source import AnnotationSource, SourceComparison
 from ._datetimes import add_seconds
 from ._indices import as_index
 from ._metadata import metadata_snapshot
-from ._sidecar import SIDECAR_SUFFIX
+from ._persistence import _write_text, file_lock
+from ._sidecar import AUDIO_SUFFIXES, SIDECAR_SUFFIX
 from ._slice import SoundSlice
 from ._sound import Sound
+from ._sources import collect_sources, is_source
 
 ANNOTATIONS_SUFFIX: Final = ".annot.json"
 RAVEN_SUFFIX: Final = ".Table.1.selections.txt"
@@ -613,6 +614,16 @@ def _dumps(value: Any) -> str:
         raise ValueError(f"cannot be written in JSON: {e}") from None
 
 
+def _document_sources(document: AnnotationFile) -> set[Path]:
+    """Protect the recorded layout even when the audio is offline."""
+    source = document.source
+    if source is None:
+        return set()
+    paths = {source.path}
+    paths.update(track.path for segment in source.segments for track in segment.files)
+    return paths
+
+
 def write_annotations(
     path: str | Path,
     annotations: Iterable[Annotation] | AnnotationFile,
@@ -620,14 +631,15 @@ def write_annotations(
     """Write ``annotations`` to the file at ``path``, replacing what is there.
 
     They are written in the order given, one per line, the fractions with all
-    their digits so that they are read back as they were. The file is
-    replaced only when all of it is written, so that what was there is not
-    lost halfway.
+    their digits so that they are read back as they were. Replacement is
+    atomic. A hidden lock file remains beside the document.
 
     Parameters
     ----------
     path :
-        The file to write.
+        The file to write. Use :func:`annotations_path` for the conventional
+        name. Extensions in :data:`sound.AUDIO_SUFFIXES`, as well as
+        ``.wave``, ``.yaml`` and ``.yml``, are reserved.
     annotations :
         Pass an :class:`AnnotationFile` to retain the source and document
         metadata. An iterable of annotations produces an unbound document.
@@ -640,12 +652,22 @@ def write_annotations(
     Raises
     ------
     ValueError
-        IDs or parent links are invalid, or the document contains values
-        that JSON cannot represent. Nothing is written.
+        The destination is reserved or is part of the bound source, IDs or
+        parent links are invalid, or values cannot be represented in JSON.
     """
     path = Path(path)
+    if path.suffix.lower() in AUDIO_SUFFIXES or path.suffix.lower() in (
+        ".wave",
+        ".yaml",
+        ".yml",
+    ):
+        raise ValueError(
+            f"cannot write annotations to an audio or sidecar path: {path}"
+        )
     metadata = {}
     if isinstance(annotations, AnnotationFile):
+        if is_source(path, _document_sources(annotations)):
+            raise ValueError(f"cannot replace a source file with annotations: {path}")
         if annotations.source is not None:
             metadata.update(annotations.source._to_json(path.parent))
         metadata.update(annotations._metadata_json())
@@ -665,9 +687,8 @@ def write_annotations(
     else:
         lines.append(' "annotations": []')
     lines.append("}")
-    partial = path.with_name(path.name + ".part")
-    partial.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(partial, path)
+    with file_lock(path):
+        _write_text(path, "\n".join(lines) + "\n")
     return path
 
 
@@ -823,6 +844,7 @@ def write_raven_selections(
     sound: Sound,
     *,
     samplerate: float | None = None,
+    overwrite: bool = False,
 ) -> Path:
     """Write annotations as a selection table that Raven opens.
 
@@ -834,7 +856,7 @@ def write_raven_selections(
     ----------
     path :
         The table to write, by convention ``<name>.Table.1.selections.txt``;
-        see :func:`raven_selections_path`. An existing file is replaced.
+        see :func:`raven_selections_path`. The suffix must be ``.txt`` (any case).
     annotations :
         Annotations, or the path of a file of them.
     sound :
@@ -846,11 +868,23 @@ def write_raven_selections(
         sidecar, so only then are the selections where they belong when the
         table is opened on the recording in Raven. Pass
         ``sound.samplerate`` for seconds and hertz as the sidecar has them.
+    overwrite :
+        Replace an existing table only if True. Source audio, sidecars and
+        the input annotation path are protected even when True. A hidden
+        lock file remains beside the table.
 
     Returns
     -------
     Path
         The path of the table that was written.
+
+    Raises
+    ------
+    FileExistsError
+        The table exists and replacement was not requested.
+    ValueError
+        The filename is invalid, the destination is a source file, or
+        the annotations cannot be exported.
 
     Notes
     -----
@@ -866,10 +900,17 @@ def write_raven_selections(
     note in ``Note``. Additional Raven columns follow.
     """
     path = Path(path)
+    if path.suffix.lower() != ".txt":
+        raise ValueError("a Raven selection table requires a .txt filename")
+    _, sources = collect_sources(sound)
     if isinstance(annotations, (str, Path)):
-        annotations = read_annotation_file(annotations, sound=sound)
-    elif isinstance(annotations, AnnotationFile):
+        sources.add(Path(annotations))
+        annotations = read_annotation_file(annotations)
+    if isinstance(annotations, AnnotationFile):
         annotations.validate(sound)
+        sources.update(_document_sources(annotations))
+    if is_source(path, sources):
+        raise ValueError(f"cannot replace a source file with a Raven table: {path}")
     annotations = list(annotations)
     rate = file_samplerate(sound) if samplerate is None else float(samplerate)
     columns = [_raven_columns(a) for a in annotations]
@@ -896,9 +937,8 @@ def write_raven_selections(
             *(row.get(name, "") for name in extra),
         ]
         lines.append("\t".join(cells))
-    partial = path.with_name(path.name + ".part")
-    partial.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(partial, path)
+    with file_lock(path):
+        _write_text(path, "\n".join(lines) + "\n", overwrite=overwrite)
     return path
 
 
