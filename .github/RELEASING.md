@@ -35,7 +35,7 @@ or pushing a tag alone cannot upload a package.
    and the publish job is skipped. Download the `distributions` artifact
    and inspect the contents. This rehearsal does not test PyPI authorization.
 3. Under **Releases → Draft a new release**, choose the tested commit.
-   Use the tag `v` followed by the exact package version, e.g. `v0.2.0`.
+   Use the tag `v` followed by the exact package version, e.g. `v0.3.0`.
    Copy the corresponding changelog section into the release notes, using
    full URLs for links. Verify the target commit again before publishing.
 4. Publish the release with the prerelease option off. Check the workflow
@@ -47,7 +47,7 @@ or pushing a tag alone cannot upload a package.
    the following commands with the released version.
 
    ```sh
-   python -m pip install "sound==0.2.0"
+   python -m pip install "sound==0.3.0"
    python -m pip check
    python -c "import sound; print(sound.__version__)"
    python -m sound --help

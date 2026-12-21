@@ -29,10 +29,11 @@ describe a recording session, stimulus series, or their metadata.
 Install from PyPI with Python 3.12 or newer.
 
 ```sh
-python -m pip install "sound>=0.2.0"
+python -m pip install "sound>=0.3.0"
 ```
 
-Version 0.2.0 introduces a new API. If you use 0.1.0, see the
+Version 0.3.0 adds in-memory sounds, frame slices and fixed-grid spectrograms.
+If you use the older 0.1.0 API, see the
 [release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md) before upgrading.
 
 Dependencies are NumPy, PyYAML (for sidecars), and `soundfile` (for formats
@@ -180,6 +181,7 @@ on the installed backend. Audio export writes WAVE files.
 
 - [Installing](https://sound.readthedocs.io/en/stable/installing.html)
 - [Reading recordings in Python](https://sound.readthedocs.io/en/stable/library.html)
+- [Spectrograms](https://sound.readthedocs.io/en/stable/spectrogram.html)
 - [How audio files are read](https://sound.readthedocs.io/en/stable/reading-files.html)
 - [Sound sidecar file format](https://sound.readthedocs.io/en/stable/sidecar-format.html)
 - [Sound annotation file format](https://sound.readthedocs.io/en/stable/annotation-format.html)

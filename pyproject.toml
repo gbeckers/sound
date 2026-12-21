@@ -1,6 +1,6 @@
 [project]
 name = "sound"
-version = "0.2.0"
+version = "0.3.0"
 description = "Read, arrange, annotate and export audio recordings and playback sequences"
 readme = "README.md"
 authors = [{name="Gabriël Beckers"}]

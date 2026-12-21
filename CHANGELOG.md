@@ -1,17 +1,31 @@
 # Release notes
 
-## Unreleased
+## 0.3.0
 
+This release adds in-memory audio, frame slices and fixed-grid spectrograms.
+The sidecar and annotation formats remain at version 1. Python 3.12 or
+newer is still required.
+
+### Working with excerpts
+
+- Create an in-memory `ArraySound` from mono or multichannel NumPy samples.
 - Borrow an excerpt with `Sound.slice_frames()` and keep an independent
   in-memory copy with `Sound.materialize()`. Both preserve gaps and calibration.
-- Keep deferred audio reads and export protection tied to the opening
-  directory when a recording is opened by relative path.
-- Create an in-memory `ArraySound` from mono or multichannel NumPy samples.
+- A `SoundSlice` uses its source's file rate for `file_samplerate()`.
+  A materialized copy has no backing file and uses its effective sample rate.
+
+### Spectrograms
+
 - Compute [spectrograms](docs/spectrogram.md) on a fixed time grid, in
   a single read or in blocks. Inspect complex coefficients, one-sided
   power and masks for gaps and partially covered windows.
 - Read scattered spectrogram rows in batches with `Spectrogram.read_rows`.
   Request the underlying samples alongside the spectra with `return_samples=True`.
+
+### Fixes
+
+- Keep deferred audio reads and export protection tied to the opening
+  directory when a recording is opened by relative path.
 
 ## 0.2.0
 

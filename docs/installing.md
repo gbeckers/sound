@@ -3,12 +3,12 @@
 Install from PyPI with Python 3.12 or newer.
 
 ```sh
-python -m pip install "sound>=0.2.0"
+python -m pip install "sound>=0.3.0"
 ```
 
-The minimum version in this command prevents installing the incompatible
-0.1.0 API. To reproduce an environment using this release, specify
-`sound==0.2.0`. See the [release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md)
+Version 0.3.0 introduces `ArraySound`, `SoundSlice` and `Spectrogram`.
+To install this exact release, specify `sound==0.3.0`.
+See the [release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md)
 before upgrading existing projects.
 
 Dependencies are NumPy, PyYAML (for sidecars), and
