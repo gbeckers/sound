@@ -29,11 +29,12 @@ describe a recording session, stimulus series, or their metadata.
 Install from PyPI with Python 3.12 or newer.
 
 ```sh
-python -m pip install "sound>=0.3.0"
+python -m pip install "sound>=0.3.1"
 ```
 
-Version 0.3.0 adds in-memory sounds, frame slices and fixed-grid spectrograms.
-If you use the older 0.1.0 API, see the
+Version 0.3.1 adds safeguards against overwriting source files. Raven exports
+now require a `.txt` filename and explicit permission (`overwrite=True`) to
+replace an existing table. See the
 [release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md) before upgrading.
 
 Dependencies are NumPy, PyYAML (for sidecars), and `soundfile` (for formats

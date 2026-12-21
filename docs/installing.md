@@ -3,18 +3,22 @@
 Install from PyPI with Python 3.12 or newer.
 
 ```sh
-python -m pip install "sound>=0.3.0"
+python -m pip install "sound>=0.3.1"
 ```
 
-Version 0.3.0 introduces `ArraySound`, `SoundSlice` and `Spectrogram`.
-To install this exact release, specify `sound==0.3.0`.
+To install this exact release, specify `sound==0.3.1`.
+If you export Raven tables, use a `.txt` filename and pass `overwrite=True`
+to `write_raven_selections()` when you intend to replace an existing table.
 See the [release notes](https://github.com/gbeckers/sound/blob/main/CHANGELOG.md)
 before upgrading existing projects.
 
-Dependencies are NumPy, PyYAML (for sidecars), and
+Installing `sound` also installs NumPy, PyYAML (for sidecars), and
 [soundfile](https://python-soundfile.readthedocs.io) (for formats other than
-uncompressed WAVE, through libsndfile). The library is implemented in Python;
-its dependencies include compiled components. Reading uncompressed WAVE uses
+uncompressed WAVE, through libsndfile). On Windows, `tzdata` supplies the
+time zone database for names such as `Europe/Amsterdam`.
+
+The library is implemented in Python. Its dependencies include compiled
+components. Reading uncompressed WAVE uses
 the native reader without loading libsndfile.
 
 ## File formats

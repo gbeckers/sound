@@ -1,6 +1,8 @@
 # Release notes
 
-## Unreleased
+## 0.3.1
+
+### Export safety
 
 - **Raven export now requires a `.txt` destination and defaults to
   `overwrite=False`.** Pass `overwrite=True` to replace an existing table.
@@ -10,6 +12,11 @@
 - Annotation and Raven writers use unique temporary files and retain a
   hidden lock file beside each destination. WAVE and text exports also
   check for hard links to source files.
+
+### Windows
+
+- Installing `sound` on Windows now also installs `tzdata` so named time
+  zones such as `Europe/Amsterdam` work without a system time zone database.
 
 ## 0.3.0
 
