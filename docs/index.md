@@ -111,7 +111,7 @@ with sound.open_sound("stimuli.sound.yaml") as snd:
     snd.write("playback.wav")
 ```
 
-See [playback sequences](https://sound.readthedocs.io/en/stable/library.html#playback-sequences) for a Python
+See [playback sequences](library.md#playback-sequences) for a Python
 example that schedules 1,000 presentations of two calls.
 
 ## Other recording arrangements
@@ -122,7 +122,7 @@ example that schedules 1,000 presentations of two calls.
   In a recording, gaps represent missing audio. Reading across a gap raises
   an error unless you explicitly supply a fill value.
 
-See [recordings of several files](https://sound.readthedocs.io/en/stable/library.html#recordings-of-several-files)
+See [recordings of several files](library.md#recordings-of-several-files)
 for examples.
 
 ## Metadata, calibration and annotations
@@ -131,18 +131,18 @@ Sidecars can supply a measured sample rate, a time zone, channel names,
 calibration, recording location and equipment details. You can add your
 own fields under `usermetadata`.
 
-Pass [`calibrated=True`](https://sound.readthedocs.io/en/stable/library.html#reading-calibrated-samples) to read
+Pass [`calibrated=True`](library.md#reading-calibrated-samples) to read
 floating samples in each selected channel's physical unit. Ordinary reads
 leave the scales unapplied. Segments of a recording must have matching
 declared calibration unless you supply a common replacement.
 
-[Annotations](https://sound.readthedocs.io/en/stable/library.html#annotations) store labeled points and intervals with
+[Annotations](library.md#annotations) store labeled points and intervals with
 optional frequency bands in separate JSON files. You can inspect both
 sidecars and annotations in a text editor and track them in version control.
 
 Editing a sidecar leaves the source audio unchanged. Exports write new WAVE
 files with a companion sidecar for information the audio file cannot hold.
-The [Python guide](https://sound.readthedocs.io/en/stable/library.html) covers sample representations, block
+The [Python guide](library.md) covers sample representations, block
 reads, annotations and reopening exported sounds.
 
 ## Supported formats
@@ -152,6 +152,19 @@ Recorder metadata such as `bext` and `iXML` can also be inspected. Other formats
 such as FLAC, are read through libsndfile via `soundfile`; availability depends
 on the installed backend. Audio export writes WAVE files.
 
+
+## Work with the same recordings in other tools
+
+- [Sound Explorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) lets you browse a folder, listen,
+  correct metadata and mark calls without writing Python.
+- [Soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) measures acoustic events in Python or Jupyter.
+  Its optional desktop tools let you review song and syllable boundaries.
+- [Notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) imports annotated intervals into note sets
+  and runs measurements across a collection of recordings.
+
+These tools use the same [recording descriptions](sidecar-format.md).
+See [checking annotation sources](library.md#checking-the-source-of-annotations)
+before transferring annotations between files and sidecars.
 
 ## Find your next step
 

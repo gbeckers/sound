@@ -16,18 +16,15 @@ and writes sidecars, keeps annotations and computes [spectrograms](spectrogram.m
 on a fixed time grid. Applications handle visualization, caching, event
 detection and feature extraction.
 
-Two other packages build on it, in a repository of their own:
+[Sound Explorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) supplies the desktop browser,
+inspector and sidecar editor. [Soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) provides event
+detection, segmentation, analytical representations and acoustic features.
+Its optional desktop tools extend Sound Explorer for annotation and review.
+[Notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) uses `sound` for recording access and Soundlab
+for selected measurements across note sets.
 
-- `soundexplorer`, the graphical programs: the explorer, the browser of
-  oscillogram and spectrogram, the sidecar editor and the inspector, and
-  simple annotation by hand.
-- `soundlab`, which finds the edges of sounds and has an annotator that uses
-  them. It is not stable.
-
-`sound` never imports either, with one exception: {meth}`~sound.Sound.browse`
-imports `soundexplorer` when it is called, and says so if it is not installed.
-Other programs, notelab among them, read audio through `sound`, so a change to
-the public interface reaches them too.
+The only desktop import in `sound` is {meth}`~sound.Sound.browse`.
+It imports `soundexplorer` when called and reports a missing installation.
 
 Dependencies are NumPy, PyYAML (sidecars) and `soundfile` (libsndfile, for all
 formats other than uncompressed WAVE).

@@ -237,6 +237,12 @@ unrelated edits. An editor may change formatting and key order and omit
 empty optional fields. Changes to a method or its settings belong in the
 application's own extension.
 
+For example, [Soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/boundaries.md) records boundary estimates
+and review decisions under `extensions.soundlab`. When
+[Notelab imports intervals](https://github.com/gbeckers/notelab/blob/main/docs/projects.md#importing-annotation-files-from-sound),
+it records the original annotation IDs in the note set's provenance.
+Keep the source document for its hierarchy and extensions.
+
 ### Raven selection tables
 
 The Python Raven importer stores additional columns under the annotation's

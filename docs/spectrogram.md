@@ -143,6 +143,12 @@ number of selected channels.
 | `power` | (W, B, C) | Squared one-sided peak amplitudes, computed on demand |
 | `samples` | (W, L, C) | Source amplitudes when requested with `read_rows`, otherwise `None` |
 
+For `block.coefficients` and `block.power`, `block.timeaxis` is 0 and
+`block.frequencyaxis` is 1. The time axis indexes requested rows.
+`block.channelaxis` is 2 when present and `None` for an integer selector.
+Check for `None` before using it in a NumPy reduction, since `axis=None`
+reduces over all dimensions. Use `channels=[0]` to retain a channel axis.
+
 An integer channel selector drops the last axis. A list retains it,
 preserving order and duplicates. `None` selects all channels. The masks
 are common to all channels because Sound coverage is common to them.
@@ -185,18 +191,27 @@ Applications promising complete overviews must check for this case.
 
 ### Comparing existing applications
 
-Earlier versions of Sound Explorer placed windows relative to the visible interval.
-The spectrogram grid makes their positions independent of the screen.
-Notelab currently starts its first complete Hann window at frame 0, so
-its first centre is L / 2. Its interior centres coincide with this
-grid only when H divides floor(L / 2). For example, with L = 10 and
-H = 3, Notelab's centres begin at 5, 8, 11 while these begin at 0, 3,
-6, 9. Compare integer frame coordinates before comparing spectra.
+[Sound Explorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/overview.md) draws overviews on a grid
+anchored to the start of the sound. A sampled overview can omit windows.
+The browser's [selection measurements](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/selection.md#details-of-the-selection)
+use their own windows relative to the selection and subtract local means.
 
-Notelab also expresses some annotation times in seconds on the file
-header's clock. An adapter must convert those positions with the file
-rate before requesting audio frames. The effective rate still determines
-the physical window duration and frequency bins.
+[Soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/representations.md) and
+[Notelab's measurement spectrogram](https://github.com/gbeckers/notelab/blob/main/docs/measure_definitions.md#the-spectrogram)
+place complete windows inside a target. For N target frames, window
+length L and hop H, the first window starts at `((N - L) % H) // 2`
+frames from the target start when N ≥ L. Times refer to the energy
+centres of the windows. For example, with N = 18, L = 10 and H = 3,
+a periodic Hann window gives centres at 6, 9 and 12 target frames.
+
+Check both grid and [scaling](#transform-and-units) before comparing
+values. `sound` reports squared one-sided peak amplitudes in `power`.
+Soundlab and Notelab use one-sided power spectral density in squared
+amplitude per Hz for measurements.
+
+Notelab stores note positions in seconds on the file clock. Convert
+these to frame indices with the file rate. The effective rate determines
+physical durations and bin frequencies.
 
 ## Recording boundaries and gaps
 

@@ -416,3 +416,19 @@ def test_sparse_nonfinite_only_in_requested_support():
     assert np.isfinite(spec.read_rows([6], 0).power).all()
     with pytest.raises(ValueError, match="frame 12, channel 1, window starting at 8"):
         spec.read_rows([0, 6], [1, 0], return_samples=True)
+
+
+@pytest.mark.parametrize("channels, axis", [(None, 2), ([0], 2), (0, None)])
+def test_block_axes(channels, axis):
+    spec = Spectrogram(ArraySound(np.ones((48, 2))), window_frames=16)
+    block = spec.read_frames(channels=channels)
+    assert (block.timeaxis, block.frequencyaxis, block.channelaxis) == (0, 1, axis)
+    for array in (block.coefficients, block.power):
+        assert array.shape[block.timeaxis] == len(block.centres)
+        assert array.shape[block.frequencyaxis] == len(block.frequencies)
+        if axis is None:
+            assert array.ndim == 2
+        else:
+            assert array.shape[axis] == len(block.channels)
+    with pytest.raises(AttributeError):
+        block.timeaxis = 1

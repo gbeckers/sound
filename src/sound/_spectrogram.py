@@ -65,6 +65,21 @@ class SpectrogramBlock:
     samples: np.ndarray | None = None
 
     @property
+    def timeaxis(self) -> int:
+        """Index of the time axis in coefficients and power."""
+        return 0
+
+    @property
+    def frequencyaxis(self) -> int:
+        """Index of the frequency axis in coefficients and power."""
+        return 1
+
+    @property
+    def channelaxis(self) -> int | None:
+        """Channel axis in coefficients and power, or None for an integer selector."""
+        return 2 if self.coefficients.ndim == 3 else None
+
+    @property
     def power(self) -> np.ndarray:
         """Squared one-sided peak amplitudes, computed in float64 on demand.
 
