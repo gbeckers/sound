@@ -23,6 +23,9 @@ Its optional desktop tools extend Sound Explorer for annotation and review.
 [Notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) uses `sound` for recording access and Soundlab
 for selected measurements across note sets.
 
+The [ecosystem design guide](https://github.com/gbeckers/soundexplorer/blob/main/docs/ecosystem-design.md)
+follows a recording and its annotations through the four packages.
+
 The only desktop import in `sound` is {meth}`~sound.Sound.browse`.
 It imports `soundexplorer` when called and reports a missing installation.
 

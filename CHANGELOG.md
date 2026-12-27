@@ -3,7 +3,8 @@
 ## Unreleased
 
 - `SpectrogramBlock` exposes `timeaxis`, `frequencyaxis` and `channelaxis`
-  for coefficients and power. An integer channel selector gives `channelaxis=None`.
+  for coefficients and power. An integer channel selector gives 
+  `channelaxis=None`.
 
 ## 0.3.1
 
