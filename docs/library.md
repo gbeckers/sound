@@ -1,4 +1,4 @@
-# Reading recordings in Python
+# Reading waveform data
 
 Recordings and playback sequences share the {class}`~sound.Sound` interface.
 Each has a sample rate, a number of frames and channels, and an optional

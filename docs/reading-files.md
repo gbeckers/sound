@@ -48,15 +48,13 @@ different sample representation before FLAC encoding can still change its
 values. Reader selection does not define the library's amplitude convention:
 both paths follow the [shared sample conversion rules](library.md#reading).
 
-## MP3
+## MP3 files with unknown length
 
 MP3 is lossy, and reported durations and sample positions also depend on
 decoder handling of frame counts and padding. It should not be treated as
 a preservation format for exact sample values or positions. Collections such
 as [xeno-canto](https://xeno-canto.org) include MP3 recordings, so `sound`
 supports reading them while retaining these limitations.
-
-### Files that do not say how long they are
 
 An MP3 stream contains MPEG frames with their own headers. The scanner used
 here counts 1152 audio frames per MPEG frame, or 576 at low sample rates.
@@ -78,7 +76,7 @@ first frame has a high bitrate and the guess is too low. libsndfile does not
 read beyond the length that it reports, so the end of the recording cannot be
 reached through that reader, without an indication that it is missing.
 
-### Reported observations
+### Observations of this problem in practice
 
 A reported survey examined 1318 MP3 files from xeno-canto.
 Of these, 725 lacked a Xing or Info tag. Estimated lengths were too long for
@@ -87,13 +85,7 @@ one by six and a half minutes. The remaining 11 estimates were too short,
 omitting between 0.3 and 26 seconds; the worst lost more than a third of the
 recording.
 
-These are retained observations from that collection, not prevalence estimates
-for other collections or guarantees about current decoder versions. The
-dataset identifiers, backend version, and reproduction procedure are not
-recorded here, so this page alone does not provide a reproducible validation
-record.
-
-### What `sound` does
+### How `sound` deals with a missing mp3 total frame count information
 
 When an MP3 file is opened, `sound` walks along its frames. Each frame starts
 with a header used to determine its length, so counting requires no sample

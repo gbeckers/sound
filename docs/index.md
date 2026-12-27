@@ -1,23 +1,22 @@
 # sound
 
 The `sound` library represents acoustic recordings and playback sequences that
-are stored across multiple audio files. It maps available data onto a real-world
-timeline, reads selected episodes as NumPy arrays, and manages metadata and
-annotations.
+are stored across multiple audio files. It maps available data onto a timeline, 
+reads selected episodes as NumPy arrays, and manages metadata and annotations.
 
 Read short windows from an overnight field recording, combine a recorder's
 separate channel files, or arrange two calls into a thousand-trial auditory
 stimulus sequence. A human-readable YAML sidecar describes the timeline
 without copying the source audio. Recordings can carry measured sample rates,
 timestamps with time zones, calibration descriptions, location information,
-and notes in readable text sidecars.  `sound` exports data to WAVE files, and  
+and notes in readable text sidecars.  `sound` exports data to WAVE files, and 
 can do so without changing source sample values when these have been stored in
 uncompressed WAVE files.
 
 The `sound` Python library is complemented by 
-[sound explorer](https://soundexplorer.readthedocs.io/en/latest/), which  offers
+[`soundexplorer`](https://soundexplorer.readthedocs.io/en/latest/), which  offers
 a graphical user interface for describing and exploring sounds 
-spectrographically, and [sound lab](https://soundlab.readthedocs.io/en/latest/), 
+spectrographically, and [`soundlab`](https://soundlab.readthedocs.io/en/latest/), 
 a library for a bioacoustic analysis.
 
 :::{note}
@@ -161,10 +160,6 @@ Recorder metadata such as `bext` and `iXML` can also be inspected. Other
 formats, such as FLAC, are read through libsndfile via `soundfile`; availability 
 depends on the installed backend. Audio export writes uncompressed WAVE files.
 
-## Documentation
-
-See [documentation on readthedocs](https://sound.readthedocs.io/en/stable/)
-
 ## Contributing and feedback
 
 Bug reports, unclear behavior, and requests are welcome in the
@@ -190,12 +185,12 @@ See [LICENSE](https://github.com/gbeckers/sound/blob/main/LICENSE).
 
 ## Work with the same recordings in other tools
 
-- [Sound Explorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) lets you browse a folder, listen,
-  correct metadata and mark calls without writing Python.
-- [Soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) measures acoustic events in Python or Jupyter.
-  Its optional desktop tools let you review song and syllable boundaries.
-- [Notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) imports annotated intervals into note sets
-  and runs measurements across a collection of recordings.
+- [soundexplorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) lets you browse a folder, listen, correct metadata and 
+  annotate without writing Python.
+- [soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) measures acoustic events in Python or Jupyter. Its optional 
+  desktop tools let you review song and syllable boundaries.
+- [notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) imports annotated intervals into note sets and runs 
+  measurements across a collection of recordings.
 
 These tools use the same [recording descriptions](sidecar-format.md).
 See [checking annotation sources](library.md#checking-the-source-of-annotations)
@@ -209,6 +204,7 @@ before transferring annotations between files and sidecars.
 installing
 library
 spectrogram
+commandline
 ```
 
 ```{toctree}

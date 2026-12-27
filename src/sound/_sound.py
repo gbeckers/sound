@@ -183,7 +183,9 @@ def _check_fill(fill: Any, dtype: np.dtype) -> None:
 
 
 class Sound(ABC):
-    """Random-access audio with one sample rate and an optional time anchor.
+    """Abstract base class for random-access audio with one sample rate and an optional time anchor.
+
+    Do not use directly, but use subclasses instead.
 
     Parameters
     ----------

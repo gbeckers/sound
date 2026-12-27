@@ -7,23 +7,22 @@
 [![License: BSD 3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/gbeckers/sound/blob/main/LICENSE)
 
 The `sound` library represents acoustic recordings and playback sequences that
-are stored across multiple audio files. It maps available data onto a real-world
-timeline, reads selected episodes as NumPy arrays, and manages metadata and
-annotations.
+are stored across multiple audio files. It maps available data onto a timeline, 
+reads selected episodes as NumPy arrays, and manages metadata and annotations.
 
 Read short windows from an overnight field recording, combine a recorder's
 separate channel files, or arrange two calls into a thousand-trial auditory
 stimulus sequence. A human-readable YAML sidecar describes the timeline
 without copying the source audio. Recordings can carry measured sample rates,
 timestamps with time zones, calibration descriptions, location information,
-and notes in readable text sidecars.  `sound` exports data to WAVE files, and  
+and notes in readable text sidecars.  `sound` exports data to WAVE files, and 
 can do so without changing source sample values when these have been stored in
 uncompressed WAVE files.
 
 The `sound` Python library is complemented by 
-[sound explorer](https://soundexplorer.readthedocs.io/en/latest/), which  offers
+[`soundexplorer`](https://soundexplorer.readthedocs.io/en/latest/), which  offers
 a graphical user interface for describing and exploring sounds 
-spectrographically, and [sound lab](https://soundlab.readthedocs.io/en/latest/), 
+spectrographically, and [`soundlab`](https://soundlab.readthedocs.io/en/latest/), 
 a library for a bioacoustic analysis.
 
 > **Status: alpha.** `sound` is in daily use by the author, but API names,

@@ -1,27 +1,31 @@
 # Design
 
-How `sound` is built and why: one place for the logic that is otherwise spread
-over the code, its docstrings and the history in git. It is written for those
-who work on the library, and for users who want to know exactly what it does.
+This page is is written for those who work on the library, and for users who 
+want to know exactly what it does.
 
-This page describes the code as it is now. A change to the design goes with a
+This page describes the current code base. A change to the design goes with a
 change to this page, in the same commit. History belongs in git, not here; the
 reasons for decisions do belong here.
 
 ## Scope
 
 `sound` reads audio files, composite recordings and playback sequences.
-It also writes stretches of sounds to new WAVE files, reads
-and writes sidecars, keeps annotations and computes [spectrograms](spectrogram.md)
-on a fixed time grid. Applications handle visualization, caching, event
+It also writes stretches of sounds to new WAVE files, reads and writes sidecars, 
+keeps annotations and computes [spectrograms](spectrogram.md)
+on a fixed time grid. Applications handle visualization, caching, event 
 detection and feature extraction.
 
-[Sound Explorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) supplies the desktop browser,
-inspector and sidecar editor. [Soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) provides event
-detection, segmentation, analytical representations and acoustic features.
-Its optional desktop tools extend Sound Explorer for annotation and review.
-[Notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) uses `sound` for recording access and Soundlab
-for selected measurements across note sets.
+[`soundxplorer`](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md)
+supplies the desktop browser,  inspector and sidecar  editor. 
+
+[`soundlab`](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) 
+provides event detection, segmentation, analytical representations and acoustic 
+features. Its optional desktop tools extend `soundexplorer` for annotation and 
+review.
+
+[`notelab`](https://github.com/gbeckers/notelab/blob/main/docs/README.md) 
+uses `sound` for recording access and soundlab for selected measurements across 
+note sets.
 
 The [ecosystem design guide](https://github.com/gbeckers/soundexplorer/blob/main/docs/ecosystem-design.md)
 follows a recording and its annotations through the four packages.
@@ -67,7 +71,8 @@ its frames. Python's own arithmetic between two `datetime`s with the same
 
 **Times as they are given.** A time may be a `datetime` (a `pandas.Timestamp`
 included), ISO 8601 text or a `numpy.datetime64`; `as_datetime` (in
-`_datetimes.py`) turns each into a plain `datetime`, rounding below a microsecond. A date
+`_datetimes.py`) turns each into a plain `datetime`, rounding below a
+microsecond. A date
 without a time of day is refused in every form and every place, sidecars
 included: it does not say when a recording started. A time without an offset
 stays naive until the place where it is used decides its zone:
@@ -85,7 +90,8 @@ clock does not change.
 **Gaps are part of the timeline.** A recording made of segments with time
 between them has frames for that time too, so that frame `N` is always at
 `start_datetime + N / samplerate`. {attr}`~sound.Sound.coverage` lists the
-ranges with defined samples in every channel, including intended silence. Substituting gap values
+ranges with defined samples in every channel, including intended silence.
+Substituting gap values
 never changes those ranges. The coverage of a composite is normalized and
 cached when it is constructed.
 
@@ -132,7 +138,8 @@ dtype, start time, channels, metadata and `source_path` to `Sound.__init__`,
 plus `coverage` and `fill` for a source with gaps, and implements one method:
 
 ```python
-def _read(self, start: int, stop: int, channels: list[int] | None) -> np.ndarray:
+def _read(self, start: int, stop: int,
+          channels: list[int] | None) -> np.ndarray:
     ...
 ```
 
@@ -153,12 +160,12 @@ axis; a list keeps it, as in NumPy indexing.
 
 The kinds in the library:
 
-| Class | Is | Children must share |
-|---|---|---|
-| {class}`~sound.AudioFile` | one audio file | – |
-| {class}`~sound.Silence` | zero amplitude on demand, with full coverage | – |
-| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side | sample rate, number of frames, recorded coverage; compatible sample representation |
-| {class}`~sound.SegmentedSound` | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation and, for recordings, compatible inherited calibration unless explicitly replaced |
+| Class                             | Is                                                                       | Children must share                                                                                                                                |
+|-----------------------------------|--------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| {class}`~sound.AudioFile`         | one audio file                                                           | –                                                                                                                                                  |
+| {class}`~sound.Silence`           | zero amplitude on demand, with full coverage                             | –                                                                                                                                                  |
+| {class}`~sound.ChannelStackSound` | simultaneous Sounds whose channels are put side by side                  | sample rate, number of frames, recorded coverage; compatible sample representation                                                                 |
+| {class}`~sound.SegmentedSound`    | Sounds placed one after the other at frame offsets, with or without gaps | sample rate, number of channels; compatible sample representation and, for recordings, compatible inherited calibration unless explicitly replaced |
 
 They nest. A recorder with separate channel files and successive parts can
 be a `SegmentedSound` of channel stacks, or a stack of segmented channels.
@@ -261,7 +268,8 @@ Genuinely different factors over time require separate recordings or explicit
 sample transformations before constructing a uniformly calibrated result.
 
 **Metadata** is an independent snapshot with a read-only outer mapping:
-recordist, description, location, recorder, microphones, technique, notes, copyright,
+recordist, description, location, recorder, microphones, technique, notes,
+copyright,
 and `usermetadata`, which is free-form.
 
 **`source_path`** is the file the recording's description comes from: the
@@ -467,8 +475,10 @@ Pending-save checks apply to both kinds of input.
 {func}`~sound.sound_from_sidecar` builds the recording: every file is opened
 as an `AudioFile` with the sidecar's sample rate and time zone, each segment
 of several files becomes a `ChannelStackSound`, the offsets are computed, and
-the segments become a `SegmentedSound`. A single recording segment at zero without an explicit total length
-is returned as that segment itself. If anything fails, the files that were opened are
+the segments become a `SegmentedSound`. A single recording segment at zero
+without an explicit total length
+is returned as that segment itself. If anything fails, the files that were
+opened are
 closed again.
 
 ### Writing sidecars
@@ -491,7 +501,8 @@ closed again.
 ## Annotations
 
 An {class}`~sound.Annotation` marks a point (`stop=None`) or an interval
-`[start, stop)` in frames, optionally with a band of frequencies (as fractions of the
+`[start, stop)` in frames, optionally with a band of frequencies (as fractions
+of the
 sample rate, 0 to 0.5) and a channel, and with a label, a note and a structure
 (`id`, `level`, `parent`, `flags`). Use the complete source filename to
 distinguish `night.wav.annot.json` from `night.sound.yaml.annot.json`.
@@ -543,7 +554,8 @@ WAVE file. The files that are read are never changed or replaced.
   `roundEven(amplitude * 2**(bits - 1))`. Rounded codes outside the target
   range raise unless `clip=True` explicitly enables saturation. Non-finite
   values always raise for integer PCM. There is no implicit dither or NaN
-  replacement. Encoding conversion and clipping policy are added to coding history.
+  replacement. Encoding conversion and clipping policy are added to coding
+  history.
 - **A file over 4 GB is written as RF64,** not BW64: the two differ only in
   their first four bytes here, and libsndfile reads RF64 but not the same
   file marked BW64.
@@ -601,13 +613,16 @@ fsync is attempted on POSIX; platforms and filesystems differ in what durability
 they provide. In-memory state follows record replacement, so a sync error after
 publishing a commit record never triggers rollback under that committed record.
 
-Before commit, handled exceptions (including KeyboardInterrupt) trigger rollback.
-If rollback also fails, `SaveRecoveryError` retains both exceptions and identifies
+Before commit, handled exceptions (including KeyboardInterrupt) trigger
+rollback.
+If rollback also fails, `SaveRecoveryError` retains both exceptions and
+identifies
 recovery files; originals are not discarded. After commit, errors keep the new
 consistent pair and retry cleanup. A cleanup error may therefore be reported
 although publication succeeded. A process killed between steps leaves a record.
 
-`recover_save(audio_or_sidecar)` acquires the writer lock and validates the whole
+`recover_save(audio_or_sidecar)` acquires the writer lock and validates the
+whole
 record and all relevant identities before changing destinations. Uncommitted
 saves restore the previous files and their original presence or absence.
 Committed saves retain the new pair and finish cleanup. Recovery can itself be
@@ -622,11 +637,14 @@ for the same destination. It is not an unfinished-save indicator. OS locks are
 released when the process exits, so a persistent lock file is not a stale lock.
 
 `open_sound`, `load_sidecar`, and sidecar construction check for pending paired
-saves without creating any files. They raise `SaveInProgressError` while a record
-is present. Direct `AudioFile` access reads only audio and bypasses this paired-save
+saves without creating any files. They raise `SaveInProgressError` while a
+record
+is present. Direct `AudioFile` access reads only audio and bypasses this
+paired-save
 guard. Already-open readers and other applications require caller coordination;
 this protocol does not give a universally atomic two-file snapshot or universal
-power-loss durability. Non-cooperating writers and external edits are outside the
+power-loss durability. Non-cooperating writers and external edits are outside
+the
 locking contract. Temporary data can require space for old and new recordings
 until commit, but backing up originals requires no second copy of the old audio.
 

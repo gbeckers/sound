@@ -1,13 +1,13 @@
-# Spectrograms
+# Reading spectrographic data
 
-A spectrogram answers a question about a Sound at a set of fixed times.
-The same times should give the same spectra whether the caller reads a
-whole recording, requests a small interval or iterates over blocks. Moving
-a browser window must never move the underlying analysis grid.
+In addition to waveform data, `sound` can also read spectrographic data, which 
+is transformed from waveform data. Key is that the same times should give the 
+same spectra whether the caller reads a whole recording, requests a small 
+interval or iterates over blocks. 
 
-This page defines the numerical transform in `sound`. Applications
-choose how to sample or pool spectra, cache results, display levels, detect
-events and measure features. Existing analyses keep their own definitions.
+This page defines the numerical transform in `sound`. It is up to applications 
+to choose how to sample or pool spectra, cache results, display levels, detect 
+events and measure features.
 
 ## Python interface
 
@@ -26,10 +26,10 @@ with open_sound("forest.sound.yaml") as snd:
         print(block.centres[0], block.valid.sum())
 ```
 
-The example assumes at least 96,000 audio frames. The spectrogram
-borrows the open Sound.
-The caller keeps it open and closes it. Construction resolves the grid without
-reading audio or allocating arrays proportional to recording duration.
+The example assumes at least 96,000 audio frames. The spectrogram borrows the 
+open Sound. The caller keeps it open and closes it. Construction resolves the 
+grid without reading audio or allocating arrays proportional to recording 
+duration.
 
 ### Settings and resolved grid
 
