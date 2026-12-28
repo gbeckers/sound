@@ -117,9 +117,13 @@ def _frame(value: Any, name: str) -> int:
     return index
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Segment:
     """Simultaneous files and, optionally, when they start.
+
+    ``files`` accepts one file name or path, or a sequence of files whose
+    channels are stacked in order. It is stored as a tuple of file names.
+    Relative paths remain relative.
 
     ``offset`` places the segment at a frame relative to the beginning of
     the sound. It is mutually exclusive with ``start``.
@@ -132,13 +136,32 @@ class Segment:
     start: dt.datetime | None = None
     offset: int | None = None
 
-    def __post_init__(self) -> None:
-        if self.offset is not None:
-            if self.start is not None:
+    def __init__(
+        self,
+        files: str | Path | Sequence[str | Path],
+        start: DateTimeLike | None = None,
+        offset: int | None = None,
+    ) -> None:
+        if isinstance(files, (str, Path)):
+            files = (files,)
+        if (
+            not isinstance(files, Sequence)
+            or not files
+            or not all(isinstance(f, (str, Path)) and f for f in files)
+        ):
+            raise ValueError(
+                "files must contain one or more non-empty file names or paths"
+            )
+        names = tuple(f.as_posix() if isinstance(f, Path) else f for f in files)
+        if offset is not None:
+            if start is not None:
                 raise ValueError("a segment cannot have both start and offset")
-            object.__setattr__(self, "offset", _frame(self.offset, "offset"))
-        if self.start is not None:
-            object.__setattr__(self, "start", as_datetime(self.start, "start"))
+            offset = _frame(offset, "offset")
+        if start is not None:
+            start = as_datetime(start, "start")
+        object.__setattr__(self, "files", names)
+        object.__setattr__(self, "start", start)
+        object.__setattr__(self, "offset", offset)
 
     @classmethod
     def _from_item(cls, i: int, item: Any) -> Segment:
@@ -164,7 +187,7 @@ class Segment:
                 f"`{where}` must be a file name, a list of file names, or a "
                 f"mapping with `files`; got {item!r}"
             )
-        return cls(tuple(item), start, offset)
+        return cls(item, start, offset)
 
     def _to_item(self) -> Any:
         files: Any = self.files[0] if len(self.files) == 1 else list(self.files)
@@ -720,7 +743,7 @@ def relative_file_name(file: str | Path, sidecar_path: str | Path) -> str:
 
 
 def write_sidecar(
-    files: str | Path | Sequence[str | Path | Sequence[str | Path] | Segment],
+    files: str | Path | Segment | Sequence[str | Path | Sequence[str | Path] | Segment],
     path: str | Path | None = None,
     *,
     overwrite: bool = False,
@@ -747,9 +770,11 @@ def write_sidecar(
     Parameters
     ----------
     files :
-        One audio file, or a list of segments in time order. A segment is a
-        file, a list of files whose channels are stacked, or a
-        :class:`Segment` when it needs its own start time.
+        One audio file, one :class:`Segment`, or a sequence of segments in
+        time order. Each entry can be a file, a sequence of files whose
+        channels are stacked, or a :class:`Segment` with its own start or offset.
+        For example, ``["a.wav", "b.wav"]`` gives two consecutive segments,
+        while ``Segment(["a.wav", "b.wav"])`` stacks their channels.
     path :
         Where to write the sidecar. By default it goes next to the first
         audio file: ``<stem>.sound.yaml`` for a single file, which pairs the
@@ -781,7 +806,7 @@ def write_sidecar(
     ValueError
         A field has an invalid value.
     """
-    if isinstance(files, (str, Path)):
+    if isinstance(files, (str, Path, Segment)):
         files = [files]
     groups: list[tuple[list[Path], dt.datetime | None, int | None]] = []
     for item in files:

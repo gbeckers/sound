@@ -44,6 +44,29 @@ def test_minimal():
     assert sc.timing == "contiguous" and sc.samplerate is None
 
 
+@pytest.mark.parametrize("files", ["a.wav", Path("a.wav"), ["a.wav"], (Path("a.wav"),)])
+def test_segment_single_file(files):
+    segment = Segment(files)
+    assert segment.files == ("a.wav",)
+    assert segment == Segment(("a.wav",))
+    assert hash(segment) == hash(Segment(("a.wav",)))
+
+
+def test_segment_copies_file_sequence():
+    files = [Path("../left.wav"), "right.wav"]
+    segment = Segment(files)
+    files.clear()
+    assert segment.files == ("../left.wav", "right.wav")
+
+
+@pytest.mark.parametrize(
+    "files", ["", [], ["a.wav", ""], [1], b"a.wav", {"a.wav"}, None]
+)
+def test_segment_invalid_files(files):
+    with pytest.raises(ValueError, match="files"):
+        Segment(files)
+
+
 def test_segment_forms():
     sc = Sidecar.from_dict(
         {
@@ -542,6 +565,18 @@ def test_write_sidecar_with_segments_and_all_fields(make_wav, tmp_path):
     assert snd.channels == (Channel("A"), Channel("B", 0.5, "Pa"))
     assert snd.metadata["recordist"] == "Gabriël"
     assert snd.metadata["usermetadata"] == {"trial": 3}
+
+
+def test_write_sidecar_single_segment(make_wav, tmp_path):
+    left = make_wav("left.wav", ramp(100))
+    right = make_wav("right.wav", ramp(100))
+    start = datetime(2025, 5, 4, tzinfo=UTC)
+    segment = Segment([left, str(right)], start=start)
+    path = write_sidecar(segment, tmp_path / "stack.sound.yaml")
+    assert load_sidecar(path).segments == (Segment(("left.wav", "right.wav"), start),)
+    with open_sound(path) as sound:
+        assert sound.nframes == 100
+        assert sound.nchannels == 2
 
 
 def test_write_sidecar_elsewhere_keeps_paths_relative(make_wav, tmp_path):
