@@ -1,13 +1,14 @@
 # sound
 
 The `sound` library represents acoustic recordings and playback sequences that
-are stored across multiple audio files. It maps available data onto a timeline, 
-reads selected episodes as NumPy arrays, and manages metadata and annotations.
+are stored across multiple audio files. It maps available data onto a common 
+timeline, reads selected episodes as NumPy arrays, and manages metadata and 
+annotations.
 
 Read short windows from an overnight field recording, combine a recorder's
 separate channel files, or arrange two calls into a thousand-trial auditory
 stimulus sequence. A human-readable YAML sidecar describes the timeline
-without copying the source audio. Recordings can carry measured sample rates,
+without copying any source audio. Recordings can carry measured sample rates,
 timestamps with time zones, calibration descriptions, location information,
 and notes in readable text sidecars.  `sound` exports data to WAVE files, and 
 can do so without changing source sample values when these have been stored in
@@ -193,7 +194,7 @@ See [LICENSE](https://github.com/gbeckers/sound/blob/main/LICENSE).
   measurements across a collection of recordings.
 
 These tools use the same [recording descriptions](sidecar-format.md).
-See [checking annotation sources](library.md#checking-the-source-of-annotations)
+See [checking annotation sources](reading-waveform.md#checking-the-source-of-annotations)
 before transferring annotations between files and sidecars.
 
 
@@ -202,7 +203,9 @@ before transferring annotations between files and sidecars.
 :maxdepth: 2
 
 installing
-library
+creating-data
+opening
+reading-waveform
 spectrogram
 commandline
 ```
@@ -214,7 +217,7 @@ commandline
 api
 sidecar-format
 annotation-format
-reading-files
+reading-files_reference
 ```
 
 ```{toctree}

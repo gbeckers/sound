@@ -69,7 +69,7 @@ spec.read_frames(start=0, count=None, channels=None, *, calibrated=False)
 spec.iter_blocks(blocksize, start=0, stop=None, channels=None, *, calibrated=False)
 ```
 
-The position arguments follow [Sound reads](library.md). They count
+The position arguments follow [Sound reads](reading-waveform.md). They count
 **audio frames**. The requested interval is half-open and must be within
 the Sound. An omitted end means the end of the Sound. A read returns
 every grid centre in the interval, including invalid positions in gaps.

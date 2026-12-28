@@ -43,11 +43,6 @@ programs treat it the same. `AudioFile.encoding` says what a file contains
 `AudioFile.sources` says where its sample rate came from: `"fmt"` for a WAVE
 file that `sound` read itself, `"sndfile"` for one read through libsndfile.
 
-FLAC is lossless for the PCM samples it encodes. Converting a source to a
-different sample representation before FLAC encoding can still change its
-values. Reader selection does not define the library's amplitude convention:
-both paths follow the [shared sample conversion rules](library.md#reading).
-
 ## MP3 files with unknown length
 
 MP3 is lossy, and reported durations and sample positions also depend on

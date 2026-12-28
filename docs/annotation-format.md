@@ -2,7 +2,7 @@
 
 **Version 1** · This document defines how to store points and intervals on
 the timeline of a recording or playback sequence. For Python examples, see
-[working with annotations](library.md#annotations).
+[working with annotations](reading-waveform.md#annotations).
 
 An annotation file can describe one event or a collection of related events.
 This example marks an onset at frame 48,000. It leaves the choice of sound open.

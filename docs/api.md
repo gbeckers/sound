@@ -2,7 +2,7 @@
 
 The public classes and functions below are imported from `sound`, for example
 `from sound import open_sound`. For worked examples, start with
-[Reading recordings in Python](library.md). This reference is generated from
+[Reading recordings in Python](reading-waveform.md). This reference is generated from
 the implementation's docstrings.
 
 ## Opening a recording
@@ -47,7 +47,7 @@ Settings control decoding work, not the numerical interpretation of samples.
    :members:
 ```
 
-See [Recovering an interrupted save](library.md#recovering-an-interrupted-save)
+See [Recovering an interrupted save](reading-waveform.md#recovering-an-interrupted-save)
 for the workflow and limits of paired audio/sidecar publication.
 
 ```{eval-rst}

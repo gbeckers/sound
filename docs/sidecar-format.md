@@ -1,7 +1,7 @@
 # Sound sidecar file format
 
 **Version 1** · This document defines the file format and the sound it
-describes. For Python examples, see [Reading recordings in Python](library.md).
+describes. For Python examples, see [Reading recordings in Python](reading-waveform.md).
 
 A sidecar describes one recording or playback sequence. It lists the audio files, places them in
 time and assigns channels. It can supply measured values and descriptions

@@ -1,11 +1,9 @@
-# Design
+# Design of `sound`
 
-This page is is written for those who work on the library, and for users who 
-want to know exactly what it does.
-
-This page describes the current code base. A change to the design goes with a
-change to this page, in the same commit. History belongs in git, not here; the
-reasons for decisions do belong here.
+This page is written for those contributing to library development, and for 
+users who want to know exactly what it does. It describes the current code base. 
+A change to the design goes with a change to this page, in the same commit. 
+History belongs in git, not here; the reasons for decisions do belong here.
 
 ## Scope
 
@@ -385,7 +383,7 @@ straight to the bytes of the frames asked for. Everything else, and WAVE files
 with compressed samples, it hands to libsndfile through `soundfile`. MP3 files
 get help first, so that their length is right. What happens in each case, and
 what it means for frame numbers, is described in
-[How audio files are read](reading-files.md).
+[How audio files are read](reading-files_reference.md).
 
 ### Sample conversion contract
 
