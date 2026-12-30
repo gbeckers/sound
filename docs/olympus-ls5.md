@@ -2,9 +2,9 @@
 
 These notes describe stereo PCM WAVE files made by an Olympus LS-5.
 They combine [ExifTool's Olympus WAV table](https://exiftool.org/TagNames/Olympus.html#WAV)
-with observations from 17 short test recordings (file numbers 366–382)
-and 102 files from 11 long field recordings in Costa Rica. The sample
-counts below refer to these sets. ExifTool also lists the LS-10 and LS-11
+with observations from 17 short test recordings (file numbers 366–382),
+102 files from 11 long field recordings in Costa Rica and two files
+from a controlled split recording (383–384). ExifTool also lists the LS-10 and LS-11
 in its [Olympus decoder](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Olympus.pm#L4138-L4209).
 The additional observations here have only been checked on the LS-5.
 
@@ -30,7 +30,7 @@ with AudioFile("LS_50379.WAV") as audio:
 
 Offsets are decimal, zero-based and relative to the **payload**, immediately
 after the four-byte chunk ID and four-byte size. Locate the chunk by its
-ID. Its absolute position can vary between WAVE files. All 119 payloads
+ID. Its absolute position can vary between WAVE files. All 121 payloads
 examined here were 972 bytes long. Ranges include both endpoints.
 Integers in this table are unsigned and little-endian.
 
@@ -96,9 +96,10 @@ For slot *n* from 1 through 16, read four bytes at
 
 `sound.olympus.index_annotations` converts milliseconds to the nearest
 frame at the nominal file rate (ties to even), then adds the file's
-offset on the recording timeline. **File-relative timing across an
-automatic split remains an assumption.** Keep the original millisecond
-values and verify positions against audible events.
+offset on the recording timeline. **Check marks from split recordings
+before using them.** The importer assigns each mark to the file containing
+its index table. On the LS-5 tested here, that misplaced both marks made
+after the split. See the [playback experiment](#split-index-experiment).
 
 ## Automatic file splits
 
@@ -135,27 +136,76 @@ In each field folder with *N* WAV files, the table contained values
 corresponded to values 5–13. A directory or ordering table is plausible.
 There is no established link between these values and split boundaries.
 
-The saved Folder A table contains 5–20 (16 entries). The initial copy
-had 16 WAV files. A seventeenth WAV was added separately, so the local
-table and WAVs may represent different moments. Compare complete snapshots
-before interpreting a discrepancy as recorder behaviour.
+The first Folder A copy contained files 366–381 and entries 5–20.
+The later copy included the next three WAVs (one independent recording
+and two segments of one take) and a table with entries 5–23. Only
+bytes 32–37 changed, from six `FF` bytes to `00 15 00 16 00 17`.
+Both `FLD_NAME.DAT` and `RECOVERY.DAT` were unchanged. The table grew
+by one entry per new WAV, with no visible delimiter between takes.
+There was no intermediate snapshot after file 382.
 
-## Pending experiment with a split recording
+(split-index-experiment)=
+## Incorrect placement of index marks after automatic file splitting
 
-1. Save a fresh copy of the card's folder listing and companion files
-   before recording. Keep the existing recordings in Folder A.
-2. Record continuously in that folder at 96 kHz, stereo, 24-bit PCM.
-   At six bytes per frame, the observed full segment size predicts a
-   split near 1 h 02 min 08 s. Allow at least 65 minutes and confirm
-   that a second file was created.
-3. Place marks near 10 s, 30 s, 61 min, 63 min and 64 min. Speak a
-   distinct label at each mark. Note elapsed time on an independent
-   timer and whether the displayed time or index numbering restarts.
-4. Stop normally and save both WAVs and a fresh copy of the companion
-   files separately. Compare the tables, timestamps and all 16 slots
-   in both headers.
-5. For a mark at 63 min, expect about 52,000 ms if positions restart
-   at the predicted split, or 3,780,000 ms if measured from the start
-   of the take. Use the actual first file's frame count and rate for
-   the final comparison. Check for duplicated tables and compare the
-   marks with the spoken labels independently of the importer.
+On one **Olympus LS-5 running firmware 1.00**, the recorder stored all
+five marks in the first file. The last two positions matched elapsed
+time in the second file. Playing the files separately on the recorder
+reproduced the error. This suggests a firmware bug. Its internal cause
+and its presence on other units, firmware versions or models are unknown.
+
+### How to reproduce the experiment
+
+1. Record stereo PCM at 96 kHz and 24 bits continuously for about
+   65 minutes. Let the recorder split the file automatically.
+2. Place marks about 10 seconds, 30 seconds and 61 minutes into the
+   first file. Watch the elapsed time and index counter at the split.
+3. Place two more marks at one and two minutes on the second file's
+   elapsed time display. Stop normally after about three minutes in
+   that file.
+4. Play each file separately on the recorder and check where it seeks
+   for each mark. Compare the 16 index slots in each original WAV header
+   in slot order before sorting by time.
+
+### Results
+
+The elapsed time display reset to zero at the split. The index counter
+continued. The table uses one-based storage slots, independently of
+the numbers displayed by the recorder.
+
+| File | Frames | Duration from frames at 96 kHz | Occupied slots |
+| --- | ---: | ---: | --- |
+| `LS_50383.WAV` | 357,892,096 | 01:02:08.043 | 1–5 |
+| `LS_50384.WAV` | 17,428,480 | 00:03:01.547 | None |
+
+Both headers reported format code `0xB5` and the same recorder clock
+interval (2026-12-30 20:59:04 to 22:04:18). The only differences between
+the two `olym` payloads were the file number, the two duration fields
+and the index positions. We found no segment identifier in the marks.
+
+| Slot in file 383 | Stored milliseconds | File being recorded | Intended position in continuous audio |
+| --- | ---: | --- | ---: |
+| 1 | 10,090 | 383 | 00:00:10.090 |
+| 2 | 30,157 | 383 | 00:00:30.157 |
+| 3 | 3,661,192 | 383 | 01:01:01.192 |
+| 4 | 59,971 | 384 | 01:03:08.014 |
+| 5 | 119,999 | 384 | 01:04:08.042 |
+
+During playback the recorder located all five marks in file 383 at
+their stored offsets, including slots 4 and 5 near the beginning.
+It found no marks in file 384. The intended positions above use the
+operator's observations. For slots 4 and 5, add 357,892,096 / 96,000
+seconds to the stored position in seconds, rounding only the final
+result to milliseconds. This assumes consecutive audio without a gap.
+
+### Limits of recovery
+
+The drop in position between slots 3 and 4 agrees with the observed
+split. A drop can flag a possible reset, but many splits leave no such
+clue. For example, marks at 10 and 30 seconds in the first file followed
+by marks at 60 and 120 seconds in the second yield an increasing sequence
+that could equally describe four marks in the first file.
+
+Check field notes or audible cues before assigning a mark to another
+segment. Preserve the source file, slot and raw milliseconds alongside
+any inferred position and record the evidence for the correction.
+The importer does not perform this reconstruction.
