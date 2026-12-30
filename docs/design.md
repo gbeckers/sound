@@ -446,6 +446,10 @@ across a whole take. These clock readings contain no time zone. The
 counts and the sample rate for audio duration. A difference from clock
 elapsed time alone does not establish a gap or a sample rate correction.
 
+See [Olympus LS-5 recording metadata](olympus-ls5.md) for the byte layout,
+PCM format codes, split recordings and companion files on the card.
+The standard WAVE `fmt ` chunk remains authoritative for audio format.
+
 From this, `AudioFile` takes:
 
 - **the start time**, only from sources that carry a time of day (`bext`,

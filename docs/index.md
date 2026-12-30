@@ -177,6 +177,7 @@ api
 sidecar-format
 annotation-format
 supported-audioformats
+olympus-ls5
 ```
 
 ```{toctree}

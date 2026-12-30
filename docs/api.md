@@ -119,6 +119,20 @@ description.
    :members:
 ```
 
+## Olympus recordings
+
+These helpers return proposals and leave the source audio, sidecars and
+annotation files untouched. See the [LS-5 format observations](design.md#what-a-file-says-about-itself).
+
+```{eval-rst}
+.. autofunction:: sound.olympus.index_annotations
+
+.. autofunction:: sound.olympus.suggest_splits
+
+.. autoclass:: sound.olympus.SplitRecording
+   :members:
+```
+
 ## Sidecars
 
 See the [Sound sidecar file format](sidecar-format.md) for the version 1 specification.

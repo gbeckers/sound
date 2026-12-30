@@ -1004,6 +1004,17 @@ class OlymChunk(WAVEMetaDataChunk):
     start and end timestamps while reporting individual file durations.
     """
 
+    # Observed on an LS-5, including both sample widths at each rate.
+    # Do not extrapolate to other recorders or override the WAVE fmt chunk.
+    _LS5_FORMATS: ClassVar[dict[int, tuple[int, int]]] = {
+        0x31: (44100, 16),
+        0x33: (48000, 16),
+        0x35: (96000, 16),
+        0xB1: (44100, 24),
+        0xB3: (48000, 24),
+        0xB5: (96000, 24),
+    }
+
     _fields = WAVEMetaDataChunk._fields + (
         "model",
         "filenumber",
@@ -1012,6 +1023,8 @@ class OlymChunk(WAVEMetaDataChunk):
         "recordingtime",
         "duration",
         "index_marks_ms",
+        "format_code",
+        "ls5_format",
     )
 
     def __init__(self, chunkbytes: bytes) -> None:
@@ -1057,6 +1070,19 @@ class OlymChunk(WAVEMetaDataChunk):
     def datetimeend(self) -> datetime.datetime | None:
         """Recorder end time to the second, if valid."""
         return self._timestamp(self._datetimeend)
+
+    @property
+    def format_code(self) -> int | None:
+        """Raw byte at payload offset 676, if present."""
+        return int(self.read_bytes(676, 1)[0]) if self.bodysize > 676 else None
+
+    @property
+    def ls5_format(self) -> tuple[int, int] | None:
+        """Observed LS-5 format (Hz, bits per sample), if recognised."""
+        code = self.format_code
+        if self.model not in ("LS_5", "LS-5") or code is None:
+            return None
+        return self._LS5_FORMATS.get(code)
 
     @property
     def index_marks_ms(self) -> dict[int, int]:
