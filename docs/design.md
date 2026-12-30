@@ -485,11 +485,10 @@ closed again.
   it is placed next to the first file: `<stem>.sound.yaml` for one file, which
   pairs the two, and `<first stem>-<last stem>.sound.yaml` for several.
   It does not replace an existing sidecar unless asked to.
-- {func}`~sound.arrange_files` proposes the segments for the files of a
-  recorder: files in natural order of their names, and files in one folder
-  that say they start at the same moment, with the same length and sample
-  rate, together as the channels of one segment. Files without a start time
-  are never put together. The result is a proposal to look at.
+- {func}`~sound.arrange_files` keeps files in natural name order. Each
+  multichannel file forms a segment. Mono files in one folder with the
+  same known start time form a stack only when the whole mono group
+  agrees in frame count and sample rate. Check the proposed arrangement.
 - {func}`~sound.dump_sidecar` writes a sidecar from scratch, without comments.
   {func}`~sound.save_sidecar` compares the parsed descriptions, including
   scalar types. An unchanged file stays untouched. Changes rewrite the

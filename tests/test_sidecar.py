@@ -814,6 +814,36 @@ def test_arrange_files_stacks_what_is_simultaneous_folder_by_folder(takes):
         )
 
 
+@pytest.mark.parametrize("last_frames", [1000, 900])
+def test_arrange_files_keeps_stereo_splits_sequential(make_wav, last_frames):
+    from sound import arrange_files
+
+    same = bext_chunk("2015-06-11", "15:43:42")
+    files = [
+        make_wav(f"part{i}.wav", ramp(frames, 2), 1000, extra=same)
+        for i, frames in ((1, 1000), (2, 1000), (10, last_frames))
+    ]
+    assert arrange_files(files[::-1]) == [[path] for path in files]
+
+
+def test_arrange_files_checks_each_mono_take_independently(make_wav, tmp_path):
+    from sound import arrange_files
+
+    for i, frames in enumerate((1000, 900, 800)):
+        start = bext_chunk("2025-05-03", f"04:00:0{i}")
+        for channel in ("a", "b"):
+            make_wav(f"{channel}{i}.wav", ramp(frames), 1000, extra=start)
+    # A third file at a different rate makes only the first take ambiguous.
+    make_wav("c0.wav", ramp(1000), 2000, extra=bext_chunk("2025-05-03", "04:00:00"))
+    assert names(arrange_files([tmp_path])) == [
+        ["a0.wav"],
+        ["a1.wav", "b1.wav"],
+        ["a2.wav", "b2.wav"],
+        ["b0.wav"],
+        ["c0.wav"],
+    ]
+
+
 def test_arrange_files_keeps_apart_what_is_not_simultaneous(make_wav, tmp_path):
     from sound import arrange_files
 
@@ -829,7 +859,8 @@ def test_arrange_files_keeps_apart_what_is_not_simultaneous(make_wav, tmp_path):
     other.mkdir()
     (other / "a.wav").write_bytes(a.read_bytes())  # the same, in another folder
     assert names(arrange_files([tmp_path])) == [
-        ["a.wav", "b.wav"],
+        ["a.wav"],
+        ["b.wav"],
         ["c.wav"],
         ["d.wav"],
         ["e.wav"],

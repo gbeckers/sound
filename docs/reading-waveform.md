@@ -304,8 +304,8 @@ that contains only one segment.
 
 To make such a sidecar for the files of a recorder, give the folder that holds
 them to {func}`~sound.arrange_files`. It looks in the folders inside it too,
-puts the files in the order of their names, and makes channels of the files
-in one folder that were recorded at the same time:
+puts the files in natural name order and looks for mono files that may
+represent simultaneous channels.
 
 ```python
 from sound import arrange_files, write_sidecar
@@ -315,11 +315,16 @@ print(segments)                        # look at what it made of them
 write_sidecar(segments)                # card/….sound.yaml
 ```
 
-Files are taken to be recorded at the same time when they are in the same
-folder and say that they start at the same moment with the same length. Files
-that do not say when they start are kept apart.
+Each stereo or other multichannel file becomes a separate segment, even
+if the recorder repeated the same timestamp across a long recording.
+Within each folder, mono files with the same known start time are stacked
+only when they all have the same frame count and sample rate. A shorter
+final file with that timestamp keeps the entire group separate. A later
+take with its own timestamp is assessed independently.
 
-
+Check the proposal before saving. Equal-length mono files with repeated
+timestamps can still be consecutive segments. Files without start times
+are kept separate.
 
 ## Integer arguments and migration
 

@@ -1,7 +1,7 @@
 [project]
 name = "sound"
 version = "0.3.1"
-description = "Read, arrange, annotate and export audio recordings and playback sequences"
+description = "Representing, reading, writing, and annotating sound distributed across multiple audio files"
 readme = "README.md"
 authors = [{name="Gabriël Beckers"}]
 license = "BSD-3-Clause"

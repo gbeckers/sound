@@ -7,6 +7,8 @@
   `channelaxis=None`.
 - Segment now accepts single files
 - write_sidecar now accepts a single `Segment` directly
+- improve default suggestion for organizing multiple files into a sound (stacked 
+  vs segmented)
 
 ## 0.3.1
 

@@ -698,38 +698,36 @@ def arrange_files(paths: Sequence[str | Path]) -> list[list[Path]]:
 
     Notes
     -----
-    Files are put together in one segment, as channels recorded at the same
-    time, when they are in the same folder and say that they start at the same
-    moment, with the same number of frames and the same sample rate. Files
-    that do not say when they start are never put together: nothing tells
-    that they belong together. Every other file is a segment by itself.
+    Each multichannel file is a separate segment. Mono files in the same
+    folder with the same known start time are stacked only if all mono files
+    in that group have the same frame count and sample rate. Otherwise each
+    remains a separate segment, as do files with no known start time.
 
-    This is a first arrangement, by what the files say. Look at it before you
-    rely on it: a recorder that stamps its files to the second gives two short
-    files of the same second and the same length the same start.
+    Check this proposal before saving it. A recorder may repeat a timestamp
+    across consecutive files, even when those files have the same length.
     """
-    segments: list[list[Path]] = []
-    simultaneous: dict[tuple[Any, ...], list[Path]] = {}
-    for path in expand_files(paths):
-        key = None
+    files = expand_files(paths)
+    groups: dict[tuple[str, dt.datetime], list[tuple[Path, int, float]]] = {}
+    for path in files:
         try:
             with AudioFile(path) as af:
-                if af.start_datetime is not None:
-                    key = (
-                        os.path.abspath(path.parent),
-                        af.start_datetime,
-                        af.nframes,
-                        af.samplerate,
-                    )
-        except Exception:  # an unreadable file is said to be so when it is opened
-            key = None
-        if key is not None and key in simultaneous:
-            simultaneous[key].append(path)
+                if af.nchannels != 1 or af.start_datetime is None:
+                    continue
+                key = (os.path.abspath(path.parent), af.start_datetime)
+                groups.setdefault(key, []).append((path, af.nframes, af.samplerate))
+        except Exception:  # an unreadable file is reported when it is opened
             continue
-        segments.append([path])
-        if key is not None:
-            simultaneous[key] = segments[-1]
-    return segments
+
+    # Decide only after seeing the whole group. A short last file can rule
+    # out stacking earlier files. Keep the natural order even for interleaved groups.
+    segments = {path: [path] for path in files}
+    for group in groups.values():
+        if len({(frames, rate) for _, frames, rate in group}) != 1:
+            continue
+        first = group[0][0]
+        for path, _, _ in group[1:]:
+            segments[first].extend(segments.pop(path))
+    return list(segments.values())
 
 
 def relative_file_name(file: str | Path, sidecar_path: str | Path) -> str:
