@@ -433,6 +433,19 @@ other formats. Where several chunks could give a field, the order of
 preference is documented at the field, and `AudioMetadata.sources` records
 the chunk that did. `AudioFile.riff` gives the chunks themselves.
 
+For Olympus PCM recordings, `audio.riff.get_metadatachunk("olym")`
+exposes the [Olympus WAV fields](https://exiftool.org/TagNames/Olympus.html#WAV).
+The `index_marks_ms` mapping preserves slot numbers 1–16 and integer
+millisecond positions. Missing slots and the unused value `0xffffffff`
+are omitted. Zero is a valid position. These are recorder metadata and
+are not automatically converted to annotations.
+
+On split LS-5 recordings, `datetimeoriginal` and `datetimeend` can repeat
+across a whole take. These clock readings contain no time zone. The
+`duration` field is in milliseconds for the individual file. Use frame
+counts and the sample rate for audio duration. A difference from clock
+elapsed time alone does not establish a gap or a sample rate correction.
+
 From this, `AudioFile` takes:
 
 - **the start time**, only from sources that carry a time of day (`bext`,

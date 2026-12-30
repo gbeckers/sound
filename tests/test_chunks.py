@@ -109,7 +109,7 @@ def _olym_body(
     duration: int = 3_600_000,
 ) -> bytes:
     body = bytearray(516)
-    body[12:26] = model[:14].ljust(14, b"\x00")
+    body[12:28] = model[:16].ljust(16, b"\x00")
     struct.pack_into("<I", body, 28, filenumber)
     body[38:50] = datetimeoriginal[:12].ljust(12, b"\x00")
     body[50:62] = datetimeend[:12].ljust(12, b"\x00")
@@ -256,6 +256,40 @@ class TestOlymChunk:
         )
         assert chunk.model == "LS-5"
         assert "x" not in chunk.model or "x" in "LS-5"  # no stray 'x' stripped
+
+    def test_full_model_field(self):
+        chunk = _open(_olym_wave(model=b"0123456789ABCDEF"), "olym")
+        assert chunk.model == "0123456789ABCDEF"
+        assert chunk.filenumber == 7
+
+    @pytest.mark.parametrize("invalid", [b"", b"not-a-date!!", b"230229120000"])
+    def test_bad_timestamps_leave_other_fields_readable(self, invalid):
+        chunk = _open(_olym_wave(datetimeoriginal=invalid, datetimeend=invalid), "olym")
+        fields = chunk.to_dict()
+        assert fields["datetimeoriginal"] is None
+        assert fields["datetimeend"] is None
+        assert fields["duration"] == 3_600_000
+
+    def test_index_slots(self):
+        body = bytearray(_olym_body()) + b"\xff" * (972 - 516)
+        body[522:526] = bytes(4)
+        body[542:546] = b"\x39\x30\x00\x00"
+        body[672:676] = b"\x00\x00\x01\x00"
+        chunk = _open(
+            _make_wave(_fmt_pcm(), _chunk(b"olym", body), _data_chunk()), "olym"
+        )
+        assert chunk.to_dict()["index_marks_ms"] == {1: 0, 3: 12345, 16: 65536}
+
+    @pytest.mark.parametrize("size", [516, 525, 676, 972])
+    def test_unused_or_absent_indices(self, size):
+        body = _olym_body() + b"\xff" * (size - 516)
+        wave = _make_wave(_fmt_pcm(), _chunk(b"olym", body), _data_chunk())
+        assert _open(wave, "olym").index_marks_ms == {}
+
+    def test_partial_index_does_not_hide_earlier_mark(self):
+        body = _olym_body() + bytes(6) + struct.pack("<I", 1500) + bytes(9)
+        wave = _make_wave(_fmt_pcm(), _chunk(b"olym", body), _data_chunk())
+        assert _open(wave, "olym").index_marks_ms == {1: 1500}
 
     def test_filenumber(self):
         chunk = _open(_olym_wave(filenumber=42), "olym")

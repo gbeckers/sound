@@ -997,14 +997,11 @@ class ListInfoChunk(WAVEMetaDataChunk):
 
 @WAVEMetaDataChunkRegistry.register("olym")
 class OlymChunk(WAVEMetaDataChunk):
-    """RIFF olym chunk
+    """Olympus PCM recorder metadata from a RIFF ``olym`` chunk.
 
-    This information is found in WAV files from Olympus PCM linear recorders
-    like the LS-5, LS-10, LS-11.
-
-
-    Not complete. Some info at https://exiftool.org/TagNames/Olympus.html#WAV
-
+    Field offsets follow https://exiftool.org/TagNames/Olympus.html#WAV.
+    Recorder timestamps have no time zone. Split files can share the same
+    start and end timestamps while reporting individual file durations.
     """
 
     _fields = WAVEMetaDataChunk._fields + (
@@ -1014,11 +1011,12 @@ class OlymChunk(WAVEMetaDataChunk):
         "datetimeend",
         "recordingtime",
         "duration",
+        "index_marks_ms",
     )
 
     def __init__(self, chunkbytes: bytes) -> None:
         super().__init__(chunkbytes=chunkbytes)
-        self._model = struct.unpack("<14s", self.read_bytes(12, 14))[0]
+        self._model = self.read_bytes(12, 16)
         self._filenumber = struct.unpack("<I", self.read_bytes(28, 4))[0]
         self._datetimeoriginal = struct.unpack("<12s", self.read_bytes(38, 12))[0]
         self._datetimeend = struct.unpack("<12s", self.read_bytes(50, 12))[0]
@@ -1033,27 +1031,49 @@ class OlymChunk(WAVEMetaDataChunk):
     def filenumber(self) -> int:
         return int(self._filenumber)
 
-    @property
-    def datetimeoriginal(self) -> datetime.datetime | None:
-        """datetime string like '130802214626', second-level precision"""
-        dts = self._datetimeoriginal.decode("ascii", errors="replace")
+    @staticmethod
+    def _timestamp(raw: bytes) -> datetime.datetime | None:
+        """Read YYMMDDhhmmss using the existing 2000–2099 convention."""
+        if len(raw) != 12 or not raw.isdigit():
+            return None
         try:
-            y, m, d = int("20" + dts[:2]), int(dts[2:4]), int(dts[4:6])
-            H, M, S = int(dts[6:8]), int(dts[8:10]), int(dts[10:12])
-            return datetime.datetime(y, m, d, H, M, S)
+            return datetime.datetime(
+                2000 + int(raw[:2]),
+                int(raw[2:4]),
+                int(raw[4:6]),
+                int(raw[6:8]),
+                int(raw[8:10]),
+                int(raw[10:12]),
+            )
         except ValueError:
             return None
 
     @property
+    def datetimeoriginal(self) -> datetime.datetime | None:
+        """Recorder start time to the second, if valid."""
+        return self._timestamp(self._datetimeoriginal)
+
+    @property
     def datetimeend(self) -> datetime.datetime | None:
-        """datetime string like '130803213825', second-level precision"""
-        dts = self._datetimeend.decode("ascii", errors="replace")
-        y, m, d = int("20" + dts[:2]), int(dts[2:4]), int(dts[4:6])
-        try:
-            H, M, S = int(dts[6:8]), int(dts[8:10]), int(dts[10:12])
-            return datetime.datetime(y, m, d, H, M, S)
-        except ValueError:
-            return None
+        """Recorder end time to the second, if valid."""
+        return self._timestamp(self._datetimeend)
+
+    @property
+    def index_marks_ms(self) -> dict[int, int]:
+        """Recorded positions in milliseconds keyed by one-based index slot.
+
+        Skip unused slots and any fields absent from a short chunk. A mark
+        at zero milliseconds is valid.
+        """
+        marks = {}
+        for slot in range(1, 17):
+            offset = 522 + (slot - 1) * 10
+            if offset + 4 > self.bodysize:
+                break
+            position = struct.unpack("<I", self.read_bytes(offset, 4))[0]
+            if position != 0xFFFFFFFF:
+                marks[slot] = position
+        return marks
 
     @property
     def recordingtime(self) -> str:
