@@ -5,6 +5,8 @@
 - `SpectrogramBlock` exposes `timeaxis`, `frequencyaxis` and `channelaxis`
   for coefficients and power. An integer channel selector gives 
   `channelaxis=None`.
+- Segment now accepts single files
+- write_sidecar now accepts a single `Segment` directly
 
 ## 0.3.1
 

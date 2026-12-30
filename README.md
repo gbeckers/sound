@@ -3,28 +3,29 @@
 [![PyPI version](https://img.shields.io/pypi/v/sound.svg)](https://pypi.org/project/sound/)
 [![Supported Python versions](https://img.shields.io/pypi/pyversions/sound.svg)](https://pypi.org/project/sound/)
 [![GitHub CI status](https://github.com/gbeckers/sound/actions/workflows/test.yml/badge.svg)](https://github.com/gbeckers/sound/actions/workflows/test.yml)
-[![Documentation status](https://app.readthedocs.org/projects/sound/badge/?version=stable)](https://sound.readthedocs.io/en/stable/)
+[![Documentation status](https://app.readthedocs.org/projects/sound/badge/?version=latest)](https://sound.readthedocs.io/en/latest/)
 [![License: BSD 3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/gbeckers/sound/blob/main/LICENSE)
 
-The `sound` library represents acoustic recordings and playback sequences that
-are stored across multiple audio files. It maps available data onto a common 
-timeline, reads selected episodes as NumPy arrays, and manages metadata and 
+The `sound` library represents sound distributed across multiple audio files, as 
+is often the case in long recording sessions or experimental stimulus series. It 
+maps the available audio data onto a common timeline and channel configuration, 
+reads selected time intervals as NumPy arrays, and manages metadata and 
 annotations.
 
-Read short windows from an overnight field recording, combine a recorder's
-separate channel files, or arrange two calls into a thousand-trial auditory
-stimulus sequence. A human-readable YAML sidecar describes the timeline
-without copying any source audio. Recordings can carry measured sample rates,
-timestamps with time zones, calibration descriptions, location information,
-and notes in readable text sidecars.  `sound` exports data to WAVE files, and 
-can do so without changing source sample values when these have been stored in
-uncompressed WAVE files.
+Read short windows from an overnight field recording, combine a recorder's 
+separate channel files, or arrange two calls into a thousand-trial auditory 
+stimulus sequence. A human-readable YAML sidecar file describes the timeline 
+without duplicating the source audio. Recordings can include metadata such as 
+measured sample rates, timestamps with time zone information, calibration 
+descriptions, location information, and notes. The library can export audio data 
+to WAVE files while preserving the original sample values.
 
 The `sound` Python library is complemented by 
-[`soundexplorer`](https://soundexplorer.readthedocs.io/en/latest/), which  offers
+[`soundexplorer`](https://soundexplorer.readthedocs.io/en/latest/), which offers
 a graphical user interface for describing and exploring sounds 
-spectrographically, and [`soundlab`](https://soundlab.readthedocs.io/en/latest/), 
-a library for a bioacoustic analysis.
+using spectrograms, and [`soundlab`](https://soundlab.readthedocs.io/en/latest/), 
+a library for bioacoustic analysis.
+
 
 > **Status: alpha.** `sound` is in daily use by the author, but API names,
 > file formats, and behavior can still change between versions.

@@ -1,24 +1,24 @@
 # sound
 
-The `sound` library represents acoustic recordings and playback sequences that
-are stored across multiple audio files. It maps available data onto a common 
-timeline, reads selected episodes as NumPy arrays, and manages metadata and 
+The `sound` library represents sound distributed across multiple audio files, as 
+is often the case in long recording sessions or experimental stimulus series. It 
+maps the available audio data onto a common timeline and channel configuration, 
+reads selected time intervals as NumPy arrays, and manages metadata and 
 annotations.
 
-Read short windows from an overnight field recording, combine a recorder's
-separate channel files, or arrange two calls into a thousand-trial auditory
-stimulus sequence. A human-readable YAML sidecar describes the timeline
-without copying any source audio. Recordings can carry measured sample rates,
-timestamps with time zones, calibration descriptions, location information,
-and notes in readable text sidecars.  `sound` exports data to WAVE files, and 
-can do so without changing source sample values when these have been stored in
-uncompressed WAVE files.
+Read short windows from an overnight field recording, combine a recorder's 
+separate channel files, or arrange two calls into a thousand-trial auditory 
+stimulus sequence. A human-readable YAML sidecar file describes the timeline 
+without duplicating the source audio. Recordings can include metadata such as 
+measured sample rates, timestamps with time zone information, calibration 
+descriptions, location information, and notes. The library can export audio data 
+to WAVE files while preserving the original sample values.
 
 The `sound` Python library is complemented by 
-[`soundexplorer`](https://soundexplorer.readthedocs.io/en/latest/), which  offers
+[`soundexplorer`](https://soundexplorer.readthedocs.io/en/latest/), which offers
 a graphical user interface for describing and exploring sounds 
-spectrographically, and [`soundlab`](https://soundlab.readthedocs.io/en/latest/), 
-a library for a bioacoustic analysis.
+using spectrograms, and [`soundlab`](https://soundlab.readthedocs.io/en/latest/), 
+a library for bioacoustic analysis.
 
 :::{note}
 **Status: alpha.** `sound` is in daily use by the author, but API names,
@@ -30,13 +30,11 @@ file formats, and behavior can still change between versions.
 
 ### Read across file boundaries by time of day
 
-Your field notes mention a bird call at 19:02:24. Which file holds it?
+Your field notes mention a bird call at 19:02:24. Which WAVE file holds it?
 The following example uses the first three files of an evening recording from
 the Dante trail in Rara Avis, Costa Rica. The recorder split the audio into
-multiple WAVE
-files, 2 Gb each. The recorder did not register the correct time, but
-fortunately
-we did note down the time of the start of the recording.
+multiple WAVE files, 2 Gb each. The recorder did not register the correct time, 
+but fortunately we did note down the time of the start of the recording.
 
 From the folder containing the files, create a **sidecar** with the correct
 start time. List the files in the order they were recorded.
@@ -89,42 +87,6 @@ The sidecar's function is to provide information that would be difficult or
 impossible to provide with audio files alone, and to enable supplementing or
 overriding audio file header information.
 
-## Arrange sounds for stimulus playback
-
-Since a sidecar provides a timeline on which audio files occur, they can also
-describe sounds you want to create. For example, two recordings of short calls,
-can each recur multiple times to define a stimulus sequence. Save the following
-as `stimuli.sound.yaml` beside them.
-
-```yaml
-sound: 1
-kind: sequence
-samplerate: 48000
-nframes: 192000
-segments:
-  - { files: standard.wav, offset: 24000 }
-  - { files: standard.wav, offset: 72000 }
-  - { files: deviant.wav, offset: 120000 }
-```
-
-Each offset counts frames from the beginning of the sequence. The standard
-plays at 0.5 and 1.5 seconds and the deviant at 2.5 seconds. The rest of
-the four seconds is silence.
-
-Open the sequence like a recording to read any part of it, or write the
-whole sequence to a WAVE file.
-
-```python
-import sound
-
-with sound.open_sound("stimuli.sound.yaml") as snd:
-    snd.write("playback.wav")
-```
-
-See [playback sequences](https://sound.readthedocs.io/en/stable/library.html#playback-sequences)
-for a Python
-example that schedules 1,000 presentations of two calls.
-
 ## Other arrangements to map audio files
 
 - **Separate channel files.** List simultaneous files together in a segment,
@@ -133,8 +95,7 @@ example that schedules 1,000 presentations of two calls.
   In a recording, gaps represent missing audio. Reading across a gap raises
   an error unless you explicitly supply a fill value.
 
-See [recordings of several files](https://sound.readthedocs.io/en/stable/library.html#recordings-of-several-files)
-for examples.
+See [recordings of several files](describing-data.md) for examples.
 
 ## Metadata, calibration and exact timing
 
@@ -144,22 +105,23 @@ details. You can also add your own fields under `usermetadata`.
 
 ## Annotations
 
-[Annotations](https://sound.readthedocs.io/en/stable/library.html#annotations)
+[Annotations](annotation.md)
 store labeled points and intervals with optional frequency bands in separate
 JSON files. You can inspect both sidecars and annotations in a text editor and
 track them in version control.
 
 Editing a sidecar leaves the source audio unchanged. Exports write new WAVE
 files with a companion sidecar for information the audio file cannot hold.
-The [Python guide](https://sound.readthedocs.io/en/stable/library.html) covers
-sample representations, block reads, annotations and reopening exported sounds.
+See the [Annotations guide](annotation.md) for more information.
 
 ## Supported formats
 
 `sound` reads uncompressed WAVE files directly, including RF64 and BW64.
 Recorder metadata such as `bext` and `iXML` can also be inspected. Other
-formats, such as FLAC, are read through libsndfile via `soundfile`; availability 
-depends on the installed backend. Audio export writes uncompressed WAVE files.
+formats, such as FLAC and MP3, are read through libsndfile via `soundfile`; 
+availability depends on the installed backend. Audio export writes uncompressed 
+WAVE files. The [Supported audio formats page](supported-audioformats.md) 
+provides more information.
 
 ## Contributing and feedback
 
@@ -184,29 +146,26 @@ scientific decisions.
 BSD 3-Clause.
 See [LICENSE](https://github.com/gbeckers/sound/blob/main/LICENSE).
 
-## Work with the same recordings in other tools
+## Other tools working with sound objects 
 
-- [soundexplorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) lets you browse a folder, listen, correct metadata and 
-  annotate without writing Python.
+- [soundexplorer](https://github.com/gbeckers/soundexplorer/blob/main/soundexplorer/docs/index.md) lets you browse a folders of sounds, listen, define or 
+  correct metadata and annotate without writing Python.
 - [soundlab](https://github.com/gbeckers/soundexplorer/blob/main/soundlab/docs/index.md) measures acoustic events in Python or Jupyter. Its optional 
   desktop tools let you review song and syllable boundaries.
 - [notelab](https://github.com/gbeckers/notelab/blob/main/docs/README.md) imports annotated intervals into note sets and runs 
   measurements across a collection of recordings.
-
-These tools use the same [recording descriptions](sidecar-format.md).
-See [checking annotation sources](reading-waveform.md#checking-the-source-of-annotations)
-before transferring annotations between files and sidecars.
-
 
 ```{toctree}
 :caption: Using it
 :maxdepth: 2
 
 installing
-creating-data
+describing-data
 opening
 reading-waveform
 spectrogram
+writing
+annotation
 commandline
 ```
 
@@ -217,7 +176,7 @@ commandline
 api
 sidecar-format
 annotation-format
-reading-files_reference
+supported-audioformats
 ```
 
 ```{toctree}

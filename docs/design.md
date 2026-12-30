@@ -383,7 +383,7 @@ straight to the bytes of the frames asked for. Everything else, and WAVE files
 with compressed samples, it hands to libsndfile through `soundfile`. MP3 files
 get help first, so that their length is right. What happens in each case, and
 what it means for frame numbers, is described in
-[How audio files are read](reading-files_reference.md).
+[How audio files are read](supported-audioformats.md).
 
 ### Sample conversion contract
 

@@ -1,5 +1,4 @@
-# How audio files are read
-
+# Supported audio formats
 `sound` reads uncompressed WAVE files directly. Other formats are read through
 [libsndfile](https://libsndfile.github.io/libsndfile/) via `soundfile`.
 For supported MP3 layouts without a stored frame count, it first supplies

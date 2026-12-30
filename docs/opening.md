@@ -1,13 +1,13 @@
-# Opening data sets
+# Opening sound
 
-Recordings and playback sequences share the {class}`~sound.Sound` interface.
-Each has a sample rate, a number of frames and channels, and an optional
-start time.
+All sound representation in `sound` share the same {class}`~sound.Sound`.
+interface. Each has a sample rate, a number of frames and channels, and an 
+optional start datetime.
 
 ## Opening
 
 {func}`~sound.open_sound` opens a single audio file, or a sidecar
-(`.sound.yaml`) that describes a recording of one or more files:
+(`.sound.yaml`) that describes a sound stored in one or more audio files:
 
 ```python
 from sound import open_sound
@@ -24,12 +24,12 @@ with open_sound("night.wav") as snd:
 The channels are named `ch0`, `ch1`, … unless the file names its tracks, as
 many field recorders do (in an iXML chunk), or a sidecar names them.
 
-### Choosing a recording description
+### Choosing a sound description
 
-Opening `night.wav` now reads the audio file alone, even when `night.sound.yaml` 
-exists beside it. Pass the YAML path explicitly to use its measured sample rate, 
-start time, calibration, or other overrides. This applies to single-file 
-recordings too. Check existing analysis scripts that use time or frequency 
+Opening `night.wav` reads information from the audio file alone, even when a 
+`night.sound.yaml` sidecar exists beside it. Pass the YAML path explicitly to 
+use its measured sample rate, start time, calibration, or other overrides. This 
+applies to single-file recordings too. Check existing analysis scripts that use time or frequency 
 coordinates, since the header rate can differ from the measured rate.
 
 For example, suppose `night.wav` has a nominal rate of 48000 Hz and its
@@ -118,17 +118,7 @@ its comments.
 `AudioFile.embedded_metadata` remains cached. Its `location` and provenance
 `sources` mappings are immutable.
 
-Migration: editing nested values retrieved from a recording or sidecar no
-longer changes its stored description. Top-level sidecar metadata assignment
-now raises `TypeError`; use a replacement as above. Metadata values must
-support independent Python deep copying. Failures raise `TypeError` with the
-original cause. For custom objects, implementing a correct copy protocol is
-the caller's responsibility. Being copyable does not mean a value can be saved
-to YAML; arrays and custom objects are not automatically converted to YAML
-data. Large metadata values are copied on access, so retain a retrieved snapshot
-when using it repeatedly.
-
-### Everything about a recording at a glance
+### Everything about a sound at a glance
 
 {meth}`~sound.Sound.describe` gives an overview of a recording: its timing,
 channels, metadata, and the files it is made of. The first line names its
